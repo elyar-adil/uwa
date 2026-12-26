@@ -45,7 +45,10 @@ test(
       "Alpha",
       "--engine",
       "opencode",
+      "--model",
+      "demo/chat",
     ]);
+    assert.equal(bot.model, "demo/chat");
     assert.deepEqual(await desktop("bot.list"), [bot]);
     const imported = {
       id: "old-id",
@@ -55,6 +58,15 @@ test(
     };
     await desktop("bot.import", { profiles: [imported] });
     assert.equal(call(["bot", "get", "old-id"]).memory, "Keep");
+    const changed = call(["bot", "update", "old-id", "--model", "gpt-5.4", "--inbox-model", "gpt-5.4-mini"]);
+    assert.equal(changed.model, "gpt-5.4");
+    assert.equal(changed.inboxModel, "gpt-5.4-mini");
+    assert.throws(() => service("bot.update", {id:"old-id", model:"bad\nmodel"}), /Invalid Bot model/);
+    assert.equal(service("bot.get", {id:"old-id"}).model, "gpt-5.4");
+    const switched = await desktop("bot.update", {id:"old-id", agent:"claude"});
+    assert.equal(switched.model, "");
+    assert.equal(switched.inboxModel, "");
+    assert.equal(switched.memory, "Keep");
     await desktop("bot.delete", { id: "old-id" });
     await desktop("bot.import", { profiles: [imported] });
     assert.equal(call(["bot", "list"]).length, 1);
@@ -68,6 +80,7 @@ test(
       `#!/usr/bin/env node
 let text = "";
 process.stdin.setEncoding("utf8").on("data",s=>text+=s).on("end",()=>{
+  if(!process.argv.includes("demo/chat"))throw Error("profile model missing");
   if(text.includes("SLOW")) {setInterval(()=>{},1000);return;}
   if(text.includes("FAIL")) {process.exitCode=4;return;}
   require("node:fs").writeFileSync("result.txt","passed");
@@ -988,7 +1001,8 @@ test("remote worker reservations remain idempotent when execution becomes unknow
   const q = {
     id: "request-fixture",
     recipientId: bot.id,
-    root: temp,
+    // The remote worker contract uses POSIX paths even on a Windows client.
+    root: "/fixture/project",
     base: "a".repeat(40),
     body: "work",
     checkArgv: ["node", "--version"],
@@ -1227,7 +1241,7 @@ test("inbox default migration preserves opt-out and expired automatic executions
   process.env.UWA_STATE_DIR=path.join(temp,"state");
   t.after(()=>{if(prior===undefined)delete process.env.UWA_STATE_DIR;else process.env.UWA_STATE_DIR=prior;fs.rmSync(temp,{recursive:true,force:true});});
   const {trackedRun}=require("../service.cjs"), {DatabaseSync}=require("node:sqlite");
-  const a=service("bot.create",{name:"A",agent:"opencode"}), b=service("bot.create",{name:"B",agent:"opencode"});
+  const a=service("bot.create",{name:"A",agent:"opencode"}), b=service("bot.create",{name:"B",agent:"opencode",model:"fixture/default"});
   const configured=service("bot.inboxDefault",{id:b.id,root:temp});
   assert.equal(configured.inboxRoot,fs.realpathSync(temp));
   let credential,finishA,finishB;
@@ -1243,7 +1257,10 @@ test("inbox default migration preserves opt-out and expired automatic executions
   assert.equal(service("message.get",{id:"legacy-id"}).delivery,"manual");
   assert.throws(()=>service("message.get",{id:"legacy-id"},{credential}),/access denied/);
   assert.equal(service("message.dismiss",{id:"legacy-id"}).state,"failed");
+  assert.equal(service("inbox.next").model,"fixture/default");
+  service("bot.update",{id:b.id,inboxModel:"fixture/inbox"});
   const q=service("inbox.next");
+  assert.equal(q.model,"fixture/inbox");
   const running=trackedRun(q,()=>{},(_,emit)=>{finishB=emit;return {kill(){}};});
   finishA({done:true,exitCode:0});
   const db=new DatabaseSync(path.join(process.env.UWA_STATE_DIR,"state.sqlite"));
@@ -1302,6 +1319,18 @@ test("primary sessions use immutable node/workspace/Bot scope and authoritative 
   assert.equal(service("task.get",{id:first.id}).sessionId,primary.id);
   assert.equal(service("task.get",{id:isolated.id}).sessionId,"independent-task");
   assert.equal(service("task.get",{id:second.id}).sessionId,primary.id);
+  for (const agent of ["codex", "claude", "gemini", "opencode", "codex"]) {
+    let received;
+    trackedRun({...q,agent,session:"wrong-harness",primaryInput:"continue"},()=>{},(data,emit)=>{
+      received=data;
+      emit({session:"session-"+agent});emit({text:"reply-"+agent});emit({done:true,exitCode:0});
+      return {kill(){}};
+    });
+    assert.equal(received.session,undefined);
+    assert.match(received.prompt,/PRIMARY_RESULT/);
+    assert(!received.prompt.includes("ISOLATED_PRIVATE"));
+  }
+  assert.equal(service("bot.get",{id:a.id}).agent,"opencode");
 });
 
 test("remote primary owner queue persists FIFO, exact request identity, stale admission and unknown lease",t=>{
@@ -1312,7 +1341,7 @@ test("remote primary owner queue persists FIFO, exact request identity, stale ad
   const git=(...args)=>require("node:child_process").execFileSync("git",["-C",root,...args],{encoding:"utf8"}).trim();
   git("init","-q","--initial-branch=main");
   git("-c","user.name=Fixture","-c","user.email=fixture@example.invalid","commit","--allow-empty","-qm","initial");
-  const bot=service("bot.create",{name:"Owner Queue",agent:"opencode",inboxRoot:root});
+  const bot=service("bot.create",{name:"Owner Queue",agent:"opencode",inboxRoot:root,model:"fixture/default",inboxModel:"fixture/inbox"});
   const primary=service("primary.ensure",{botId:bot.id,root});
   const binding={nodeId:primary.nodeId,root:fs.realpathSync(root),repoRoot:fs.realpathSync(root),base:git("rev-parse","HEAD"),branch:"main"};
   const scope={id:primary.id,botId:bot.id,binding};
@@ -1325,6 +1354,7 @@ test("remote primary owner queue persists FIFO, exact request identity, stale ad
   const {trackedRun}=require("../service.cjs");
   const q=service("primary.queueNext");
   assert.equal(q.primaryQueueId,a.id);
+  assert.equal(q.model,"fixture/default");
   let finish,credential;
   const run=trackedRun(q,()=>{},(data,emit)=>{finish=emit;credential=data.serviceCredential;return {kill(){}};});
   try{

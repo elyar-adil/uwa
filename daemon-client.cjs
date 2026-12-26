@@ -86,8 +86,8 @@ async function ensure() {
   // policy or executes a different runtime. Existing subscriptions are still
   // readable; the owner stops/restarts only after active tasks reconcile.
   if(status)return compatible(status);
-  // Competing starters are rejected by the exclusive daemon lock. Never remove
-  // a lock or kill an unknown PID as part of an automatic retry.
+  // Only the daemon can reclaim a verified stale local lock under serialization.
+  let spawnError;
   const env = { ...process.env, ELECTRON_RUN_AS_NODE: "1" };
   delete env.UWA_BOT_TOKEN;
   const log = fs.openSync(path.join(serviceDir(), "daemon.log"), "a", 0o600);
@@ -97,7 +97,7 @@ async function ensure() {
       [path.join(__dirname, "daemon.cjs")],
       { env, detached: true, stdio: ["ignore", log, log], windowsHide: true },
     );
-    child.on("error", () => {});
+    child.on("error", error => { spawnError = error; });
     child.unref();
   } finally {
     fs.closeSync(log);
@@ -107,9 +107,10 @@ async function ensure() {
     let status;
     try { status=await request("status"); } catch {}
     if(status)return compatible(status);
+    if(spawnError)throw Error("无法启动后台服务：" + spawnError.message);
   }
   throw Error(
-    "Daemon not reachable. Inspect the private daemon log and reconcile any stale lock; no process was force-restarted.",
+    "无法连接后台服务。请检查 " + path.join(serviceDir(), "daemon.log") + "。未强制停止进程或重发消息。",
   );
 }
 async function start(data) {

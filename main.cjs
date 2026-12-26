@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, dialog, ipcMain } = require("electron");
+const { app, BrowserWindow, Menu, Tray, nativeImage, dialog, ipcMain } = require("electron");
 const path = require("node:path"),
   fs = require("node:fs");
 const { pathToFileURL } = require("node:url");
@@ -9,6 +9,34 @@ const legacyData = path.join(app.getPath("appData"), "Orbit");
 if (fs.existsSync(legacyData)) app.setPath("userData", legacyData);
 app.setName("Uwa");
 let win;
+let tray, quitting = false, confirmingExit = false, exitApproved = false;
+const behaviorFile = path.join(app.getPath("userData"), "close-behavior");
+let closeBehavior = "quit";
+try {
+  if (fs.readFileSync(behaviorFile, "utf8") === "tray") closeBehavior = "tray";
+} catch (error) { if (error.code !== "ENOENT") console.warn("Cannot read window preference"); }
+function showWindow() {
+  if (!win) return create();
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+function ensureTray() {
+  if (tray) return;
+  const icon = nativeImage.createFromPath(path.join(__dirname,
+    app.isPackaged ? "tray.png" : "src-tauri/icons/icon.png"));
+  if (icon.isEmpty()) throw Error("托盘图标不可用");
+  tray = new Tray(icon.resize({ width: mac ? 18 : 24 }));
+  tray.setToolTip("Uwa");
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: "打开 Uwa", click: showWindow },
+    { type: "separator" },
+    { label: "退出 Uwa", click: () => app.quit() },
+  ]));
+  tray.on("click", showWindow);
+}
+app.on("before-quit", () => { quitting = true; });
+app.on("will-quit", () => tray?.destroy());
 const sessions = new Map();
 function trusted(e) {
   return (
@@ -26,7 +54,41 @@ function handle(name, fn) {
   });
 }
 handle("request", request);
+handle("closeBehavior", value => {
+  if (value === undefined) return closeBehavior;
+  if (!["quit", "tray"].includes(value)) throw Error("Invalid close behavior");
+  if (value === "tray") ensureTray();
+  fs.writeFileSync(behaviorFile + ".tmp", value, {mode: 0o600});
+  fs.renameSync(behaviorFile + ".tmp", behaviorFile);
+  closeBehavior = value;
+  if (value === "quit") { tray?.destroy(); tray = null; }
+  return value;
+});
+ipcMain.on("confirm-exit-result", (event, approved) => {
+  if (!trusted(event) || !confirmingExit) return;
+  confirmingExit = false;
+  if (approved === true) {
+    exitApproved = true;
+    app.quit();
+  } else quitting = false;
+});
 handle("desktopInfo", () => ({platform:process.platform,arch:process.arch}));
+handle("windowState", () => ({
+  maximized: !!win?.isMaximized(),
+  fullScreen: !!win?.isFullScreen(),
+}));
+handle("windowControl", (action) => {
+  if (!win) throw Error("Window unavailable");
+  if (action === "minimize") win.minimize();
+  else if (action === "toggleMaximize") {
+    if (win.isMaximized()) win.unmaximize();
+    else win.maximize();
+  } else if (action === "close") {
+    win.close();
+    return null;
+  } else throw Error("Invalid window action");
+  return { maximized: win.isMaximized(), fullScreen: win.isFullScreen() };
+});
 handle("createProject", async (data) => {
   const selection = await dialog.showOpenDialog(win, {
     title: "选择项目的上级文件夹",
@@ -118,13 +180,7 @@ function create() {
     autoHideMenuBar: true,
     ...(mac
       ? { trafficLightPosition: { x: 16, y: 19 }, titleBarOverlay: true }
-      : {
-          titleBarOverlay: {
-            color: "#161718",
-            symbolColor: "#c6c8cc",
-            height: 52,
-          },
-        }),
+      : {}),
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
       sandbox: true,
@@ -132,6 +188,15 @@ function create() {
       nodeIntegration: false,
     },
   });
+  const notifyWindowState = () => {
+    if (win && !win.isDestroyed() && !win.webContents.isDestroyed())
+      win.webContents.send("window-state", {
+        maximized: win.isMaximized(),
+        fullScreen: win.isFullScreen(),
+      });
+  };
+  for (const event of ["maximize", "unmaximize", "restore", "enter-full-screen", "leave-full-screen"])
+    win.on(event, notifyWindowState);
   win.webContents.setWindowOpenHandler(({url})=>{
     if(url.startsWith("https://") || url.startsWith("http://"))require("electron").shell.openExternal(url);
     return {action:"deny"};
@@ -144,15 +209,18 @@ function create() {
       sessions.delete(id);
     }
   });
-  win.webContents.on("will-prevent-unload", (e) => {
-    if (
-      dialog.showMessageBoxSync(win, {
-        message: "本地后台 Bot 将继续运行。终端及远程运行可能结束，未保存的编辑可能丢失。",
-        buttons: ["取消", "退出"],
-        cancelId: 0,
-      }) === 1
-    )
-      e.preventDefault();
+  win.on("close", e => {
+    if (quitting || closeBehavior !== "tray") return;
+    e.preventDefault();
+    try { ensureTray(); win.hide(); }
+    catch { win.webContents.send("action", "trayUnavailable"); }
+  });
+  win.webContents.on("will-prevent-unload", e => {
+    if (exitApproved) return e.preventDefault();
+    if (confirmingExit) return;
+    confirmingExit = true;
+    showWindow();
+    win.webContents.send("confirm-exit");
   });
   win.on("closed", () => {
     for (const [id,session] of sessions) {
@@ -241,14 +309,22 @@ app.whenReady().then(() => {
       process.env.PATH += ":/opt/homebrew/bin:/usr/local/bin";
     }
   }
+  installMenu(false);
+  create();
+  app.on("activate", showWindow);
+});
+handle("gitMenu", (visible) => installMenu(visible === true));
+function installMenu(git) {
   Menu.setApplicationMenu(
     Menu.buildFromTemplate([
       ...(mac ? [{ role: "appMenu" }] : []),
       {
         label: "项目",
         submenu: [
-          action("新建本地仓库…", "CmdOrCtrl+Shift+N", "init"),
-          action("克隆仓库…", undefined, "clone"),
+          ...(git ? [
+            action("新建本地仓库…", "CmdOrCtrl+Shift+N", "init"),
+            action("克隆仓库…", undefined, "clone"),
+          ] : []),
           action("打开文件夹…", "CmdOrCtrl+O", "folder"),
           action("SSH 远程连接…", "CmdOrCtrl+Shift+O", "ssh"),
           action("新建会话", "CmdOrCtrl+K", "new"),
@@ -269,13 +345,9 @@ app.whenReady().then(() => {
       { role: "windowMenu" },
     ]),
   );
-  create();
-  app.on("activate", () => {
-    if (!win) create();
-  });
-});
+}
 app.on("window-all-closed", () => {
-  if (!mac) app.quit();
+  if (!mac || closeBehavior === "quit") app.quit();
 });
 const { hosts, saveHost } = require("./ssh.cjs");
 handle("hosts", hosts);

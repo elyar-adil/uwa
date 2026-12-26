@@ -145,6 +145,43 @@ main > header > #shell:hover,
 main > header > #side:hover {background: var(--hover);color: var(--ink)}
 body > .window-chrome #collapse svg,
 main > header > button svg {width: 17px;height: 17px;stroke-width: 1.65}
+/* Frameless Electron on Windows/Linux draws its own window controls so the
+ * right edge uses the same header radius, ink and hover language as the left
+ * instead of a fixed-color native overlay strip. macOS keeps AppKit traffic
+ * lights and Tauri on Windows/Linux keeps its system frame. The control strip
+ * must live inside the draggable header so its no-drag children carve out the
+ * hit target; a sibling overlay over the drag region is treated as caption. */
+main > header > .window-controls {display: none}
+body.overlay:not(.tauri):not(.fullscreen) main > header > .window-controls {
+  position: absolute;
+  inset: 0 0 auto auto;
+  z-index: 9;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: var(--shell-header);
+  padding: 0 9px 0 8px;
+  -webkit-app-region: no-drag;
+}
+main > header > .window-controls button {
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border-radius: 6px;
+  color: var(--sidebar-action);
+  background: transparent;
+  -webkit-app-region: no-drag;
+}
+main > header > .window-controls button:hover {background: var(--hover);color: var(--ink)}
+main > header > .window-controls #winClose:hover {background: #c42b1c;color: #fff}
+main > header > .window-controls button:focus-visible {outline: 2px solid var(--focus-ring);outline-offset: 1px}
+main > header > .window-controls svg {width: 16px;height: 16px;display: block;fill: none;stroke: currentColor;stroke-width: 1.65;stroke-linecap: round;stroke-linejoin: round}
+main > header > .window-controls .restore {display: none}
+body.maximized main > header > .window-controls .maximize {display: none}
+body.maximized main > header > .window-controls .restore {display: block}
 body > aside .sidebar-heading {
   height: 40px;
   flex: 0 0 40px;
@@ -178,7 +215,10 @@ body > aside .sidebar-heading #count {
 body > aside #newMenu summary#new {
   display: inline-flex;
   height: 30px;
-  padding: 0 8px;
+  width: 30px;
+  justify-content: center;
+  align-items: center;
+  padding: 0;
   background: var(--sidebar-action-bg);
   border: 1px solid var(--sidebar-border);
   border-radius: 7px;
@@ -340,7 +380,7 @@ body > aside #records {
 }
 #records .card-threads .threadLine {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 24px;
+  grid-template-columns: minmax(0, 1fr) 30px;
   align-items: center;
   gap: 0;
   min-height: 31px;
@@ -406,7 +446,7 @@ body > aside #records {
 #records .card-threads .threadLine button.thread .failed {color: var(--danger)}
 #records .card-threads .threadLine button.thread .needs-confirmation {color: var(--sidebar-review)}
 #records .card-threads .threadLine button.removeThread {
-  width: 24px;
+  width: 30px;
   height: 27px;
   display: grid;
   place-items: center;
@@ -447,11 +487,20 @@ body > aside #attention:not(:empty) {display: grid;place-items: center;position:
 body > aside #attention:empty {display: none}
 /* Same titlebar baseline and button footprint on both sides of the window. */
 main > header {height: var(--shell-header);min-height: var(--shell-header);flex: 0 0 var(--shell-header);gap: 8px;padding-inline: 16px;border-bottom: 1px solid var(--line);background: var(--base)}
-body.leftOff main > header {padding-left: calc(var(--chrome-width) + 12px)}
-@media (max-width: 680px) {main > header {padding-left: calc(var(--chrome-width) + 12px)}}
-body.overlay:not(.tauri) main > header {padding-right: max(156px, calc(100vw - env(titlebar-area-width, 100vw) + 12px))}
+/* Keep the native draggable rectangle completely outside the sidebar
+   button. Padding leaves it underneath the button on frameless Windows. */
+body.leftOff main > header {margin-left: var(--chrome-width);padding-left: 12px}
+@media (max-width: 680px) {main > header {margin-left: var(--chrome-width);padding-left: 12px}}
+body.starting.leftOff main::before {margin-left: var(--chrome-width)}
+body.overlay:not(.tauri) main > header {padding-right: 132px}
 body.tauri.overlay main > header {padding-right: 16px}
 body.starting.leftOff main::before {display: block;flex: 0 0 var(--shell-header)}
+/* The welcome screen keeps a real (transparent) header in flow so the custom
+ * window buttons stay inside their draggable parent and clickable, replacing
+ * the empty drag strip that used to be drawn by main::before. */
+body.overlay:not(.tauri).starting main::before {display: none}
+body.overlay:not(.tauri).starting main > header {display: flex;background: transparent;border: 0;padding: 0}
+body.overlay:not(.tauri).starting main > header > :is(#title,#location,#chatTools,button,b) {display: none}
 main > header > :is(#title,#location) {font-size: 13px;font-weight: 600;color: var(--subtle);gap: 5px;min-width: 0}
 main > header #chatTools button {padding: 5px 7px;gap: 5px;border-radius: 6px;color: var(--sidebar-action)}
 main > header #chatTools button:hover {color: var(--ink);background: var(--hover)}
@@ -500,7 +549,7 @@ body > article > header button svg {width: 15px;height: 15px;stroke-width: 1.75}
    composer-specific layout and queue controls belong to their own module. */
 @media (max-width: 1100px) {body {--shell-side: 248px}}
 @media (max-width: 680px) {body {--shell-side: min(258px, 86vw)}body > aside{width:var(--shell-side)}}
-@media (prefers-reduced-motion: reduce) {#records *,#openTabs *,body > .window-chrome * {transition: none !important;animation: none !important}}
+@media (prefers-reduced-motion: reduce) {#records *,#openTabs *,body > .window-chrome *,.window-controls * {transition: none !important;animation: none !important}}
 
 /* Teammate messages and their real receipts share the normal conversation
  * baseline. Identity and state are typography, not Material-like callouts. */

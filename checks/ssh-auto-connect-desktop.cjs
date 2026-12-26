@@ -158,7 +158,7 @@ app.on("browser-window-created",(_,w)=>{
       await globalStage("已取消");
       await actualInfoComplete("startup-cancel");await pause(200);
       assert(await js("document.body.classList.contains('starting')&&!document.querySelector('#start').hidden"));
-      assert.equal(await js("document.querySelector('#location').innerText"),"Uwa");
+      assert.equal(await js("document.querySelector('.window-chrome .wordmark strong').innerText"),"Uwa");
       assert.deepEqual(await saved(),initial);
       assert.equal(count("startup-cancel","info"),1);
       assert.equal(count("startup-cancel","start"),0);assert.equal(count("startup-cancel","probe"),0);

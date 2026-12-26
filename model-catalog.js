@@ -180,7 +180,7 @@ export function modelControl(parent, { project, engine, value, change, load }) {
     if (picker.open) {
       if (dynamic) refresh(false);
       else render();
-      if (picker.closest("#modelBar")) cleanup = positionMenu(label, popup);
+      if (picker.closest("#modelBar, .bot-defaults")) cleanup = positionMenu(label, popup);
       search.focus({ preventScroll: true });
     } else search.value = "";
   };
@@ -191,6 +191,7 @@ export function modelControl(parent, { project, engine, value, change, load }) {
   picker.onkeydown = (event) => {
     if (event.isComposing) return;
     if (event.key === "Escape" && picker.open) {
+      event.preventDefault();
       event.stopPropagation();
       picker.open = false;
       label.focus();

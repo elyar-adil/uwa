@@ -24,8 +24,8 @@
       <div class="sidebar-heading">
         <strong>Bots</strong><small id="count" class="sidebar-count">0</small><b></b>
         <details id="newMenu">
-          <summary id="new" aria-label="新建 Bot 或群组">
-            <i data-lucide="plus"></i>新建<kbd hidden>Ctrl K</kbd>
+          <summary id="new" title="新建 Bot 或群组" aria-label="新建 Bot 或群组">
+            <i data-lucide="plus"></i><kbd hidden>Ctrl K</kbd>
           </summary>
           <div class="project-actions">
             <button id="createBot" data-icon="bot">新建 Bot</button>
@@ -36,7 +36,7 @@
 
       <div id="runCount" class="sidebar-overview" hidden></div>
       <div id="records" aria-label="Bot 和群组列表">
-        <div class="sidebar-empty"><strong>还没有 Bots</strong><p>点击上方「新建」，添加你的第一个 Bot。</p></div>
+        <div class="sidebar-empty"><strong>还没有 Bots</strong><p>点击上方的 +，添加你的第一个 Bot。</p></div>
       </div>
 
       <div class="sidebar-footer">
@@ -48,12 +48,11 @@
           <div class="project-actions">
             <div id="projects"></div>
             <button id="defaultWorkspace" data-icon="house">默认工作区</button>
-            <button id="classic" data-icon="terminal">AI 命令行</button>
             <button id="openLocal" data-icon="folder-open">
               打开本地文件夹
             </button>
-            <button id="init" data-icon="folder-plus">新建本地仓库</button>
-            <button id="clone" data-icon="git-fork">克隆仓库</button>
+            <button id="init" data-plugin="git" hidden data-icon="folder-plus">新建本地仓库</button>
+            <button id="clone" data-plugin="git" hidden data-icon="git-fork">克隆仓库</button>
             <button id="ssh" data-icon="monitor">SSH 远程连接</button>
           </div>
         </details>
@@ -75,7 +74,8 @@
     </aside>
     <main>
       <header>
-        <span id="title">欢迎</span><span id="location"></span>
+        <span hidden id="title">欢迎</span>
+        <nav id="openTabs" aria-label="打开的标签"></nav>
         <div id="chatTools" class="row"></div>
         <b></b
         ><button
@@ -89,25 +89,49 @@
           title="打开终端"
           data-icon="square-terminal"
         ></button
-        ><button id="side" title="切换工具栏" data-icon="panel-right"></button>
+        ><button id="side" title="切换工具栏" data-icon="panel-right"></button
+        ><span class="window-controls" aria-label="窗口控制"
+          ><button type="button" id="winMin" title="最小化" aria-label="最小化">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M5 12h14" /></svg
+          ></button><button
+            type="button"
+            id="winMax"
+            title="最大化"
+            aria-label="最大化"
+          >
+            <svg class="maximize" viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="5" y="5" width="14" height="14" rx="2.5" /></svg
+            ><svg class="restore" viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="8.5" y="4" width="11.5" height="11.5" rx="2.2" /><path
+                d="M15.5 18.5v.5a2 2 0 0 1-2 2H5.5a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2h.5"
+              /></svg
+          ></button><button
+            type="button"
+            id="winClose"
+            title="关闭"
+            aria-label="关闭"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M6 6l12 12M18 6 6 18" /></svg
+          ></button
+        ></span>
       </header>
-      <nav id="openTabs" aria-label="打开的标签"></nav>
       <div id="panes">
         <section id="start" hidden>
           <div class="landing">
-            <div id="sky"></div>
             <h1>从哪里开始？</h1>
             <div class="hint">
-              选择本地或远程项目。编辑文件、使用 Git 和终端无需 AI 账号。
+              选择本地或远程项目。编辑文件和使用终端无需 AI 账号。
             </div>
             <div id="choices">
               <button data-action="openLocal" data-icon="folder-open">
                 打开本地文件夹<small>选择已有项目</small>
               </button>
-              <button data-action="init" data-icon="folder-plus">
+              <button data-action="init" data-plugin="git" hidden data-icon="folder-plus">
                 新建本地仓库<small>创建目录并初始化 Git</small>
               </button>
-              <button data-action="clone" data-icon="git-fork">
+              <button data-action="clone" data-plugin="git" hidden data-icon="git-fork">
                 克隆仓库<small>使用 HTTPS 或 SSH 地址</small>
               </button>
               <button data-action="ssh" data-icon="monitor">
@@ -123,71 +147,32 @@
         <section id="team" hidden>
           <div id="board"></div>
           <div id="compose">
-            <textarea
-              id="brief"
-              rows="2"
-              placeholder="给团队分配任务…  Shift + Enter 换行"
-            ></textarea>
-            <div class="row">
-              <button id="ref" title="引用文件" data-icon="at-sign"></button
+            <div id="brief" contenteditable="plaintext-only" role="textbox"
+              aria-label="消息" aria-multiline="true" aria-placeholder="给团队分配任务…  Shift + Enter 换行"></div>
+            <div class="row composer-tools">
+              <button id="ref" title="提及 Bot 或引用文件" aria-label="提及 Bot 或引用文件" data-icon="at-sign"></button
               ><select id="mode">
                 <option value="solo">聊天</option>
                 <option value="lead">协调者分工</option>
                 <option value="parallel">并行协作</option>
                 <option value="relay">顺序接力</option></select
-              ><span id="scope"></span><b></b
+              ><span id="scope"></span><div id="modelBar"></div><b></b
               ><button id="dispatch" class="primary" data-icon="arrow-up">
                 派发任务
               </button>
             </div>
           </div>
-          <div id="modelBar"></div>
-        </section>
-        <section id="home" hidden>
-          <div class="welcome">
-            <canvas width="1080" height="336" aria-hidden="true"></canvas>
-            <h1>今天想构建什么？</h1>
-            <div id="context"></div>
-          </div>
-          <form id="composer">
-            <textarea
-              placeholder="描述任务、提出问题，或使用 @ 引用文件…"
-              rows="3"
-            ></textarea>
-            <div class="row">
-              <button
-                type="button"
-                id="attach"
-                data-icon="at-sign"
-                title="引用文件"
-              ></button
-              ><em></em><i data-lucide="bot"></i
-              ><select id="agent" aria-label="AI 工具"></select
-              ><b></b
-              ><button
-                type="submit"
-                id="send"
-                data-icon="arrow-up"
-                title="发送"
-              ></button>
-            </div>
-          </form>
-          <div id="quick">
-            <button data-icon="code-xml">解释代码库</button
-            ><button data-icon="scan-search">审查更改</button
-            ><button data-icon="flask-conical">编写测试</button>
-          </div>
         </section>
       </div>
       <footer>
-        <span id="connection"></span><b></b><span id="branch"></span>
+        <span id="connection"></span><b></b><span id="branch" data-plugin="git" hidden></span>
       </footer>
     </main>
     <article>
       <header>
         <button data-icon="files" id="files">文件</button
         ><button data-icon="search" id="find">搜索</button
-        ><button data-icon="git-branch" id="git">Git</button>
+        ><button data-icon="git-branch" id="git" data-plugin="git" hidden>Git</button>
       </header>
       <div id="tools"></div>
       <div id="tree"></div>

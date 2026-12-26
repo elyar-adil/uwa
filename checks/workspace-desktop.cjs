@@ -26,6 +26,7 @@ app.on("browser-window-created",(_,w)=>{
     await wait("!document.querySelector('dialog').open");
   }
   const saved=()=>js("JSON.parse(localStorage.projects||'[]')");
+  const decide=require("./owner-decision.cjs")(js,wait);
   c.once("did-finish-load",async()=>{
     try{
       await wait("document.body.classList.contains('starting')");
@@ -58,10 +59,10 @@ app.on("browser-window-created",(_,w)=>{
       assert.equal((await saved())[0].binding.base,oldBase);
       await js("document.querySelector('#cancel').click()");
       // Explicit reconnect asks before accepting the new revision.
-      await js("window.confirm=()=>false;document.querySelector('#projects > button.selected').click()");
+      await js("document.querySelector('#projects > button.selected').click()");await decide(false);
       await new Promise(r=>setTimeout(r,1000));
       assert.equal((await saved())[0].binding.base,oldBase);
-      await js("window.confirm=()=>true;document.querySelector('#projects > button.selected').click()");
+      await js("document.querySelector('#projects > button.selected').click()");await decide(true);
       await wait(`JSON.parse(localStorage.projects)[0].binding.base===${literal(git("rev-parse","HEAD"))}`);
       await js("document.querySelector('#tools button[title=新建文件]').click()");
       await wait("document.querySelector('dialog').open");

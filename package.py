@@ -53,6 +53,7 @@ with tempfile.TemporaryDirectory() as d:
     for name in ['package.json','main.cjs','preload.cjs','ssh.cjs','local.cjs','backend.cjs','projects.cjs','bots.cjs','service.cjs','memory.cjs','peers.cjs','server-identity.cjs','remote-channel.cjs','delegations.cjs','daemon.cjs','daemon-client.cjs','remote-daemon.cjs','remote-bootstrap.py','nodes.cjs','cli.cjs','worker.py']:
         shutil.copy(name,app)
     shutil.copytree('dist',app/'dist')
+    shutil.copy('src-tauri/icons/icon.png',app/'tray.png')
     shutil.copytree('skills',app/'skills')
     src=Path('node_modules/node-pty')
     dest=app/src

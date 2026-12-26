@@ -3,7 +3,7 @@
   "version": "1.5.3",
   "description": "",
   "scripts": {
-    "test": "node --test test.js checks/service.test.cjs checks/remote-daemon.test.cjs checks/memory.test.cjs checks/server-channel.test.cjs checks/server-matching-client.test.js checks/inactive-transfer-storage.test.cjs checks/enrolled-transfer-local.test.cjs",
+    "test": "node --test test.js checks/service.test.cjs checks/daemon-recovery.test.cjs checks/remote-daemon.test.cjs checks/memory.test.cjs checks/server-channel.test.cjs checks/server-matching-client.test.js checks/inactive-transfer-storage.test.cjs checks/enrolled-transfer-local.test.cjs",
     "build": "vite build --base=./",
     "start": "npm run build && electron .",
     "package": "python3 package.py",

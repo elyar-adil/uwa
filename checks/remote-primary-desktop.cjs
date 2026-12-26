@@ -22,10 +22,11 @@ app.on("browser-window-created",(_,w)=>{
       await new Promise(r=>setTimeout(r,100));
     }
   }
-  async function connect(target){
+  async function connect(target, rebind=false){
     await js("document.querySelector('#ssh').click()");
     await wait("document.querySelector('#modal input[name=target]')!==null && document.querySelector('dialog').open");
     await js(`{const f=document.querySelector('#modal');f.elements.target.value=${literal(target)};f.elements.root.value=${literal(fixture.repo)};f.elements.compatibility.checked=true;f.requestSubmit()}`);
+    if(rebind)await decide(true);
     await wait("!document.querySelector('dialog').open");
   }
   const remoteCard=`document.querySelector('.remote-primary-cards [data-remote-bot-id="${fixture.botId}"]')`;
@@ -35,6 +36,7 @@ app.on("browser-window-created",(_,w)=>{
     await js(`${remoteCard}.querySelector('.thread').click()`);
     await wait("document.querySelector('#panes section:not([hidden]) .remote-primary-view')!==null");
   }
+  const decide=require("./owner-decision.cjs")(js,wait);
   c.once("did-finish-load",async()=>{
     try{
       await wait("document.body.innerText.includes('LocalSameId')");
@@ -64,7 +66,6 @@ app.on("browser-window-created",(_,w)=>{
       const send=async text=>{await fill(text);const button=pane+" .remote-primary-actions button:last-child";await wait(`!document.querySelector(${literal(button)}).disabled`);await js(`document.querySelector(${literal(button)}).click()`);};
       const queueCount=n=>wait(`document.querySelectorAll('${pane} .remote-queue-row[data-state=pending]').length===${n}`);
       const reply=text=>wait(`document.querySelector('${pane} .remote-primary-log').innerText.includes(${literal("GUI_REPLY_"+text)})`);
-      await js("void(window.confirm=()=>true)");
       await send("GUI_HOLD");
       await wait(`document.querySelector('${pane} .remote-queue-row[data-state=running]')?.innerText.includes('GUI_HOLD')`);
       await send("GUI_ONE");await queueCount(1);
@@ -77,7 +78,7 @@ app.on("browser-window-created",(_,w)=>{
         fs.writeFileSync(path.join(process.env.UWA_REMOTE_PRIMARY_SHOTS,"uwa-ssh-primary-queue.png"),(await c.capturePage()).toPNG());
       }
       await fill("KEEP_DRAFT");
-      await js(`[...document.querySelectorAll('${pane} .remote-queue-row')].find(x=>x.innerText.includes('GUI_WITHDRAW')).querySelector('button').click()`);
+      await js(`[...document.querySelectorAll('${pane} .remote-queue-row')].find(x=>x.innerText.includes('GUI_WITHDRAW')).querySelector('button').click()`);await decide(true);
       await queueCount(2);
       await wait(`document.querySelector(${literal(input())}).value===${literal("KEEP_DRAFT\n\nGUI_WITHDRAW")}`);
       // Actual Electron IME candidate Enter must not submit to remote queue.
@@ -145,11 +146,10 @@ app.on("browser-window-created",(_,w)=>{
       fs.writeFileSync(path.join(fixture.repo,"release-GUI_HOLD"),"go");
       await wait(`document.querySelector('${pane} .remote-primary-status').innerText.includes('Git base or branch changed')`);
       assert(await js(`document.querySelector('${pane} .remote-primary-actions button:last-child').disabled`));
-      await js("void(window.confirm=()=>true)");
-      await connect("uwa-ci");await openRemote();
+      await connect("uwa-ci",true);await openRemote();
       await wait(`document.querySelector('${pane} .remote-queue-row[data-state=blocked]')?.innerText.includes('GUI_STALE')`);
       assert(!fs.readFileSync(path.join(fixture.repo,"gui-order"),"utf8").includes("start:GUI_STALE"));
-      await js(`document.querySelector('${pane} .remote-queue-row[data-state=blocked] button').click()`);
+      await js(`document.querySelector('${pane} .remote-queue-row[data-state=blocked] button').click()`);await decide(true);
       await wait(`document.querySelector(${literal(input())}).value.includes('GUI_STALE')`);
       await wait(`!!document.querySelector('${pane} .remote-queue-title button')&&!document.querySelector('${pane} .remote-queue-title button').disabled`);
       await js(`document.querySelector('${pane} .remote-queue-title button').click()`);
@@ -164,7 +164,7 @@ app.on("browser-window-created",(_,w)=>{
       assert(!fs.readFileSync(path.join(fixture.repo,"gui-order"),"utf8").includes("start:GUI_LOST_BEFORE"));
       execFileSync("git",["-C",fixture.repo,"-c","user.name=Fixture","-c","user.email=fixture@example.invalid","commit","--allow-empty","-qm","before receipt stale"]);
       await wait(`document.querySelector('${pane} .remote-primary-status').innerText.includes('Git base or branch changed')`);
-      await connect("uwa-ci");await openRemote();
+      await connect("uwa-ci",true);await openRemote();
       await wait(`[...document.querySelectorAll('${pane} .remote-primary-actions button')].some(x=>x.innerText.includes('核对同一请求')&&!x.disabled)`);
       await js(`[...document.querySelectorAll('${pane} .remote-primary-actions button')].find(x=>x.innerText.includes('核对同一请求')).click()`);
       await wait(`document.querySelector('${pane} .remote-primary-actions small').innerText.includes('旧请求确认未执行')`);

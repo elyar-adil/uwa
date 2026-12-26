@@ -41,6 +41,7 @@ app.on("browser-window-created",(_,w)=>{
     expectedFingerprint:side.key.fingerprint,expectedRuntime:runtime,serverRequired:true,...extra});
   const local=(...args)=>owner("b","maintenance",...args);
   const exact=["--node",b.binding.nodeId,"--runtime",runtime];
+  const decide=require("./owner-decision.cjs")(js,wait);
   c.once("did-finish-load",async()=>{
     try{
       await connect(a);await connect(b);
@@ -71,17 +72,14 @@ app.on("browser-window-created",(_,w)=>{
       // owner's intervening exact epoch and release.
       const external=local("seal",...exact,"--key","other-owner-between");
       local("release",external.epoch.id,...exact);
-      await js("void(window.confirm=()=>Promise.resolve(true))");
-      await click(dialog,"封锁新准入");await wait("document.querySelector('.maintenance-dialog [role=alert]').innerText.includes('epoch changed')");
+      await click(dialog,"封锁新准入");await decide(true);await wait("document.querySelector('.maintenance-dialog [role=alert]').innerText.includes('epoch changed')");
       assert(!local("status").admissionSealed);assert(!droppedSeal);
-      await js("void(window.confirm=()=>Promise.resolve(false))");
-      await click(dialog,"封锁新准入");await wait("!document.querySelector('.maintenance-dialog button.primary').disabled");assert(!local("status").admissionSealed);
-      await js("void(window.confirm=()=>Promise.resolve(true))");
-      await click(dialog,"封锁新准入");await wait("document.querySelector('.maintenance-dialog [role=alert]').innerText.includes('fixture lost actual seal')");
+      await click(dialog,"封锁新准入");await decide(false);await wait("!document.querySelector('.maintenance-dialog button.primary').disabled");assert(!local("status").admissionSealed);
+      await click(dialog,"封锁新准入");await decide(true);await wait("document.querySelector('.maintenance-dialog [role=alert]').innerText.includes('fixture lost actual seal')");
       assert(droppedSeal&&local("status").epoch.id===droppedSeal);
       const intentBefore=await js("Object.keys(localStorage).filter(k=>k.startsWith('uwa:maintenance:')).map(k=>JSON.parse(localStorage[k]))");
       assert(intentBefore.some(x=>x.seal?.key));
-      await close();await open();await click(dialog,"核对同一封锁请求");
+      await close();await open();await click(dialog,"核对同一封锁请求");await decide(true);
       await wait("!Object.keys(localStorage).filter(k=>k.startsWith('uwa:maintenance:')).some(k=>JSON.parse(localStorage[k]).seal)");
       await wait("!document.querySelector('.maintenance-dialog [role=alert]').innerText");
       assert.equal(local("status").epoch.id,droppedSeal);
@@ -157,15 +155,13 @@ app.on("browser-window-created",(_,w)=>{
       await connect(b);await wait("document.querySelector('.remote-server-panel').dataset.admissionSealed==='true'");
       await open();assert.equal(local("status").epoch.id,droppedSeal);
       await assert.rejects(request(b,"remoteMaintenanceRelease",{authorized:true,id:randomUUID()}),/Exact maintenance epoch/);
-      await js("void(window.confirm=()=>Promise.resolve(false))");
-      await click(dialog,"解除封锁");await wait("[...document.querySelectorAll('.maintenance-dialog button')].some(b=>b.innerText==='解除封锁'&&!b.disabled)");
+      await click(dialog,"解除封锁");await decide(false);await wait("[...document.querySelectorAll('.maintenance-dialog button')].some(b=>b.innerText==='解除封锁'&&!b.disabled)");
       assert(local("status").admissionSealed);
-      await js("void(window.confirm=()=>Promise.resolve(true))");
-      await click(dialog,"解除封锁");await wait("document.querySelector('.maintenance-dialog [role=alert]').innerText.includes('fixture lost actual release')");
+      await click(dialog,"解除封锁");await decide(true);await wait("document.querySelector('.maintenance-dialog [role=alert]').innerText.includes('fixture lost actual release')");
       assert.equal(droppedRelease,droppedSeal);assert(!local("status").admissionSealed);
       await assert.rejects(candidateRequest(b),/Exact live sealed maintenance epoch/);
       assert(fs.existsSync(candidateDir)&&fs.existsSync(marker));
-      await close();await open();await click(dialog,"核对同一解除请求");
+      await close();await open();await click(dialog,"核对同一解除请求");await decide(true);
       await wait("!Object.keys(localStorage).filter(k=>k.startsWith('uwa:maintenance:')).some(k=>JSON.parse(localStorage[k]).release)");
       await wait("!document.querySelector('.maintenance-dialog [role=alert]').innerText");
       await close();await wait("document.querySelector('.remote-server-panel').dataset.admissionSealed==='false'");
@@ -177,26 +173,26 @@ app.on("browser-window-created",(_,w)=>{
       // An old dialog's successful but delayed IPC response must not clear
       // a different newer pending key after close/reopen and external release.
       await open();delayNextSeal=true;
-      await click(dialog,"封锁新准入");
+      await click(dialog,"封锁新准入");await decide(true);
       const lateEnd=Date.now()+15000;
       while(!delayed){if(Date.now()>lateEnd)throw Error("delayed actual seal did not commit");await pause(100)}
       const getPending=()=>js("Object.keys(localStorage).filter(k=>k.startsWith('uwa:maintenance:')).map(k=>JSON.parse(localStorage[k])).find(x=>x.seal)?.seal?.key");
       const oldKey=await getPending();assert(oldKey);
       await close();local("release",delayed.id,...exact);
-      await open();await click(dialog,"核对同一封锁请求");
+      await open();await click(dialog,"核对同一封锁请求");await decide(true);
       await wait("!Object.keys(localStorage).filter(k=>k.startsWith('uwa:maintenance:')).some(k=>JSON.parse(localStorage[k]).seal)");
       assert(!local("status").admissionSealed);
-      dropNewSeal=true;await click(dialog,"封锁新准入");
+      dropNewSeal=true;await click(dialog,"封锁新准入");await decide(true);
       await wait("document.querySelector('.maintenance-dialog [role=alert]').innerText.includes('fixture lost new seal IPC')");
       const newKey=await getPending(),newEpoch=local("status").epoch.id;assert(newKey&&newKey!==oldKey&&newEpoch!==delayed.id);
       delayed.resolve();
       while(!lateReturned){if(Date.now()>lateEnd)throw Error("delayed IPC did not return");await pause(100)}
       await pause(500);
       assert.equal(await getPending(),newKey,"late old success must preserve newer durable intent");
-      await click(dialog,"核对同一封锁请求");
+      await click(dialog,"核对同一封锁请求");await decide(true);
       await wait("!Object.keys(localStorage).filter(k=>k.startsWith('uwa:maintenance:')).some(k=>JSON.parse(localStorage[k]).seal)");
       assert.equal(local("status").epoch.id,newEpoch);
-      await click(dialog,"解除封锁");
+      await click(dialog,"解除封锁");await decide(true);
       await wait("document.querySelector('.maintenance-status[data-sealed=false]')");await close();
       assert(!local("status").admissionSealed);
       // Actual epoch is released between candidate response and backend's

@@ -8,4 +8,8 @@
 - 聊天。每个滚动面板只有一个滚动条。用长短交错的真实消息结构验证预览、拖动、首尾、历史追加、流式回复及动态高度。在底部继续跟随，向上阅读时保持位置。
 - 侧栏、菜单、文件预览和终端。分别检查滚轮边界、窗口缩放、焦点返回、快捷键、长路径和主题切换。保留编辑器与终端自身的滚动行为。
 
-运行 `npm test` 和 `npm run build`。安装 Python Playwright 和 Chromium 后运行 `python checks/timeline.py`，使用模拟引擎在构建后的客户端验证聊天交互。发布前另行检查 macOS 触控板和 Windows 原生 WebView。
+运行 `npm test` 和 `npm run build`。安装 Python Playwright 和 Chromium 后运行 `python checks/timeline.py` 和 `python checks/conversation.py`，使用模拟引擎在构建后的客户端验证聊天交互、活动跟进、Bot 默认模型和跨引擎切换。可将环境变量 `UWA_BROWSER` 设为本机 Chrome 或 Chromium 可执行文件的路径。发布前另行检查 macOS 触控板和 Windows 原生 WebView。
+
+运行 `node checks/window-behavior.cjs`，使用临时配置启动两次 Electron，验证侧栏开合、终端标签关闭、未保存文件与运行中终端的退出确认、关闭到托盘、恢复窗口和重启后的关闭偏好。
+
+运行 `npx --no-install electron checks/plugins-desktop.cjs`，在隔离配置下检查 Git 和跨节点路由的初始状态、菜单、面板切换及重启持久化。

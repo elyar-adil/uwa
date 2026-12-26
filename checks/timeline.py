@@ -15,7 +15,7 @@ with ThreadingHTTPServer(
     ("127.0.0.1", 0), partial(Handler, directory="dist")
 ) as server, sync_playwright() as p:
     Thread(target=server.serve_forever, daemon=True).start()
-    b = p.chromium.launch(executable_path=shutil.which("chromium"))
+    b = p.chromium.launch(executable_path=os.getenv("UWA_BROWSER") or shutil.which("chromium"))
     t = b.new_page(
         color_scheme=os.getenv("THEME", "light"),
         viewport={"width": 1280, "height": 810},
@@ -24,7 +24,7 @@ with ThreadingHTTPServer(
     t.on("pageerror", lambda e: errors.append(e))
     t.set_default_timeout(3200)
     t.add_init_script(
-        """if(window===top){const profiles=[];window.uwa={onAction(){},workspace:async()=>'/home/test/.uwa/workspace',mac:true,pick:async()=>{return '/demo'},open(q,cb){setTimeout(()=>{cb({text:'ok'});cb({done:true})},60)},request:async({op,root,method,data})=>{if(op==='info')return {root,agents:['claude','codex']};if(op==='service'){if(method==='bot.create'){profiles.push(data);return data;}if(method==='bot.import'||method==='bot.list')return profiles;}return [];}}}"""
+        """if(window===top){const profiles=[];window.uwa={onAction(){},workspace:async()=>'/home/test/.uwa/workspace',mac:true,pick:async()=>{return '/demo'},open(q,cb){setTimeout(()=>{cb({text:'ok'});cb({done:true})},60)},request:async({op,root,method,data})=>{if(op==='info')return {root,agents:['claude','codex']};if(op==='service'){if(method==='bot.create'){profiles.push(data);return data;}if(method==='bot.import'||method==='bot.list')return profiles;if(method==='primary.ensure'||method==='primary.read')return {id:'main-'+data.botId,nodeId:'node',turns:[],messages:[]};}return [];}}}"""
     )
     t.goto("http://127.0.0.1:%d/" % server.server_port)
     t.wait_for_selector("#start")
@@ -32,7 +32,7 @@ with ThreadingHTTPServer(
     t.click("#createBot")
 
     t.click("#modal .primary")
-    t.wait_for_selector("#soloEngine")
+    t.wait_for_selector("#modelBar .harness select")
 
     t.evaluate(
         """()=>{window.callbacks=[];window.closedIds=[];uwa.open=(q,cb)=>callbacks.push(cb);uwa.close=id=>closedIds.push(id)}"""
@@ -40,13 +40,15 @@ with ThreadingHTTPServer(
     for i in range(12):
         t.fill("#brief", f"第 {i+1} 轮 · 如何验证时间轴交互？")
         t.click("#dispatch")
-        t.wait_for_function("callbacks.length === " + str(i + 1))
+        t.wait_for_selector("#stopDispatch",state="visible")
+        assert t.evaluate("callbacks.length") == i + 1
         t.evaluate(
             "text=>callbacks.at(-1)({text})",
             "通过不同高度的消息验证滚动条与时间轴同步。\n" * (i % 5 + 1),
         )
         if i != 11:
             t.evaluate("callbacks.at(-1)({done:true})")
+            t.wait_for_selector("#stopDispatch",state="hidden")
     t.wait_for_timeout(300)
     t.evaluate(
         """()=>{window.log=document.querySelector('.log');window.rail=document.querySelector('.morphRail');window.thumb=rail.querySelector('.morphThumb')}"""

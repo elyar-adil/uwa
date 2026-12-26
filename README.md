@@ -7,7 +7,8 @@ Electron 43 独立桌面应用。窗口加载本地资源，通过受限的预�
 ## 首次使用
 
 - 点击 **打开本地文件夹**（⌘O 或 Ctrl+O），无需 SSH 或 AI 账号。项目页显示机器与路径。点击 **终端** 可直接进入该目录的系统 Shell。
-- **新建本地仓库** 会在指定父目录下创建新目录并初始化 main 分支。先添加文件，在 Git 面板检查、暂存、提交。没有首次提交时不会为 Bot 创建独立工作树。
+- 在 **设置 → 内置插件** 可分别开启 Git 和跨节点路由。两者默认关闭，开关立即生效并在本机保存。关闭 Git 仍会保留隔离任务的审查和带回操作，以及 SSH 基线校验。关闭跨节点路由管理入口不会撤销已授权的路由或停止消息投递。
+- 启用 Git 插件后，**新建本地仓库** 会在指定父目录下创建新目录并初始化 main 分支。先添加文件，在 Git 面板检查、暂存、提交。没有首次提交时不会为 Bot 创建独立工作树。
 - **克隆仓库** 支持 HTTPS 和 SSH，使用已有 Git 凭据与受信任的主机。不要将密钥或令牌填入 URL。克隆不会覆盖已有目录。
 - 左侧直接选择 Bot，点击最近聊天可切换到指定成员的独立对话。重新进入项目时恢复上次聊天。选定引擎后可打开 CLI 登录，安装后点击重新检测。检测到可执行程序不代表账号已登录。输入 @ 可筛选文件，按 Tab 插入第一个候选。Enter 发送，Shift + Enter 换行。草稿按聊天保存在内存中，退出应用后清除。
 - 需要分工时点击侧栏的双人图标 **新建协作聊天**。在没有 Git 基线的目录中，多位成员共享同一目录，可能互相覆盖修改。
@@ -60,7 +61,9 @@ Intel Mac 目标使用 darwin-x64。Linux x64 可构建 linux-x64、win32-x64，
 
 - 协调者分工由第一位成员拟定计划。逐项编辑分工并确认后并行执行，全部成功后协调者汇总。规划与汇总靠提示限制，不能取代权限隔离。
 - 并行协作将同一目标发送给所有成员，分别显示工具活动和回复。单个运行中的成员可排队一条消息。顺序接力在当前目录依次执行，后续成员收到上位成员的最后一份回答。
-- 可切换引擎继续对话、转交回复、单独停止、重试和全体广播。换引擎会开始新会话并附带目标和有限历史。工具状态和未传递的文件不自动迁移。
+- 在输入框旁点击引擎名，可在工作区已检测到的 Codex、Claude Code、Gemini 和 OpenCode 间切换。主会话、独立任务、群聊成员分别保存选择，每种引擎单独记住模型。Bot 身份、默认引擎和自动收件设置不变。当前执行和发送队列结束后即可切换。下一条消息会把有限的近期对话交给新引擎，不迁移原生会话 ID、工具状态或文件。由 SSH 远端服务管理的会话仍采用远端配置。
+- 在本地 Bot 的主会话里可以一次交代多项工作，例如「检查本周的改动，补充测试，再整理发布说明」。Bot 在回复中按目标报告活动和进展，后续可更新同一活动。点击侧栏「活动」或聊天顶部的进度条，查看待你处理、待继续、待核对和已完成的事项。点标题定位相关对话，点「跟进」追加草稿，点减号移除列表项并保留原消息。活动随当前工作区的主会话保存在本机 IndexedDB。
+- 活动状态来自 Bot 的报告。没有收到有效报告时，可识别的多项清单会标为「待核对」。各项工作共享本轮执行和停止按钮，后续消息沿用主会话队列。活动不会自动启动额外进程或定时任务。
 - 勾选独立工作树后，每名成员从当前 HEAD 建立 uwa/编号 分支，路径位于仓库同级的 .uwa-worktrees 目录，不含原项目未提交内容。差异面板支持引用行、预览补丁和确认带回。未跟踪的新文件需要先在对应工作树暂存。冲突时保留工作树供人工解决。接收后自行测试和提交。删除记录不删除分支和工作树。
 - 收件箱显示跨项目状态，任务需要人工验收。IndexedDB 持久化对话、工具活动和任务记录，未额外加密。避免输入敏感信息。关闭程序不会保证远程任务继续执行，也无法确认所有远端进程已终止。重试前检查实际工作目录。
 - Linux 上构建后可用 node_modules/.bin/electron checks/team.cjs 运行模拟 CLI 的端到端测试。尚未完成四种真实账号的兼容矩阵。
@@ -74,9 +77,15 @@ Tauri 使用系统 WebView，安装包内附 Node.js 后端和 PTY 扩展。项�
 
 ## Bot 与标签
 
-在左栏「新建」中创建命名 Bot 或 Bot 群。点击名称展开或收起历史会话，点击行尾的加号新开会话。可将已有的命名 Bot 加入群聊。聊天、文件和终端可以在同一项目中并排打开为标签。会话行右侧的垃圾桶可删除本地记录。关闭聊天标签不删除已发送的历史记录，未发送的草稿仅在窗口中临时保存。
+点击左栏顶部的加号创建命名 Bot 或 Bot 群。点击名称展开或收起历史会话，点击 Bot 行尾的加号新建独立任务。可将已有的命名 Bot 加入群聊。聊天、文件和终端可以在同一项目中并排打开为标签。会话行右侧的垃圾桶可删除本地记录。关闭聊天标签不删除已发送的历史记录，未发送的草稿按会话保存在本机。
 
-点击侧栏头像打开 Bot 设置，右键可删除。修改引擎或偏好会影响后续新建会话。删除会将 Bot 从联系人和普通群聊移除，已发送的私聊保留在收件箱中，只读可查。
+在单聊输入 `@` 可选择其他 Bot 或文件。Bot 头像和名称会显示在编辑框中。提及其他 Bot 时，消息仍只发给当前 Bot。普通群聊中可以用 `@` 指定回复成员。
+
+可以请本地 Bot 拟定新 Bot 的名称、职责、引擎和模型，或调整已有 Bot 的默认引擎和模型。回复中的配置卡片需要点击确认才会生效。通过卡片创建的 Bot 默认关闭自动收件。
+
+在 Electron 的设置中可选择关闭窗口时退出应用或隐藏到系统托盘。退出前如有未保存的文件或运行中的终端，应用会提示确认。
+
+新建 Bot 或点击侧栏头像打开 Bot 设置时，可以为每个 Bot 选择默认引擎和模型。新会话与本地委派使用默认值，已开始的会话保留各自的选择。自动收件也会使用默认模型，除非另填收件专用模型。CLI 的 `bot create`、`bot update` 可用 `--model MODEL` 设定默认值，`bot start --model MODEL` 只覆盖本次运行。右键可删除 Bot。删除会将 Bot 从联系人和普通群聊移除，已发送的私聊保留在收件箱中，只读可查。
 
 工具活动按类别汇总。可展开查看引擎实际提供的命令、路径、退出码、耗时、输出及部分内嵌图片。文本会截断并遮盖部分常见凭据格式，仍可能包含敏感数据。工具记录和会话一起保存在本机，分享前请检查。
 
@@ -176,7 +185,7 @@ uwa bot start <ALICE_ID> --root /absolute/project --prompt "Ask Bob to implement
   --allow-delegation --verify-json '["npm","test"]'
 ```
 
-In a local named Bot's shell, Uwa provides a task-bound CLI (POSIX). Alice discovers Bob and delegates with:
+In a local named Bot's shell, Uwa provides a task-bound CLI on POSIX and Windows (PowerShell, cmd and Git Bash). Alice discovers Bob and delegates with:
 
 ```sh
 uwa bot discover
@@ -187,7 +196,7 @@ uwa delegate list
 
 The parent executor services its durable queue, starts the selected worker in a detached Git clone of the parent's committed HEAD (never copies uncommitted changes, never automatically merges/pushes), then runs the exact owner-authorized verification argv. Returns baseline and HEAD SHA, patch and SHA256, actual worker/check exit codes and bounded output. Failure and state changes during verification are not reported as verified. One worker at a time, up to four requests per run; no recursive delegation yet. The Bot settings page provides the equivalent opt-in and explicit JSON command for desktop solo conversations.
 
-This is an **experimental local execution path**, not an isolated OS security sandbox. Enabling it authorizes the verifier command (including scripts from the worker-modified snapshot) to execute locally under your user account. Review the patch before integrating. Do not use untrusted repos or malicious Bot processes. The worker's clone is retained for inspection. Windows executable shim, SSH, background service independent of the parent, real-model testing and crash/reconciliation guarantees remain pending. If the parent ends with unfinished delegation, queued jobs are cancelled and running jobs become unconfirmed rather than retried.
+This is an **experimental local execution path**, not an isolated OS security sandbox. Enabling it authorizes the verifier command (including scripts from the worker-modified snapshot) to execute locally under your user account. Review the patch before integrating. Do not use untrusted repos or malicious Bot processes. The worker's clone is retained for inspection. SSH delegation, background service independent of the parent, real-model testing and crash/reconciliation guarantees remain pending. If the parent ends with unfinished delegation, queued jobs are cancelled and running jobs become unconfirmed rather than retried.
 
 Delegation wakeups and waiting relationships are durable:
 
@@ -226,9 +235,9 @@ uwa bot stop <TASK_ID>
 uwa service stop
 ```
 
-The local background executor starts on demand (no boot autostart), binds only to 127.0.0.1 on an ephemeral port, and uses a private owner-authenticated descriptor. Normal desktop structured local Bot runs use this executor too. GUI exit/reload detaches the UI instead of cancelling the underlying task. On reopen, a saved conversation's task ID and event cursor reattach to the same execution and replay only missing output; the service task index remains independently queryable from CLI. Terminating the daemon itself is different from closing the GUI; active tasks must be stopped explicitly before `service stop`. A missing daemon or stale lock is reported, not force-restarted or blindly replayed. Interactive shells and remote SSH execution remain on their existing transport.
+The local background executor starts on demand (no boot autostart), binds only to 127.0.0.1 on an ephemeral port, and uses a private owner-authenticated descriptor. Normal desktop structured local Bot runs use this executor too. GUI exit/reload detaches the UI instead of cancelling the underlying task. On reopen, a saved conversation's task ID and event cursor reattach to the same execution and replay only missing output; the service task index remains independently queryable from CLI. Terminating the daemon itself is different from closing the GUI; active tasks must be stopped explicitly before `service stop`. Local startup can reclaim a stale lock when the private descriptor matches the lock and the process is confirmed gone. New local desktop chat runs record their executor PID so an interrupted run can be marked failed without replay. Older unknown turns can be reconciled in the chat after checking the workspace. Interactive shells and remote SSH execution remain on their existing transport.
 
-Task events are stored in the private state database in cursor order; oversized records are explicitly marked truncated. This does not yet replace the old desktop history store, restart a crashed model session, or provide per-Bot OS-level isolation. Local daemon logs and state should be treated as private user data. GUI close/reopen is tested on Linux Electron; native macOS/Windows/Tauri visual interaction remains unverified.
+Task events are stored in the private state database in cursor order; oversized records are explicitly marked truncated. This does not yet replace the old desktop history store, restart a crashed model session, or provide per-Bot OS-level isolation. Local daemon logs and state should be treated as private user data. GUI close/reopen is tested on Linux and Windows Electron. Native macOS and Tauri visual interaction remains unverified.
 
 ### SSH daemon (ORB-086)
 

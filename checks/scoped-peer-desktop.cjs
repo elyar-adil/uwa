@@ -63,8 +63,10 @@ app.on("browser-window-created",(_,w)=>{
     assert.equal(await js("document.querySelectorAll('.peer-routes-dialog select')[2].value"),b.botId);
     await val(".peer-routes-dialog input",target);
   }
+  const decide=require("./owner-decision.cjs")(js,wait);
   c.once("did-finish-load",async()=>{
     try{
+      await js("document.querySelector('#plugin-peer-routes').click()");
       await connect(a);await connect(b);await select(a);
       // User discovers execution history from visible messages, no UUID.
       const history=f.historyFixture,pane="#panes section:not([hidden])";
@@ -178,29 +180,26 @@ app.on("browser-window-created",(_,w)=>{
       console.log("PASS actual Electron incoming 21 total, oldest20 exact, disabled reason, independent user queue, compact light/dark 920x600 and stable disclosure; no new recipient execution");
 
       await panel();await offerForm("desktop-b");
-      await js("void(window.confirm=()=>Promise.resolve(true))");
-      await click("明确授权并生成公开描述");
+      await click("明确授权并生成公开描述");await decide(true);
       await wait("document.querySelector('.peer-route-status').innerText.includes('independently pin')");
       assert(!dropped,"desktop alias must not create a source-owned route");
       await val(".peer-routes-dialog input","source-owned-b");
-      await js("void(window.confirm=()=>Promise.resolve(false))");
-      await click("明确授权并生成公开描述");
+      await click("明确授权并生成公开描述");await decide(false);
       await wait("!document.querySelector('.peer-routes-dialog button.primary').disabled");
       assert(!dropped,"declined confirmation must not mutate");
-      await js("void(window.confirm=()=>Promise.resolve(true))");
-      await click("明确授权并生成公开描述");
+      await click("明确授权并生成公开描述");await decide(true);
       await wait("document.querySelector('.peer-route-status').innerText.includes('fixture lost IPC')");
       assert(dropped);
       const intentBefore=await js("Object.keys(localStorage).filter(k=>k.startsWith('uwa:peer-offer:')).map(k=>[k,localStorage[k]])");
       assert.equal(intentBefore.length,1);
       await close();await panel();await offerForm("source-owned-b");
-      await click("明确授权并生成公开描述");await wait("!!document.querySelector('.peer-routes-dialog textarea[readonly]')");
+      await click("明确授权并生成公开描述");await decide(true);await wait("!!document.querySelector('.peer-routes-dialog textarea[readonly]')");
       const offer=await json();assert.equal(offer.id,dropped);assert.equal(offer.source.nodeId,a.binding.nodeId);assert.equal(offer.destination.nodeId,b.binding.nodeId);
       assert.equal(offer.source.primaryId,a.primaryId);assert.equal(offer.destination.primaryId,b.primaryId);
       assert(!JSON.stringify(offer).includes("PRIVATE KEY")&&!Object.hasOwn(offer,"target"));
       assert.equal(await js("Object.keys(localStorage).filter(k=>k.startsWith('uwa:peer-offer:')).length"),0);
       await close();await select(b);await panel();await click("批准来信路由");
-      await val(".peer-routes-dialog textarea",JSON.stringify(offer));await click("审阅并批准");
+      await val(".peer-routes-dialog textarea",JSON.stringify(offer));await click("审阅并批准");await decide(true);
       await wait("!!document.querySelector('.peer-routes-dialog textarea[readonly]')");
       const approval=await json();assert.equal(approval.id,offer.id);
       const fp=owner("b","peer","routes").find(r=>r.id===offer.id).recipientKeyFingerprint;
@@ -209,8 +208,8 @@ app.on("browser-window-created",(_,w)=>{
       await wait("!!document.querySelector('.peer-route-body textarea')&&!document.querySelector('.peer-route-body textarea').readOnly");
       assert.equal(await js("document.querySelector('.peer-routes-dialog input').value"),"");
       await val(".peer-routes-dialog textarea",JSON.stringify(approval));await val(".peer-routes-dialog input","0".repeat(64));
-      await click("验证并激活");await wait("document.querySelector('.peer-route-status').innerText.includes('fingerprint required')");
-      await val(".peer-routes-dialog input",fp);await click("验证并激活");
+      await click("验证并激活");await decide(true);await wait("document.querySelector('.peer-route-status').innerText.includes('fingerprint required')");
+      await val(".peer-routes-dialog input",fp);await click("验证并激活");await decide(true);
       await wait(`document.querySelector('[data-route-id='+CSS.escape(${literal(offer.id)})+'] .peer-route-state')?.dataset.state==='paired'`);
       // Actual source daemon submits while its SSH transport is offline.
       // The owner needs no UUID from the Bot: list the route first.
@@ -288,14 +287,14 @@ app.on("browser-window-created",(_,w)=>{
         if(process.env.UWA_OUTBOX_SHOTS)fs.writeFileSync(path.join(process.env.UWA_OUTBOX_SHOTS,`uwa-peer-outbox-${light?"light":"dark-narrow"}.png`),(await c.capturePage()).toPNG());
       }
       w.setContentSize(1360,880);await js("document.body.classList.add('light')");
-      await click("返回路由列表");await card(offer.id,"撤销");
+      await click("返回路由列表");await card(offer.id,"撤销");await decide(true);
       await wait(`document.querySelector('[data-route-id='+CSS.escape(${literal(offer.id)})+'] .peer-route-state')?.dataset.state==='revoked'`);
       await card(offer.id,"发件记录");
       await wait("!!document.querySelector('.peer-outbox-row[data-state=completed]')");
       assert.equal(await js("document.querySelector('.peer-outbox-row').dataset.messageId"),observedId);
       await close();await select(b);await panel();
       assert(!await js(`[...document.querySelector('[data-route-id='+CSS.escape(${literal(offer.id)})+']').querySelectorAll('button')].some(x=>x.innerText==="发件记录")`));
-      await card(offer.id,"撤销");
+      await card(offer.id,"撤销");await decide(true);
       await wait(`document.querySelector('[data-route-id='+CSS.escape(${literal(offer.id)})+'] .peer-route-state')?.dataset.state==='revoked'`);
       assert.equal(fs.readFileSync(path.join(b.binding.root,"received-order"),"utf8"),"SCOPED_PEER_BODY_FIRST\nSCOPED_PEER_BODY_GUI\n");
       console.log("PASS actual Electron two remote owners, blank independent alias/fingerprint, declined and wrong approval, lost IPC same-key recovery, actual remote primary receipt discovered without UUID through outbox (lost encrypted response, one execution), revoked history and bilateral revoke");

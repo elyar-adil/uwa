@@ -37,8 +37,10 @@ app.on("browser-window-created",(_,w)=>{
     await wait("document.querySelector('#connection').innerText==='本地工作区'");
     await wait("!!document.querySelector('.peer-routes-entry button')&&!document.querySelector('.peer-routes-entry button').disabled");
   }
+  const decide=require("./owner-decision.cjs")(js,wait);
   c.once("did-finish-load",async()=>{
     try{
+      await js("document.querySelector('#plugin-peer-routes').click()");
       await local();await connect("uwa-ci-2");
       await wait("document.querySelector('.remote-server-panel')?.dataset.serverState==='setup'");
       // A registered but never-paired endpoint cannot be read via legacy
@@ -61,10 +63,10 @@ app.on("browser-window-created",(_,w)=>{
       await js("{const s=document.querySelectorAll('.peer-routes-dialog select')[1];s.value='0';s.dispatchEvent(new Event('change',{bubbles:true}));}");
       await click("读取固定目标 Bots");await wait("document.querySelectorAll('.peer-routes-dialog select').length===3");
       assert(await js(`document.querySelectorAll('.peer-routes-dialog select')[2].value===${literal(f.bot)}`));
-      await js("void(window.confirm=()=>Promise.resolve(false))");await click("明确授权并生成公开描述");
+      await click("明确授权并生成公开描述");await decide(false);
       await wait("!document.querySelector('.peer-routes-dialog button.primary').disabled");
       assert.equal(service("peer.routes").length,0);
-      await js("void(window.confirm=()=>Promise.resolve(true))");await click("明确授权并生成公开描述");
+      await click("明确授权并生成公开描述");await decide(true);
       await wait("!!document.querySelector('.peer-routes-dialog textarea[readonly]')");
       const offer=await publicJSON();
       assert.equal(offer.source.nodeId,f.node1);assert.equal(offer.destination.nodeId,f.node2);
@@ -81,10 +83,10 @@ app.on("browser-window-created",(_,w)=>{
       await value(".peer-routes-dialog textarea",JSON.stringify(approval));
       await click("验证并激活");await wait("document.querySelector('.peer-route-status').innerText.includes('独立核验')");
       assert(!service("peer.routes")[0].activated);
-      await value(".peer-routes-dialog input","0".repeat(64));await click("验证并激活");
+      await value(".peer-routes-dialog input","0".repeat(64));await click("验证并激活");await decide(true);
       await wait("document.querySelector('.peer-route-status').innerText.includes('fingerprint required')");
       assert(!service("peer.routes")[0].activated);
-      await value(".peer-routes-dialog input",verified);await click("验证并激活");
+      await value(".peer-routes-dialog input",verified);await click("验证并激活");await decide(true);
       await wait("document.querySelector('.peer-route-state')?.dataset.state==='paired'");
       assert(service("peer.routes")[0].activated);
       cli(home1,"bot","start",f.bot,"--root",f.root,"--prompt","GUI_PEER_SEND_OUT","--background","--key","peer-gui-out-task");
@@ -103,7 +105,7 @@ app.on("browser-window-created",(_,w)=>{
       await wait("document.querySelector('[data-receipt-state=completed]')!==null");
       assert(await js("document.querySelector('.peer-route-body').innerText.includes('GUI_PEER_REPLY_GUI_PEER_BODY_OUT')"));
       await click("返回发件记录");await click("返回路由列表");
-      await click("撤销");await wait("document.querySelector('.peer-route-state')?.dataset.state==='revoked'");
+      await click("撤销");await decide(true);await wait("document.querySelector('.peer-route-state')?.dataset.state==='revoked'");
       assert(!service("peer.routes").find(r=>r.id===offer.id).enabled);
       // Remote source owner uses its own local CLI and independently owned
       // SSH configuration. Local GUI explicitly authorizes the recipient.
@@ -115,7 +117,7 @@ app.on("browser-window-created",(_,w)=>{
       await value(".peer-routes-dialog textarea",JSON.stringify(wrong));await click("审阅并批准");
       await wait("document.querySelector('.peer-route-status').innerText.length>0");
       assert(!service("peer.routes").some(r=>r.id===reverse.id));
-      await value(".peer-routes-dialog textarea",JSON.stringify(reverse));await click("审阅并批准");
+      await value(".peer-routes-dialog textarea",JSON.stringify(reverse));await click("审阅并批准");await decide(true);
       await wait("!!document.querySelector('.peer-routes-dialog textarea[readonly]')");
       const inbound=await publicJSON();assert.equal(inbound.id,reverse.id);
       assert(!JSON.stringify(inbound).includes("PRIVATE KEY"));

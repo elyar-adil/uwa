@@ -1,0 +1,238 @@
+"""Run against dist with Playwright. All provider and service calls are local fixtures."""
+import json
+import os
+import shutil
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
+
+from playwright.sync_api import sync_playwright
+
+
+class Handler(SimpleHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+
+with ThreadingHTTPServer(
+    ("127.0.0.1", 0), partial(Handler, directory="dist")
+) as server, sync_playwright() as p:
+    Thread(target=server.serve_forever, daemon=True).start()
+    browser = p.chromium.launch(executable_path=os.getenv("UWA_BROWSER") or shutil.which("chromium"))
+    page = browser.new_page(viewport={"width": 1160, "height": 740}, color_scheme="light")
+    errors = []
+    page.on("pageerror", lambda error: errors.append(error))
+    page.set_default_timeout(5000)
+    page.add_init_script("""if (window === top) {
+      const profiles = ["Milo", "Luna"].map((name,i) => ({
+        name, id:"bot"+i, agent:i?"claude":"codex", inboxRoot:null, color:i, avatar:i
+      }));
+      window.calls = [];
+      window.profiles = profiles;
+      window.tasks = [];
+      window.uwa = {
+        onAction(){}, workspace:async()=>"/demo",
+        open(q,cb){calls.push(q);window.cb=cb;return "fixture"},
+        request:async({op,root,method,data})=>{
+          if(op==="info")return {root,agents:["codex","claude","opencode","gemini"]};
+          if(op==="list")return [["hello.js",false],["Luna.md",false]];
+          if(op==="opencodeModels")return ["demo/chat"];
+          if(op==="service"){
+            if(method==="bot.import"||method==="bot.list")return profiles;
+            if(method==="bot.get")return profiles.find(b=>b.id===data.id);
+            if(method==="task.list")return window.tasks;
+            if(method==="task.acknowledgeInterrupted"){window.tasks=[];return {state:"failed"}}
+            if(method==="bot.create"){profiles.push(data);return data}
+            if(method==="bot.update"){
+              const old=profiles.find(b=>b.id===data.id);
+              return Object.assign(old, data);
+            }
+            if(method==="primary.ensure"||method==="primary.read")
+              return {id:"main-"+data.botId,nodeId:"node",turns:[],messages:[]};
+          }
+          return [];
+        }
+      };
+    }""")
+    page.goto("http://127.0.0.1:%d/" % server.server_port)
+    harness = page.locator(".harness select")
+    model = page.locator("#modelBar summary")
+    first = page.locator("[data-card-id=bot0]")
+
+    def send(message):
+        page.fill("#brief", message)
+        page.click("#dispatch")
+        page.wait_for_selector("#stopDispatch", state="visible")
+        assert harness.is_disabled()
+        return page.evaluate("calls.at(-1)")
+
+    def finish(message):
+        page.evaluate("""text => {
+          cb({text,session:"session-"+calls.length});cb({done:true})
+        }""", message)
+        page.wait_for_selector("#stopDispatch", state="hidden")
+
+    try:
+        first.locator(".primary-thread button").click()
+        page.click(".chat-intro button:first-child")
+        assert page.eval_on_selector("#brief","el=>el.value") and not page.evaluate("calls.length")
+        assert send("了解项目")["agent"] == "codex"
+        finish("请继续。")
+        page.fill("#brief", "保留草稿")
+        harness.press("Enter")
+        page.get_by_role("button", name="OpenCode", exact=True).click()
+        assert page.eval_on_selector("#brief","el=>el.value") == "保留草稿"
+        model.click()
+        page.get_by_role("button", name="demo/chat").click()
+        q = send("1. 梳理入口\n2. 改界面")
+        assert q["agent"] == "opencode" and q["model"] == "demo/chat"
+        assert q["botId"] == "bot0" and q["sessionId"] == "main-bot0" and not q.get("session")
+        page.click(".activity-bar")
+        assert page.locator(".activity-item").count() == 2
+        report = [
+            {"title":"梳理入口", "state":"done", "note":"入口在 app.js"},
+            {"title":"改界面", "state":"waiting", "note":"确认配色"},
+        ]
+        finish("已梳理入口。\n```uwa-activities\n" + json.dumps(report) + "\n```")
+        page.locator("[aria-label='跟进 改界面']").click()
+        assert page.eval_on_selector("#brief","el=>el.value") == "关于「改界面」，"
+        assert "uwa-activities" not in page.inner_text(".log")
+        page.reload()
+        page.wait_for_selector(".activity-bar")
+        assert harness.input_value() == "opencode" and model.inner_text() == "demo/chat"
+        assert page.eval_on_selector("#brief","el=>el.value") == "关于「改界面」，"
+        page.set_viewport_size({"width": 920, "height": 600})
+        page.emulate_media(color_scheme="dark")
+        page.locator("[data-card-id=bot1] .primary-thread button").click()
+        assert harness.input_value() == "claude" and page.locator(".activity-bar").count() == 0
+        first.locator(".bot-activities").click()
+        page.locator(".activity-source").first.click()
+        page.wait_for_selector(".msg.user:focus")
+        for agent in ["gemini", "claude", "codex"]:
+            harness.select_option(agent)
+            assert model.inner_text() == "默认模型"
+        harness.select_option("opencode")
+        assert model.inner_text() == "demo/chat"
+        assert "确认配色" in send("关于「改界面」，用蓝色")["prompt"]
+        finish("已更新。\n```uwa-activities\n" + json.dumps([
+            {"title":"改界面", "state":"done", "note":"已换成蓝色"}
+        ]) + "\n```")
+        assert "2/2" in page.inner_text(".activity-bar")
+        first.locator(".newThread").click()
+        assert harness.input_value() == "codex"
+        harness.select_option("claude")
+        isolated = send("独立任务")
+        assert isolated["botId"] == q["botId"] and isolated["agent"] == "claude"
+        assert isolated["sessionId"] != q["sessionId"] and "确认配色" not in isolated["prompt"]
+        finish("独立结果")
+        harness.select_option("gemini")
+        next_turn = send("继续")
+        assert not next_turn.get("session") and "独立结果" in next_turn["prompt"]
+        assert next_turn["sessionId"] == isolated["sessionId"]
+        finish("完成")
+        page.click("#new")
+        page.click("#createGroup")
+        members = page.locator("[aria-label='添加群成员']")
+        for name in ["bot0", "bot1"]:
+            members.select_option(name)
+        page.click("#modal .primary")
+        target = page.locator("[aria-label='选择要调整引擎和模型的成员']")
+        target.select_option(label="Luna")
+        harness.select_option("opencode")
+        target.select_option(label="Milo")
+        assert harness.input_value() == "codex"
+        assert send("@Luna 看看项目")["agent"] == "opencode"
+        finish("好的")
+        page.click("#new")
+        page.click("#createBot")
+        page.fill("#fields input[name=name]", "Rio")
+        defaults = page.locator("#fields .bot-defaults")
+        defaults.locator("select").select_option("opencode")
+        defaults.locator("summary").click()
+        defaults.get_by_role("button", name="demo/chat").click()
+        defaults.locator("select").select_option("claude")
+        assert defaults.locator("summary").inner_text() == "默认模型"
+        defaults.locator("select").select_option("opencode")
+        assert defaults.locator("summary").inner_text() == "demo/chat"
+        page.click("#modal .primary")
+        page.wait_for_selector("#modal",state="hidden")
+        assert send("首次任务")["model"] == "demo/chat"
+        finish("收到")
+        card = page.locator(".bot-card").filter(has=page.locator("[title='Rio · Bot 设置']"))
+        card.locator(".botAvatar").click()
+        settings = page.locator(".botSettings form:not(.memoryEditor)")
+        settings.locator("[name=bot-engine]").select_option("claude")
+        settings.locator(".bot-defaults summary").click()
+        settings.get_by_role("button", name="Sonnet").click()
+        settings.locator(".primary").click()
+        page.wait_for_selector("#toast:text('Bot 设置已保存')")
+        card.locator(".newThread").click()
+        assert harness.input_value() == "claude" and model.inner_text() == "Sonnet"
+        assert send("新任务采用默认值")["model"] == "sonnet"
+        finish("完成")
+        card.locator(".primary-thread button").click()
+        assert harness.input_value() == "opencode" and model.inner_text() == "demo/chat"
+        a = card.locator(".newThread").bounding_box()
+        b = card.locator(".removeThread").first.bounding_box()
+        assert abs(a["x"]+a["width"]/2-b["x"]-b["width"]/2) < 1, (a,b)
+        assert not page.locator(".projectPath, #classic, #location").count()
+        first.locator(".primary-thread button").click()
+        page.fill("#brief", "@hell")
+        page.locator("#suggestions button").click()
+        assert page.eval_on_selector("#brief","el=>el.value") == "@hello.js "
+        page.fill("#brief", "@Lu")
+        page.wait_for_selector("#suggestions .avatar")
+        page.press("#brief","ArrowDown")
+        page.press("#brief","ArrowUp")
+        page.press("#brief","Enter")
+        assert page.eval_on_selector("#brief","el=>el.value") == "@Luna "
+        assert page.inner_text("#brief .bot-mention") == "@Luna"
+        assert page.locator("#brief .bot-mention .avatar").count() == 1
+        assert not page.locator(".mention-bar").count()
+        page.keyboard.press("Backspace")
+        page.keyboard.press("Backspace")
+        assert page.eval_on_selector("#brief","el=>el.value") == ""
+        page.fill("#brief", "@Lu")
+        page.wait_for_selector("#suggestions .avatar")
+        page.press("#brief", "Tab")
+        page.keyboard.insert_text("第一行")
+        page.keyboard.press("Shift+Enter")
+        page.keyboard.insert_text("第二行")
+        assert page.eval_on_selector("#brief","el=>el.value") == "@Luna 第一行\n第二行"
+        assert page.locator("#brief .bot-mention .avatar").count() == 1
+        page.keyboard.press("ControlOrMeta+a")
+        page.keyboard.insert_text("多行\n\n@Luna 保留空行")
+        assert page.eval_on_selector("#brief","el=>el.value") == "多行\n\n@Luna 保留空行"
+        assert send("@Luna 改用 OpenCode 的 demo/chat")["botId"] == "bot0"
+        finish('请确认设置。\n```uwa-bot\n{"action":"update","name":"Luna","agent":"opencode","model":"demo/chat"}\n```')
+        assert page.evaluate("profiles[1].agent") == "claude"
+        page.locator(".bot-proposal button").click()
+        page.wait_for_selector(".bot-proposal button:text('已应用')")
+        assert page.evaluate("profiles[1].model") == "demo/chat"
+        assert "uwa-bot" in send("创建一位文稿助手")["prompt"]
+        finish('请确认。\n```uwa-bot\n{"action":"create","name":"文稿助手","agent":"codex","role":"文稿润色"}\n```')
+        assert not page.evaluate("profiles.some(p=>p.name==='文稿助手')")
+        page.locator(".bot-proposal button").last.click()
+        page.wait_for_selector(".bot-proposal button:text('已创建')")
+        assert page.evaluate("profiles.at(-1).role") == "文稿润色"
+        assert "uwa-bot" not in page.inner_text(".log")
+        page.evaluate("""tasks=[{id:"lost",agent:"opencode",origin:"desktop",started:1,updated:2,
+          botId:"bot0",sessionId:"main-bot0",state:"unknown"}]; window.dispatchEvent(new Event('focus'))""")
+        page.click(".interrupted-task button")
+        page.keyboard.press("Escape")
+        page.wait_for_selector(".owner-confirm",state="hidden")
+        assert page.evaluate("tasks.length")==1
+        page.click(".interrupted-task button")
+        page.click(".owner-confirm [data-decision=confirm]")
+        page.wait_for_selector(".interrupted-task",state="hidden")
+        assert not page.evaluate("tasks.length")
+        invitation = send("@Luna 帮我看一眼")
+        assert invitation["botId"] == "bot0" and invitation["sessionId"] == "main-bot0"
+        finish("好的，@Milo 请查看。")
+        assert page.locator(".log .user mark").last.inner_text() == "@Luna"
+        assert page.locator(".log .reply mark").last.inner_text() == "@Milo"
+        assert not errors, errors
+        print("PASS activities, restore, drafts, model isolation, harness switching room targeting, inline mentions, Bot proposals and interruption recovery")
+    finally:
+        browser.close()
+        server.shutdown()

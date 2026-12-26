@@ -28,6 +28,11 @@ test("SSH config preserves comments and defaults, reads includes, rejects duplic
       "/hosts-*\nHost a b\n  User bob\nHost *\n  Port 22\n",
   );
   fs.writeFileSync(path.join(dir, "hosts-1"), "Host other\n  User alice\n");
+  if (process.platform === "win32") {
+    // Windows OpenSSH rejects inherited write access on included files.
+    const user = execFileSync("whoami", { encoding:"utf8" }).trim();
+    execFileSync("icacls", [path.join(dir,"hosts-1"), "/inheritance:r", "/grant:r", user + ":F"]);
+  }
   assert.deepEqual(ssh.hosts().hosts, ["a", "b", "other"]);
   const item = {
     alias: "dev",
@@ -75,20 +80,28 @@ for (const target of ["", ...(process.env.TEST_LOOPBACK ? ["dev"] : [])])
     await call("commit", { message: "initial" });
     assert.match(await call("log"), /initial/);
     const p = backend.launch({ target, root, cols: 80, rows: 24 }, () => {});
-    t.after(() => p.kill(process.platform === "win32" ? undefined : "SIGKILL"));
-    await new Promise((resolve, reject) => {
-      let text = "";
-      p.onData((data) => {
-        text += data;
-        if (text.includes("uwa42")) resolve();
+    const windows = process.platform === "win32" && !target;
+    let exited = false;
+    try {
+      await new Promise((resolve, reject) => {
+        let text = "";
+        p.onData((data) => {
+          text += data;
+          if (!windows && text.includes("uwa42")) resolve();
+        });
+        p.onExit(() => {
+          exited = true;
+          if (text.includes("uwa42")) resolve();
+          else reject(Error(text));
+        });
+        // Wait for PowerShell to release the working directory before cleanup.
+        p.write(windows ? "'uwa'+42; exit\r" : "printf 'uwa%d' 42\r");
       });
-      p.onExit(() => reject(Error(text)));
-      p.write(
-        process.platform === "win32" && !target
-          ? "'uwa'+42\r"
-          : "printf 'uwa%d' 42\r",
-      );
-    });
+    } finally {
+      if (!exited) p.kill(process.platform === "win32" ? undefined : "SIGKILL");
+      // node-pty 1.1 leaves the ConPTY worker referenced on natural exit.
+      else if (windows) p._agent?._conoutSocketWorker?.dispose();
+    }
   });
 import bots from "./bots.cjs";
 import { randomBytes } from "node:crypto";
@@ -135,6 +148,7 @@ for (const target of ["", ...(process.env.TEST_LOOPBACK ? ["dev"] : [])])
       const git = (...args) => execFileSync("git", args, { cwd: root });
       git("init", "-q");
       const f = path.join(root, "example.txt");
+      git("config", "core.autocrlf", "false");
       fs.writeFileSync(f, "original\n");
       git("add", ".");
       git(
@@ -230,6 +244,47 @@ test("Model menus keep defaults, isolate engines and preserve previous IDs", asy
   }
 });
 
+test("Primary activities merge follow-ups, preserve results and never infer success from a list", async () => {
+  const { beginActivities, finishActivities, activityGuide, activityText } = await import("./bot-activities.js");
+  const group = {};
+  let n = 0;
+  const uid = () => String(++n);
+  const user = {body:"今天做两件事：\n1. 看代码\n2. 更新文档"};
+  assert.deepEqual(beginActivities(user.body), ["看代码","更新文档"]);
+  assert.deepEqual(beginActivities("先写测试，然后补文档"), ["先写测试","然后补文档"]);
+  assert.equal(activityText("回答\n```uwa-activities\n[{",true),"回答");
+  assert.deepEqual(beginActivities("你好\n很高兴认识你"), []);
+  assert.deepEqual(beginActivities("升级到 2.0.1"), []);
+  assert.deepEqual(beginActivities("```js\na(); b();\n```"), []);
+  finishActivities(group,user,{body:"普通回复"},true,uid,1);
+  assert.deepEqual(group.activities.map(x => x.state),["review","review"]);
+  const report = data => "已检查。\n```uwa-activities\n"+JSON.stringify(data)+"\n```";
+  const answer = {body:report([
+    {id:"1",title:"审查代码",state:"done",note:"测试通过"},
+    {title:"更新文档",state:"waiting",note:"需要确认语言"},
+  ])};
+  assert.equal(activityText(answer.body),"已检查。");
+  finishActivities(group,user,answer,true,uid,2);
+  assert.equal(answer.body,"已检查。");
+  assert.deepEqual(user.activityIds,["1","2"]);
+  assert.deepEqual(group.activities.map(x=>x.state),["done","waiting"]);
+  const follow = {body:"关于「更新文档」，用中文"};
+  const result = {body:report([{id:"2",title:"更新文档",note:"已写入",state:"done"}])};
+  finishActivities(group,follow,result,false,uid,3);
+  assert.equal(group.activities[1].state,"waiting");
+  finishActivities(group,follow,result,true,uid,4);
+  assert.equal(group.activities.length,2);
+  assert.equal(group.activities[1].state,"done");
+  assert.deepEqual(follow.activityIds,["2"]);
+  assert.match(activityGuide(group.activities),/已写入/);
+  const other = {};
+  for(const body of [report([{state:"done"}]),report([]),report([{title:"x",state:"done",note:""}])+"\nexample"]) {
+    assert.equal(activityText(body),body);
+    finishActivities(other,{body:"你好"},{body},true,uid,5);
+  }
+  assert.equal(other.activities,undefined);
+});
+
 test("Room messages route to exact, distinct members and default to the first", async () => {
   const { roomRecipients } = await import("./room.js");
   const bots = ["Milo", "Lu", "Luna", "Lu Chen"].map(name => ({name}));
@@ -255,6 +310,22 @@ test("Contacts migrate once across workspaces without losing namesakes", async (
   addContact(storage,"profiles",{id:"4",name:"Koda"});
   assert.equal(contacts(storage,"profiles").length,3);
   assert.equal(storage['profiles:[null,null,"/a"]'],'[{"id":"1","name":"Milo"}]');
+});
+
+test("Bot proposals require a complete block and one unambiguous local target",async()=>{
+  const { readProposal } = await import("./bot-proposals.js");
+  const luna = {id:"l", name:"Luna", agent:"codex", model:"demo"};
+  const data = {action:"update", name:"Luna", agent:"opencode", model:"demo/chat"};
+  const block = obj => "请确认。\n```uwa-bot\n"+JSON.stringify(obj)+"\n```";
+  const text = block(data);
+  assert.deepEqual(readProposal(text,[luna]),{body:"请确认。",proposal:{
+    id:"l", name:"Luna", agent:"opencode", model:"demo/chat", before:{agent:"codex",model:"demo"}
+  }});
+  for (const profiles of [[], [{...luna,remote:true}], [luna,{...luna,id:"other"}]])
+    assert.equal(readProposal(text,profiles),undefined);
+  for (const invalid of [text.slice(0,-1), text+"\n还有内容",block({...data,action:"create"}),
+      block({...data,agent:"missing"}),block({...data,model:"invalid\nmodel"})])
+    assert.equal(readProposal(invalid,[luna]),undefined);
 });
 
 test("CLI activity combines starts and results and keeps provider details",async()=>{

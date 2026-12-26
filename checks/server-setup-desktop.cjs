@@ -33,29 +33,29 @@ app.on("browser-window-created",(_,w)=>{
     await js(`{const f=document.querySelector('#modal');f.elements.target.value=${literal(target)};f.elements.root.value=${literal(f.root)};f.elements.compatibility.checked=true;f.requestSubmit()}`);
     await wait("!document.querySelector('dialog').open");
   }
+  const decide=require("./owner-decision.cjs")(js,wait);
   c.once("did-finish-load",async()=>{
     try{
       await connect("uwa-ci");await state("setup");
       assert.equal(service("server.lookup",endpoint),null);
-      // Native confirmation is simulated; the real renderer submits nothing
+      // The real renderer must submit nothing
       // if it is declined, then follows the actual owner's install path.
       const events=()=>fs.existsSync(path.join(f.dir,"channel-events.jsonl"))?fs.readFileSync(path.join(f.dir,"channel-events.jsonl"),"utf8").trim().split("\n").filter(Boolean).map(JSON.parse):[];
-      const noRequest=name=>assert.equal(events().filter(e=>e.scenario===name).length,0,"declined/unresolved native confirmation must not submit SSH request");
+      const noRequest=name=>assert.equal(events().filter(e=>e.scenario===name).length,0,"declined/unresolved confirmation must not submit SSH request");
       process.env.UWA_CHANNEL_CASE="native-confirm-cancel";
-      await js("void(window.confirm=()=>new Promise(r=>{window.__nativeDecision=r}))");
-      await click("安装");await wait("typeof window.__nativeDecision==='function'");
+      await click("安装");await wait("!!document.querySelector('dialog.owner-confirm[open]')");
       await state("setup");noRequest("native-confirm-cancel");
-      await js("window.__nativeDecision(false);delete window.__nativeDecision");
+      await decide(false);
       await new Promise(r=>setTimeout(r,250));await state("setup");noRequest("native-confirm-cancel");
       assert.equal(service("server.lookup",endpoint),null);
-      process.env.UWA_CHANNEL_CASE="native-confirm-acl-error";
-      await js("void(window.confirm=()=>Promise.reject('Command plugin:dialog|message not allowed by ACL'))");
-      await click("安装");await wait("document.querySelector('#toast').innerText.includes('ACL')");noRequest("native-confirm-acl-error");
+      process.env.UWA_CHANNEL_CASE="confirm-dialog-error";
+      await js(`{const proto=HTMLDialogElement.prototype, show=proto.showModal;
+        proto.showModal=function(){proto.showModal=show;throw Error("fixture modal unavailable")};}`);
+      await click("安装");await wait("document.querySelector('#toast').innerText.includes('fixture modal unavailable')");noRequest("confirm-dialog-error");
       process.env.UWA_CHANNEL_CASE="native-confirm-accept";
-      await js("void(window.confirm=()=>new Promise(r=>{window.__nativeDecision=r}))");
-      await click("安装");await wait("typeof window.__nativeDecision==='function'");
+      await click("安装");await wait("!!document.querySelector('dialog.owner-confirm[open]')");
       await state("setup");noRequest("native-confirm-accept");
-      await js("window.__nativeDecision(true);delete window.__nativeDecision");
+      await decide(true);
       await wait("document.querySelector('#modal input[name=fingerprint]')!==null && document.querySelector('dialog').open");
       assert(await js("document.querySelector('.server-verify-guidance').innerText.includes('独立信任')"));
       assert.equal(await js("document.querySelector('#modal input[name=fingerprint]').value"),"");
@@ -118,11 +118,11 @@ app.on("browser-window-created",(_,w)=>{
       await wait(`${rankRows}[0].querySelector('span').textContent===${literal(edited)}`);
       await wait(`!Object.keys(localStorage).filter(k=>k.startsWith('uwa.remote.primary:')).some(k=>JSON.parse(localStorage[k]).order)`);
       assert.equal(await js(`document.querySelector(${literal(composer)}).value`),"KEEP_DRAFT");
-      await js("void(window.confirm=()=>Promise.resolve(false))");await rankClick("GUI_CHANGE_B","delete");
+      await rankClick("GUI_CHANGE_B","delete");await decide(false);
       await new Promise(r=>setTimeout(r,150));assert(await js(`${rankRows}.some(r=>r.innerText.includes('GUI_CHANGE_B'))`));
-      await js("void(window.confirm=()=>Promise.resolve(true))");await rankClick("GUI_CHANGE_B","delete");
+      await rankClick("GUI_CHANGE_B","delete");await decide(true);
       await wait(`${rankRows}.length===2`);
-      await rankClick("GUI_CHANGE_CLIPPED","delete");await wait(`${rankRows}.length===1`);
+      await rankClick("GUI_CHANGE_CLIPPED","delete");await decide(true);await wait(`${rankRows}.length===1`);
       assert.equal(await js(`document.querySelector(${literal(composer)}).value`),"KEEP_DRAFT");
       fs.writeFileSync(path.join(f.root,"release-gui-change"),"go");await wait(`document.querySelector('${pane} .remote-primary-queue').hidden`);
       assert.deepEqual(fs.readFileSync(path.join(f.root,"gui-change-order"),"utf8").trim().split("\n"),["GUI_CHANGE_HOLD","GUI_CHANGE_EDITED"]);

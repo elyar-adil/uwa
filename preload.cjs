@@ -9,7 +9,22 @@ ipc.on("output", (_, key, data) => {
 });
 contextBridge.exposeInMainWorld("uwa", {
   mac: process.platform === "darwin",
+  windowControls: {
+    minimize: () => ipc.invoke("windowControl", "minimize"),
+    toggleMaximize: () => ipc.invoke("windowControl", "toggleMaximize"),
+    close: () => ipc.invoke("windowControl", "close"),
+    getCloseBehavior: () => ipc.invoke("closeBehavior"),
+    setCloseBehavior: value => ipc.invoke("closeBehavior", value),
+    onExitRequest: fn => ipc.on("confirm-exit", async () => {
+      let approved = false;
+      try { approved = (await fn()) === true; }
+      finally { ipc.send("confirm-exit-result", approved); }
+    }),
+    state: () => ipc.invoke("windowState"),
+    onState: (fn) => ipc.on("window-state", (_, state) => fn(state)),
+  },
   desktopInfo: () => ipc.invoke("desktopInfo"),
+  setGitMenuVisible: (visible) => ipc.invoke("gitMenu", visible),
   hosts: () => ipc.invoke("hosts"),
   saveHost: (q) => ipc.invoke("saveHost", q),
   keyPath: () => ipc.invoke("keyPath"),

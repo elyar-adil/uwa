@@ -87,7 +87,7 @@ app.on("browser-window-created", (_, w) => {
             (await c.capturePage()).toPNG(),
           );
         await js(
-          "document.querySelector('[data-action=init]').click();document.querySelector('#modal input').value='fresh';document.querySelector('#modal').requestSubmit()",
+          "document.querySelector('#plugin-git').click();document.querySelector('[data-action=init]').click();document.querySelector('#modal input').value='fresh';document.querySelector('#modal').requestSubmit()",
         );
         await wait("document.querySelector('#projectName').title.endsWith('/fresh') && !document.querySelector('dialog').open");
         assert.equal(await js("document.querySelectorAll('#records .contact').length"),0);
@@ -134,7 +134,7 @@ app.on("browser-window-created", (_, w) => {
           await js("document.querySelector('#brief').value"),
           "@hello.js ",
         );
-        assert(await js("document.querySelector('#soloEngine').disabled && document.querySelector('#soloEngine').value === 'opencode'"));
+        assert(await js("!document.querySelector('#soloEngine').disabled && document.querySelector('#soloEngine').value === 'opencode'"));
         await js("document.querySelector('#soloModel summary').click()");
         await wait(
           "document.querySelector('.model-options')?.textContent.includes('anthropic/claude-test')",

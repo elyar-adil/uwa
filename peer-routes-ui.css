@@ -15,9 +15,6 @@ dialog.peer-routes-dialog {width:min(600px,calc(100vw - 32px));max-height:calc(1
 .peer-route-body textarea {resize:vertical;min-height:80px;white-space:pre-wrap;overflow-wrap:anywhere;font:11px/1.5 monospace;user-select:text}
 .peer-route-fingerprint,.peer-route-scope {white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;font:11px/1.5 monospace;background:var(--base);border:1px solid var(--line);border-radius:7px;padding:8px;max-height:160px;overflow:auto;margin:0}
 .peer-route-status,.peer-route-error {color:var(--danger,#b44b47);font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere}
-#records .peer-routes-entry {margin:2px 4px 7px;display:flex;align-items:center;justify-content:flex-end}
-#records .peer-routes-entry button {width:auto;font-size:11px;padding:3px 8px;min-height:24px;gap:5px;color:var(--muted)}
-#records .peer-routes-entry svg {width:13px;height:13px}
 
 /* Compact owner record list: native-style separators, status first, no UUID
    wall or heavy colored cards. Exact identifiers live in one disclosure. */

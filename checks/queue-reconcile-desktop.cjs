@@ -107,6 +107,7 @@ app.on("browser-window-created",(_,window)=>{
    assert(await js("document.querySelector('#sendQueue .queueEntry[data-state=pending] [data-queue-action=priority]').disabled"));
    await js(`{const button=${check};button.click();button.click()}`);
    await wait("document.querySelector('#toast').textContent.includes('尚无原请求的接收回执')");
+   await require("./owner-decision.cjs")(js,wait)(false);
    const cached=await readGroup(session);assert.equal(cached.bots[0].messageQueue[0].state,"unknown");assert.equal(cached.bots[0].pendingRun.id,"missing");assert.equal(cached.bots[0].messageQueue[1].state,"pending");assert(cached.bots[0].queuePaused);
    await transcript("ACTIVE_ORIGINAL",active.id);await transcript("TERMINAL_ORIGINAL",terminal.id);
    assert.equal(lookup("missing").task,null);assert.equal(service("task.list").length,2);

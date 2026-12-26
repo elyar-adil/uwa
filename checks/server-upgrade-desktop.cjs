@@ -14,6 +14,7 @@ app.on("browser-window-created",(_,w)=>{
   const wait=async code=>{const until=Date.now()+35000;while(!await js(code)){if(Date.now()>until)throw Error(code+"\n"+await js("document.body.innerText.slice(0,2200)"));await new Promise(r=>setTimeout(r,100));}};
   const state=s=>wait(`document.querySelector('.remote-server-panel')?.dataset.serverState===${literal(s)}`);
   const click=text=>js(`[...document.querySelectorAll('.remote-server-actions button')].find(b=>b.innerText.includes(${literal(text)})).click()`);
+  const decide=require("./owner-decision.cjs")(js,wait);
   c.once("did-finish-load",async()=>{
     try{
       await js("document.querySelector('#ssh').click()");
@@ -22,15 +23,13 @@ app.on("browser-window-created",(_,w)=>{
       await wait("!document.querySelector('dialog').open");await state("upgrade");
       assert.equal(service("server.lookup",endpoint),null);
       const journal=path.join(f.dir,"home/.uwa/remote-upgrade.json");
-      await js("void(window.confirm=()=>new Promise(r=>{window.__nativeDecision=r}))");
-      await click("维护升级");await wait("typeof window.__nativeDecision==='function'");
+      await click("维护升级");await wait("!!document.querySelector('dialog.owner-confirm[open]')");
       await state("upgrade");assert(fs.existsSync(journal));
-      await js("window.__nativeDecision(false);delete window.__nativeDecision");
+      await decide(false);
       await new Promise(r=>setTimeout(r,250));await state("upgrade");assert(fs.existsSync(journal));
-      await js("void(window.confirm=()=>new Promise(r=>{window.__nativeDecision=r}))");
-      await click("维护升级");await wait("typeof window.__nativeDecision==='function'");
+      await click("维护升级");await wait("!!document.querySelector('dialog.owner-confirm[open]')");
       await state("upgrade");assert(fs.existsSync(journal));
-      await js("window.__nativeDecision(true);delete window.__nativeDecision");
+      await decide(true);
       await wait("document.querySelector('#modal input[name=fingerprint]')!==null && document.querySelector('dialog').open");
       assert(!fs.existsSync(path.join(f.dir,"home/.uwa/remote-upgrade.json")));
       assert.equal(await js("document.querySelector('#modal input[name=fingerprint]').value"),"");

@@ -1,4 +1,5 @@
 import { installUpdateSettings } from "./update-ui.js";
+import { installPluginSettings } from "./plugins.js";
 const system = matchMedia("(prefers-color-scheme: light)");
 export const light = () =>
   (localStorage.theme || "system") === "system"
@@ -31,10 +32,17 @@ export const sends = (e) =>
 export function preferences(tasks) {
   const d = document.createElement("dialog");
   d.className = "preferences";
-  d.innerHTML =
-    '<header><strong>设置</strong><b></b><button aria-label="关闭设置">×</button></header>';
+  d.setAttribute("aria-labelledby", "preferences-title");
+  d.innerHTML = `
+    <header>
+      <h2 id="preferences-title">设置</h2>
+      <button type="button" aria-label="关闭设置"><i data-lucide="x"></i></button>
+    </header>
+    <section aria-labelledby="display-title"><h3 id="display-title">外观与字号</h3></section>
+    <section aria-labelledby="behavior-title"><h3 id="behavior-title">操作习惯</h3></section>`;
   document.body.append(d);
   d.querySelector("button").onclick = () => d.close();
+  const [display, behavior] = d.querySelectorAll("section");
   const dispatch = document.querySelector("#dispatch");
   function apply() {
     document.body.classList.toggle("light", light());
@@ -42,8 +50,6 @@ export function preferences(tasks) {
       "--chat-size",
       (Number(localStorage.chatSize) || 15) + "px",
     );
-    document.body.classList.toggle("still", localStorage.motion === "off");
-    document.dispatchEvent(new Event("motionchange"));
     dispatch.title =
       (dispatch.getAttribute("aria-label") || "发送") + " (" + shortcut() + ")";
     tasks().forEach((t) => {
@@ -51,23 +57,28 @@ export function preferences(tasks) {
       t.resize?.(+localStorage.size || 14);
     });
   }
-  function add(key, title, options, initial) {
+  function choice(group, title, options) {
     const row = document.createElement("label");
     row.textContent = title;
     const s = document.createElement("select");
     s.setAttribute("aria-label", title);
     for (const [value, name] of options) s.add(new Option(name, value));
+    row.append(s);
+    group.append(row);
+    return s;
+  }
+  function add(group, key, title, options, initial) {
+    const s = choice(group, title, options);
     s.value = localStorage[key] || initial;
     if (s.selectedIndex < 0) s.value = initial;
     s.onchange = () => {
       localStorage[key] = s.value;
       apply();
     };
-    row.append(s);
-    d.append(row);
   }
   const sizes = Array.from({ length: 14 }, (_, i) => [i + 11, i + 11 + " px"]);
   add(
+    display,
     "theme",
     "外观",
     [
@@ -77,9 +88,10 @@ export function preferences(tasks) {
     ],
     "system",
   );
-  add("chatSize", "聊天字号", sizes, 15);
-  add("size", "编辑器和终端字号", sizes, 14);
+  add(display, "chatSize", "聊天字号", sizes, 15);
+  add(display, "size", "编辑器和终端字号", sizes, 14);
   add(
+    behavior,
     "sendKey",
     "发送消息",
     [
@@ -88,17 +100,50 @@ export function preferences(tasks) {
     ],
     "enter",
   );
-  add(
-    "motion",
-    "鸟群动画",
-    [
-      ["auto", "跟随系统"],
-      ["off", "关闭"],
-    ],
-    "auto",
-  );
+  const controls = window.uwa.windowControls;
+  let loadCloseBehavior;
+  if (controls?.setCloseBehavior) {
+    const close = choice(behavior, "关闭窗口时", [
+      ["quit", "直接退出"],
+      ["tray", "隐藏到系统托盘"],
+    ]);
+    const status = document.createElement("div");
+    status.setAttribute("role", "alert");
+    behavior.append(status);
+    let saved = "quit";
+    let busy = false;
+    async function sync(value) {
+      if (busy) return;
+      busy = close.disabled = true;
+      status.textContent = "";
+      try {
+        if (value) {
+          await controls.setCloseBehavior(value);
+          saved = value;
+        } else {
+          saved = (await controls.getCloseBehavior()) === "tray" ? "tray" : "quit";
+        }
+        close.disabled = false;
+      } catch {
+        close.disabled = !value;
+        status.textContent = value
+          ? "未能保存关闭方式，请重试。"
+          : "未能读取关闭方式，请重新打开设置。";
+      } finally {
+        close.value = saved;
+        busy = false;
+      }
+    }
+    loadCloseBehavior = () => sync();
+    close.onchange = () => sync(close.value);
+  }
+  installPluginSettings(d);
   installUpdateSettings(d);
-  document.querySelector("#settings").onclick = () => d.showModal();
+  document.querySelector("#settings").onclick = () => {
+    loadCloseBehavior?.();
+    d.showModal();
+    d.scrollTop = 0;
+  };
   system.addEventListener("change", apply);
   apply();
 }
@@ -107,6 +152,15 @@ export function preferences(tasks) {
 function openMenu(s) {
   const menu = document.createElement("dialog");
   menu.className = "choices";
+  if (s.closest(".harness")) {
+    menu.classList.add("harness-menu");
+    const label = document.createElement("strong");
+    label.textContent = "切换引擎";
+    menu.append(label);
+    const hint = document.createElement("small");
+    hint.textContent = "仅影响当前会话，发送时附带近期对话";
+    menu.append(hint);
+  }
   menu.setAttribute("aria-label", s.getAttribute("aria-label") || "选择");
   const rect = s.getBoundingClientRect();
   for (const opt of s.options) {

@@ -13,8 +13,10 @@ app.on("browser-window-created",(_,w)=>{
   const wait=async expr=>{const end=Date.now()+30000;while(!await js(expr)){if(Date.now()>end)throw Error(expr+"\n"+await js("document.body.innerText.slice(0,2200)"));await new Promise(r=>setTimeout(r,100));}};
   const state=s=>wait(`document.querySelector('.remote-server-panel')?.dataset.serverState===${literal(s)}`);
   const click=async label=>{const q=`[...document.querySelectorAll('.remote-server-actions button')].find(b=>b.innerText.includes(${literal(label)})&&!b.disabled)`;await wait(`!!(${q})`);await js(`(${q}).click()`);};
+  const decide=require("./owner-decision.cjs")(js,wait);
   c.once("did-finish-load",async()=>{
     try{
+      await js("document.querySelector('#plugin-peer-routes').click()");
       await js("document.querySelector('#ssh').click()");
       await wait("document.querySelector('#modal input[name=target]')&&document.querySelector('dialog').open");
       await js(`{const f=document.querySelector('#modal');f.elements.target.value="uwa-ci";f.elements.root.value=${literal(f.root)};f.requestSubmit()}`);
@@ -22,12 +24,10 @@ app.on("browser-window-created",(_,w)=>{
       await click("匹配客户端 2.0.18");
       const linkEnd=Date.now()+5000;while(!opened.length&&Date.now()<linkEnd)await new Promise(r=>setTimeout(r,25));
       assert.deepEqual(opened,["https://github.com/elyar-adil/uwa/releases/tag/v2.0.18-preview.19"]);
-      await js("void(window.confirm=()=>Promise.resolve(false))");
-      await click("使用 2.0.18");await state("degraded");
+      await click("使用 2.0.18");await decide(false);await state("degraded");
       const request=(op,data={})=>backend.request({op,target:"uwa-ci",root:f.root,binding:f.binding,serverRequired:true,...data});
       await assert.rejects(request("remotePrimaryCatalog"),/runtime|integrity|version/i);
-      await js("void(window.confirm=()=>Promise.resolve(true))");
-      await click("使用 2.0.18");await state("previous-ready");
+      await click("使用 2.0.18");await decide(true);await state("previous-ready");
       assert(await js("document.querySelector('.remote-server-description').innerText.includes('跨节点路由禁用')"));
       assert(await js("document.querySelector('.remote-server-description').innerText.includes('不包含新版中断后会话恢复修复')"));
       assert(!await js("[...document.querySelectorAll('.remote-server-actions button')].some(b=>b.innerText==='维护准入')"));
@@ -50,7 +50,7 @@ app.on("browser-window-created",(_,w)=>{
       await js("document.querySelector('.peer-routes-entry button').click()");
       await wait("document.querySelector('.peer-route-status')?.innerText.includes('匹配版本')");
       await js("[...document.querySelectorAll('.peer-routes-dialog button')].find(b=>b.innerText==='关闭').click()");
-      await click("退出兼容模式");await state("degraded");
+      await click("退出兼容模式");await decide(true);await state("degraded");
       await assert.rejects(request("remotePrimaryCatalog"),/runtime|integrity|version/i);
       console.log("PASS current Electron explicit 2.0.18 compatibility, declined selection, old primary conversation, peer disabled, explicit exit");
       finish(0);

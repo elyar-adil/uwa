@@ -19,6 +19,7 @@ app.on("browser-window-created",(_,w)=>{
       await new Promise(r=>setTimeout(r,80));
     }
   }
+  const decide=require("./owner-decision.cjs")(js,wait);
   c.once("did-finish-load",async()=>{
     try{
       await wait("!!document.querySelector('button[title=\"MemoryFixture · Bot 设置\"]')");
@@ -57,7 +58,14 @@ app.on("browser-window-created",(_,w)=>{
       assert.equal(switched.memoryPolicy,"inject");
       assert.equal(switched.memory,"Identity preference");
       assert.equal(service("memory.get",{botId:bot.id,id:record.id}).body,"GUI_UPDATED");
-      await js("window.confirm=()=>true;document.querySelector('[data-memory-delete]').click()");
+      await js("document.querySelector('[data-memory-delete]').click()");
+      await wait("document.activeElement.matches('dialog.owner-confirm [data-decision=cancel]')");
+      assert.equal(await js("document.querySelector('.owner-confirm h2').innerText"),"删除这条个人记忆？");
+      c.sendInputEvent({type:"keyDown",keyCode:"Escape"});
+      c.sendInputEvent({type:"keyUp",keyCode:"Escape"});
+      await wait("!document.querySelector('dialog.owner-confirm')");
+      assert.equal(service("memory.list",{botId:bot.id}).length,1);
+      await js("document.querySelector('[data-memory-delete]').click()");await decide(true);
       await wait("document.querySelector('.memoryList').textContent.includes('没有找到个人记忆')");
       assert.equal(service("memory.list",{botId:bot.id}).length,0);
       assert.equal(service("memory.list",{botId:peer.id})[0].body,"PEER_HIDDEN");

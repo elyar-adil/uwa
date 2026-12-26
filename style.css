@@ -186,10 +186,21 @@ section {
   text-align: center;
   margin-bottom: 14px;
 }
-#sky canvas,
-.welcome canvas {
-  width: min(490px, 100%);
+.soloArea:has(> .sky) {
+  width: 100%;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 0;
+}
+.soloArea .sky {
+  display: block;
+  width: min(100%, 124vh, 1320px);
+  aspect-ratio: 2.24;
+  min-width: 0;
   cursor: pointer;
+  background:
+    radial-gradient(ellipse at 35% 54%, #275a9747, transparent 56%),
+    radial-gradient(ellipse at 70% 44%, #74549a3d, transparent 48%);
+  mask-image: radial-gradient(ellipse closest-side, black 66%, transparent 100%);
 }
 h1 {
   font-size: 26px;
@@ -771,9 +782,6 @@ dialog.patch pre {
 .landing {
   width: min(620px, 90%);
   text-align: center;
-}
-.landing canvas {
-  width: min(395px, 88%);
 }
 #choices {
   display: grid;
@@ -1438,10 +1446,7 @@ header [popover],
   flex: 0 0 53px;
 }
 .overlay main > header {
-  padding-right: max(
-    156px,
-    calc(100vw - env(titlebar-area-width, 100vw) + 12px)
-  );
+  padding-right: 132px;
 }
 @media (min-width: 981px) {
   .overlay:not(.rightOff) main > header {
@@ -1464,8 +1469,7 @@ header [popover],
   display: none;
 }
 @media (prefers-reduced-motion: reduce) {
-  #sky canvas,
-  .welcome canvas {
+  .soloArea .sky {
     cursor: default;
   }
 }
@@ -1502,46 +1506,160 @@ body.light #team:has(.focused, .soloArea) #dispatch {
   background: #26384f;
   color: white;
 }
-body.light .welcome > canvas,
-body.light #sky > canvas {
-  filter: invert(1);
-}
-body.still #sky canvas,
-body.still .welcome canvas {
-  cursor: default;
+body.light .soloArea .sky {
+  background:
+    radial-gradient(ellipse at 70% 53%, #ffb27055, transparent 43%),
+    radial-gradient(ellipse at 38% 44%, #6da6ff66, transparent 55%),
+    radial-gradient(ellipse at 43% 65%, #cc9fd155, transparent 56%);
 }
 #board .focused .log,
 #board .lane .log,
 #compose textarea {
   font-size: var(--chat-size, 15px);
 }
-dialog.preferences {
-  width: min(420px, 90vw);
-  padding: 8px 22px 14px;
+dialog.owner-confirm {
+  width: min(410px, calc(100vw - 28px));
+  padding: 22px 24px;
   background: var(--menu);
   border-radius: 16px;
+  box-shadow: 0 16px 64px #0003;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+.owner-confirm h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.55;
+}
+.owner-confirm p {
+  margin: 10px 0 0;
+  font-size: 13px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  color: var(--subtle);
+}
+.owner-confirm-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+  margin-top: 22px;
+}
+.owner-confirm-actions button {
+  min-width: 72px;
+  justify-content: center;
+  border-radius: 9px;
+  padding: 7px 14px;
+  border: 1px solid var(--edge);
+}
+.owner-confirm-actions button.primary {
+  border-color: transparent;
+}
+.owner-confirm-actions button.primary:hover {
+  filter: brightness(1.1);
+}
+.owner-confirm-actions button:focus-visible {
+  outline-offset: 2px;
+}
+dialog.preferences {
+  --gutter: clamp(16px, 4vw, 24px);
+  width: min(480px, calc(100vw - 28px));
+  padding: 0 var(--gutter);
+  background: var(--menu);
+  border-radius: 16px;
+  box-shadow: 0 16px 64px #0003;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scroll-padding-top: 56px;
 }
 .preferences header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--menu);
+  justify-content: space-between;
   padding: 0;
 }
-.preferences header strong {
-  font-size: 16px;
+.preferences h2 {
+  font-size: 17px;
+  margin: 0;
 }
 .preferences header button {
-  font-size: 22px;
+  margin-right: -6px;
 }
-.preferences label {
-  justify-content: space-between;
-  padding: 12px 0;
-  font-size: 13px;
+/* Keep the updater and preference groups in flow, outside the app pane layout. */
+.preferences > section {
+  position: static;
+  display: block;
+  margin: 0;
+  padding: 14px 0;
 }
-.preferences label + label {
+.preferences > section + section {
   border-top: 1px solid var(--line);
 }
+.preferences h3,
+.preferences .update-heading strong {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: normal;
+  line-height: 20px;
+  margin: 0;
+}
+.preferences h3,
+.preferences .update-heading {
+  margin-bottom: 4px;
+}
+.preferences label {
+  margin: 0;
+  justify-content: space-between;
+  padding: 5px 0;
+  color: var(--subtle);
+  font-size: 13px;
+}
 .preferences select {
-  width: 140px;
-  background-color: var(--highlight);
+  width: 184px;
+  color: var(--ink);
+  background-color: var(--panel);
+  border: 1px solid var(--edge);
   border-radius: 8px;
+}
+.preferences select:hover {
+  border-color: var(--muted);
+}
+.preferences [role="alert"] {
+  font-size: 12px;
+  color: var(--danger);
+}
+.preferences .update-status {
+  margin-top: 6px;
+}
+.preferences .update-status[data-update-state="available"] {
+  color: var(--success);
+}
+.preferences .update-actions button {
+  color: var(--ink);
+}
+.preferences .update-actions button:disabled {
+  color: var(--muted);
+}
+.preferences .update-actions [data-update-package] {
+  border-color: var(--violet);
+  color: var(--violet);
+}
+@media (max-height: 640px) {
+  .preferences > section {
+    padding: 10px 0;
+  }
+}
+@media (max-width: 400px) {
+  .preferences label {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .preferences select {
+    width: 100%;
+  }
 }
 select,
 .model-picker summary {
@@ -1905,7 +2023,7 @@ aside > header,
   width: 100%;
 }
 #botContext button:last-child,
-.botSettings button:first-child:not(.portraits button) {
+.botSettings .delete-bot {
   color: var(--danger, #f68a88);
 }
 .botSettings {
@@ -1935,6 +2053,36 @@ aside > header,
 .botSettings textarea {
   resize: vertical;
 }
+.bot-defaults {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 12px;
+}
+.bot-defaults > div {min-width: 0}
+.bot-defaults .model-picker {max-width: none}
+.bot-defaults :is(select, summary),
+.bot-defaults button:disabled {
+  width: 100%;
+  height: 36px;
+  margin: 6px 0;
+  background-color: var(--highlight);
+  border-radius: 8px;
+  font-size: 13px;
+  text-align: left;
+}
+.botSettings .bot-defaults select {margin: 6px 0}
+.bot-defaults summary {line-height: 22px}
+.bot-defaults summary:focus-visible {outline: 2px solid var(--violet)}
+.bot-defaults .model-popup,
+#fields .bot-defaults .model-popup {
+  position: fixed;
+  bottom: auto;
+  overflow: auto;
+  width: min(350px, 90vw);
+}
+.bot-defaults .model-popup .hint {padding: 4px 8px 8px; font-size: 12px}
+.bot-defaults .model-popup .hint:empty {display: none}
+.bot-defaults .model-popup button {white-space: normal; overflow-wrap: anywhere}
 .botSettings .memoryEditor {
   border-top: 1px solid var(--line);
   padding-top: 18px;
@@ -2270,11 +2418,8 @@ body.light .log .user {
   overscroll-behavior: contain;
 }
 #modelBar {
-  width: min(780px, 100%);
-  align-self: center;
+  min-width: 0;
   display: flex;
-  padding: 4px 8px 0;
-  min-height: 34px;
   align-items: center;
 }
 #modelBar:empty {
@@ -2289,7 +2434,7 @@ body.light .log .user {
   min-width: 0;
 }
 #modelBar #scope > select {
-  max-width: min(150px, 38%);
+  max-width: min(130px, 22%);
   font-size: 12px;
 }
 #modelBar small {

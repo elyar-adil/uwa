@@ -53,6 +53,7 @@ app.on("browser-window-created",(_,window)=>{
    await pause(100);
   }
  }
+ const decide=require("./owner-decision.cjs")(js,wait);
  wc.once("did-finish-load",async()=>{
   try {
    await wait("!document.body.classList.contains('starting') && document.querySelector('#inbox').offsetWidth>0 && document.querySelectorAll('[data-card-id]').length>=2");
@@ -116,16 +117,16 @@ app.on("browser-window-created",(_,window)=>{
    await shot("task-tree-dark-narrow");
    window.setSize(1360,880);
    await js("document.body.classList.add('light')");
-   await js(`${entry(queued.id)}.querySelector('summary').click(); void(window.confirm=()=>Promise.resolve(false)); ${entry(queued.id)}.querySelector('button').click()`);
+   await js(`${entry(queued.id)}.querySelector('summary').click(); ${entry(queued.id)}.querySelector('button').click()`);await decide(false);
    await pause(300);assert.equal(cli("delegate","get",queued.id).state,"queued");
-   await js(`${childDetails(done.id)}.querySelector('summary').focus(); void(window.confirm=()=>Promise.resolve(true)); ${entry(queued.id)}.querySelector('button').click()`);
+   await js(`${childDetails(done.id)}.querySelector('summary').focus(); ${entry(queued.id)}.querySelector('button').click()`);await decide(true);
    await wait(`${state(queued.id)}==='cancelled'`);
    assert.equal(cli("delegate","get",queued.id).state,"cancelled");
    assert(await js(`${parentRow}.open && ${entry(done.id)}.open && ${entry(queued.id)}.open`));
    assert(await js(`document.activeElement===${childDetails(done.id)}.querySelector('summary')`));
    await js(`${entry(slow.id)}.querySelector('summary').click(); ${childDetails(slow.id)}.querySelector('summary').click(); ${history(slow.id,slow.childTaskId)}.querySelector('summary').click()`);
    await wait(`${observed(slow.id,slow.childTaskId)}==='running'`);
-   await js(`${entry(slow.id)}.querySelector('.execution-action').focus(); ${entry(slow.id)}.querySelector('.execution-action').click()`);
+   await js(`${entry(slow.id)}.querySelector('.execution-action').focus(); ${entry(slow.id)}.querySelector('.execution-action').click()`);await decide(true);
    await wait(`${state(slow.id)}==='cancelled'`);
    assert.equal(cli("delegate","get",slow.id).state,"cancelled");
    assert.equal(cli("task","get",slow.childTaskId).state,"cancelled");

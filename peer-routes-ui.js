@@ -1,4 +1,5 @@
 import { confirmOwner } from "./confirm-owner.js";
+import "./peer-routes-ui.css";
 // Owner-only GUI. Local operations use the local service; remote ownership
 // uses only the exact verified typed Server channel. Never sends a peer
 // message or transfers SSH keys/credentials on behalf of a task.

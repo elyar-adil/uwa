@@ -4,18 +4,56 @@ const { command } = require("./backend.cjs");
 const path=require("node:path");
 const fs=require("node:fs");
 const os=require("node:os");
-const quote=s=>"'"+s.replaceAll("'","'\\''")+"'";
+function installLauncher(file, body) {
+  // Windows can keep a running .cmd open. Concurrent tasks use the same
+  // launcher text, with their runtime, script and identity in the child env.
+  const installed = () => {
+    try { return fs.readFileSync(file, "utf8") === body; }
+    catch (error) { if (error.code !== "ENOENT") throw error; return false; }
+  };
+  if (installed()) return;
+  const tmp = file + "-" + require("node:crypto").randomUUID();
+  fs.writeFileSync(tmp, body, { mode: 0o700, flag: "wx" });
+  try { fs.renameSync(tmp, file); }
+  catch (error) {
+    fs.unlinkSync(tmp);
+    if (!installed()) throw error;
+  }
+}
 function agentCli(env) {
-  if(process.platform==="win32") return;
-  const root=process.env.UWA_STATE_DIR || path.join(os.homedir(),".uwa","service");
-  const folder=path.join(root,"bin");
-  fs.mkdirSync(folder,{recursive:true,mode:0o700});
-  const file=path.join(folder,"uwa");
-  const body="#!/bin/sh\nexec env ELECTRON_RUN_AS_NODE=1 "+quote(process.execPath)+" "+quote(path.join(__dirname,"cli.cjs"))+" \"$@\"\n";
-  const tmp=path.join(folder,"uwa-"+require("node:crypto").randomUUID());
-  fs.writeFileSync(tmp,body,{mode:0o700,flag:"wx"});
-  fs.renameSync(tmp,file);
-  env.PATH=folder+path.delimiter+(env.PATH||"");
+  const root = process.env.UWA_STATE_DIR || path.join(os.homedir(), ".uwa", "service");
+  const folder = path.resolve(root, "bin");
+  fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
+  // No credentials on disk or command lines. Refuse an unbound invocation
+  // even if a provider kept PATH but stripped the task environment.
+  installLauncher(path.join(folder, "uwa"), [
+    "#!/bin/sh",
+    '[ -n "$UWA_BOT_TOKEN" ] && [ -n "$UWA_CLI_RUNTIME" ] && [ -n "$UWA_CLI_SCRIPT" ] || exit 1',
+    'ELECTRON_RUN_AS_NODE=1 exec "$UWA_CLI_RUNTIME" "$UWA_CLI_SCRIPT" "$@"',
+    "",
+  ].join("\n"));
+  if (process.platform === "win32") {
+    installLauncher(path.join(folder, "uwa.cmd"), [
+      "@echo off",
+      "setlocal DisableDelayedExpansion",
+      "if not defined UWA_BOT_TOKEN exit /b 1",
+      "if not defined UWA_CLI_RUNTIME exit /b 1",
+      "if not defined UWA_CLI_SCRIPT exit /b 1",
+      'set "ELECTRON_RUN_AS_NODE=1"',
+      '"%UWA_CLI_RUNTIME%" "%UWA_CLI_SCRIPT%" %*',
+      "exit /b %errorlevel%",
+      "",
+    ].join("\r\n"));
+  }
+  const executable = file => process.platform === "win32" ? file.replaceAll("\\", "/") : file;
+  env.UWA_CLI_RUNTIME = executable(process.execPath);
+  env.UWA_CLI_SCRIPT = executable(path.join(__dirname, "cli.cjs"));
+  // A plain spread of process.env on Windows usually has "Path", not "PATH".
+  // Passing both keys to spawn can silently drop one of the values.
+  const key = process.platform === "win32"
+    ? Object.keys(env).find(k => k.toUpperCase() === "PATH") || "PATH"
+    : "PATH";
+  env[key] = folder + (env[key] ? path.delimiter + env[key] : "");
 }
 
 function invocation(q) {
@@ -242,8 +280,11 @@ function runBot(q, output) {
   }
   const [bin, args, input] = invocation(q);
   const env = { ...process.env, NO_COLOR: "1" };
-  delete env.UWA_BOT_TOKEN;
-  delete env.ELECTRON_RUN_AS_NODE;
+  for (const key of Object.keys(env)) {
+    const name = process.platform === "win32" ? key.toUpperCase() : key;
+    if (["UWA_BOT_TOKEN", "ELECTRON_RUN_AS_NODE", "UWA_CLI_RUNTIME", "UWA_CLI_SCRIPT"].includes(name))
+      delete env[key];
+  }
   // Unnamed local agents are deliberately unbound; they may not use owner CLI methods.
   if (!q.target) {
     env.UWA_BOT_TOKEN = q.serviceCredential || "unbound";

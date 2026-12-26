@@ -145,6 +145,7 @@ function execute(record, parent, api, limits = {}) {
           {
             botId: bot.id,
             agent: bot.agent,
+            model: bot.model,
             root: workspace,
             prompt,
             origin: "delegation",

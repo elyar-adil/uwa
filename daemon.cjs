@@ -3,7 +3,7 @@ const net = require("node:net");
 const fs = require("node:fs");
 const path = require("node:path");
 const { randomBytes, timingSafeEqual } = require("node:crypto");
-const { service, trackedRun, serviceDir } = require("./service.cjs");
+const { service, trackedRun, serviceDir, withDaemonStartup } = require("./service.cjs");
 const { runBot } = require("./bots.cjs");
 const dir = serviceDir(),
   descriptor = path.join(dir, "daemon.json"),
@@ -194,10 +194,39 @@ function action(method, data) {
   }
   throw Error("Unknown daemon method");
 }
+function staleLocalLock() {
+  if (process.env.UWA_EXPECTED_RUNTIME || process.env.UWA_EXPECTED_NODE || maintenance()) return false;
+  function read(file) {
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile() || stat.size > 1024 || (process.platform !== "win32" &&
+        (stat.uid !== process.getuid() || stat.mode & 0o077))) throw Error("Invalid daemon metadata");
+    return JSON.parse(fs.readFileSync(file, "utf8"));
+  }
+  try {
+    if (!fs.lstatSync(dir).isDirectory()) return false;
+    const owner = read(lock), info = read(descriptor);
+    if (!Number.isInteger(owner.pid) || owner.pid <= 0 || owner.pid > 0x7fffffff ||
+        owner.pid !== info.pid || info.version !== 1 || !Number.isInteger(info.port) ||
+        info.port < 1 || info.port > 65535 || typeof owner.token !== "string" ||
+        !/^[a-f0-9]{64}$/.test(owner.token) || owner.token !== info.token) return false;
+    try { process.kill(owner.pid, 0); }
+    catch (error) { return error.code === "ESRCH"; }
+  } catch {}
+  return false;
+}
+function claimLock() {
+  const claim = () => privateWrite(lock, { pid: process.pid, token }, "wx");
+  try { claim(); }
+  catch (error) {
+    if (error.code !== "EEXIST" || !staleLocalLock()) throw error;
+    fs.unlinkSync(lock);
+    claim();
+  }
+  ownsLock = true;
+}
 async function main() {
   service("bot.list"); // Creates/validates the private state directory.
-  privateWrite(lock, { pid: process.pid, token }, "wx");
-  ownsLock = true;
+  withDaemonStartup(claimLock);
   const server = net.createServer((socket) => {
     let buffer = "";
     socket.setEncoding("utf8");
