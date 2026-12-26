@@ -14,7 +14,7 @@ body {
   color: var(--ink, #d9d9e2);
   background: var(--base, #111216);
   font:
-    14px system-ui,
+    14px "Segoe UI Variable Text", "Segoe UI", system-ui, "PingFang SC", "Microsoft YaHei UI",
     sans-serif;
   --line: #292a31;
   --muted: #90919f;
@@ -239,8 +239,8 @@ textarea {
 }
 #send,
 .primary {
-  background: var(--violet);
-  color: var(--on-accent, #15121b);
+  background: var(--ink);
+  color: var(--base);
 }
 #send svg {
   stroke-width: 2.5;
@@ -330,12 +330,15 @@ input {
   background: var(--base, #16171c);
 }
 dialog {
-  width: 420px;
+  width: min(456px, calc(100vw - 28px));
   padding: 24px;
+  border-radius: 20px;
+  box-shadow: var(--popup-shadow);
   color: inherit;
 }
 dialog::backdrop {
-  background: #0009;
+  background: var(--scrim);
+  backdrop-filter: blur(4px);
 }
 input {
   width: 100%;
@@ -344,8 +347,28 @@ input {
 h3 {
   margin-top: 0;
 }
-#modal p,
-#toast {
+#modal h3 {font-size: 19px; font-weight: 640; margin: 0 0 22px}
+#modal p:empty {display: none}
+#modal > .row:last-child {margin-top: 18px}
+#modal > .row:last-child button, .bot-actions button {
+  justify-content: center;
+  font-size: 14px;
+  font-weight: 550;
+  border-radius: 10px;
+  min-height: 36px;
+  min-width: 74px;
+  padding: 8px 16px;
+}
+#cancel {border: 1px solid var(--edge); color: var(--ink)}
+#fields > label, .bot-defaults > div > small {
+  display: block;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--subtle);
+}
+#fields > input {margin: 6px 0 15px}
+#modal p, #toast.error {
   color: var(--danger, #ffc7bc);
   font-size: 13px;
   white-space: pre-wrap;
@@ -356,11 +379,18 @@ h3 {
   bottom: 36px;
   left: 50%;
   transform: translateX(-50%);
-  padding: 12px;
-  background: var(--edge, #39282b);
-  border-radius: 8px;
+  padding: 11px 16px;
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  background: var(--menu);
+  border: 1px solid var(--edge);
+  box-shadow: var(--popup-shadow);
+  border-radius: 12px;
   z-index: 10;
-  max-width: 80%;
+  max-width: min(520px, 80%);
+  max-height: 45vh;
+  overflow: auto;
 }
 pre {
   font: 12px/1.6 monospace;
@@ -636,7 +666,7 @@ h2 {
 }
 .log .user {
   background: var(--hover, #302a40);
-  color: var(--link, #e2d6ff);
+  color: var(--ink);
   padding: 10px;
   border-radius: 9px;
 }
@@ -673,11 +703,12 @@ h2 {
 }
 #team .primary {
   color: var(--on-accent, #211933);
-  background: var(--link, #b49aff);
+  background: var(--ink);
   font-weight: 600;
 }
 #team .primary:hover {
-  background: var(--link, #ccb9ff);
+  background: var(--ink);
+  filter: brightness(1.15);
 }
 #compose select {
   max-width: 35%;
@@ -836,10 +867,8 @@ dialog.patch pre {
 }
 #location,
 #title {
-  max-width: 48%;
   overflow: hidden;
   white-space: nowrap;
-  display: block;
   text-overflow: ellipsis;
 }
 #title {
@@ -924,24 +953,23 @@ aside > button {
   max-height: 220px;
   overflow: auto;
   z-index: 4;
-  background: var(--panel, #20212a);
+  background: var(--menu);
   border: 1px solid var(--edge, #41414b);
   border-radius: 10px;
   padding: 6px;
   min-width: 230px;
   max-width: 100%;
-  box-shadow: 0 6px 32px #0006;
+  box-shadow: var(--popup-shadow);
+  margin-bottom: 8px;
 }
 #suggestions button {
   width: 100%;
 }
-#suggestions button:first-child {
-  background: var(--edge, #37324c);
-}
+
 button:focus-visible,
 input:focus-visible,
 select:focus-visible {
-  outline: 2px solid var(--violet);
+  outline: 2px solid var(--focus-ring);
 }
 
 /* Conversations occupy the sidebar. Project actions stay next to the project list. */
@@ -1478,34 +1506,7 @@ body {
   --menu: #242528;
   --highlight: #34363a;
 }
-body.light {
-  color-scheme: light;
-  --base: #fff;
-  --panel: #f6f7f9;
-  --hover: #e9edf2;
-  --edge: #ccd2da;
-  --line: #e0e4ea;
-  --secondary: #616b79;
-  --muted: #626d7a;
-  --subtle: #444e5b;
-  --ink: #20252b;
-  --violet: #355988;
-  --link: #2e609b;
-  --success: #157049;
-  --warning: #945901;
-  --danger: #ac3131;
-  --on-accent: #fff;
-  --menu: #fff;
-  --highlight: #eaf0f8;
-}
-body.light aside {
-  background: #f4f5f7;
-}
-body.light #team .primary,
-body.light #team:has(.focused, .soloArea) #dispatch {
-  background: #26384f;
-  color: white;
-}
+body.light {color-scheme: light; --warning: #945901}
 body.light .soloArea .sky {
   background:
     radial-gradient(ellipse at 70% 53%, #ffb27055, transparent 43%),
@@ -1562,104 +1563,150 @@ dialog.owner-confirm {
   outline-offset: 2px;
 }
 dialog.preferences {
-  --gutter: clamp(16px, 4vw, 24px);
-  width: min(480px, calc(100vw - 28px));
-  padding: 0 var(--gutter);
-  background: var(--menu);
-  border-radius: 16px;
-  box-shadow: 0 16px 64px #0003;
+  width: min(670px, calc(100vw - 32px));
+  height: min(492px, calc(100dvh - 32px));
+  max-height: none;
+  padding: 0;
+  overflow: hidden;
+  grid-template-columns: 174px minmax(0,1fr);
+  grid-template-rows: 62px minmax(0,1fr);
+}
+dialog.preferences[open] {display: grid}
+.preferences header {
+  grid-column: 1 / -1;
+  padding: 0 20px 0 26px;
+  height: auto;
+  justify-content: space-between;
+}
+.preferences h2 {font-size: 18px; margin: 0; font-weight: 640}
+.preferences nav {
+  padding: 18px 12px;
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+}
+.preferences nav button {
+  width: 100%;
+  padding: 10px 14px;
+  gap: 11px;
+  margin-bottom: 4px;
+  border-radius: 10px;
+}
+.preferences nav button[aria-pressed=true] {
+  color: var(--ink);
+  background: var(--sidebar-thread-selected);
+  box-shadow: var(--shadow);
+  font-weight: 590;
+}
+.preferences nav button[aria-pressed=true] svg {color: var(--link)}
+.preferences > div {
+  padding: 24px 28px;
+  overflow: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
-  scroll-padding-top: 56px;
 }
-.preferences header {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  background: var(--menu);
-  justify-content: space-between;
-  padding: 0;
-}
-.preferences h2 {
-  font-size: 17px;
-  margin: 0;
-}
-.preferences header button {
-  margin-right: -6px;
-}
-/* Keep the updater and preference groups in flow, outside the app pane layout. */
-.preferences > section {
+.preferences section {
   position: static;
   display: block;
   margin: 0;
-  padding: 14px 0;
+  padding: 0;
+  border: 0;
 }
-.preferences > section + section {
+.preferences section + section {
   border-top: 1px solid var(--line);
+  margin-top: 16px;
+  padding-top: 18px;
 }
-.preferences h3,
-.preferences .update-heading strong {
-  font-size: 13px;
-  font-weight: 600;
+.preferences h3, .preferences .update-heading strong {
+  font-size: 15px;
+  font-weight: 620;
   letter-spacing: normal;
-  line-height: 20px;
+  line-height: 22px;
   margin: 0;
 }
-.preferences h3,
-.preferences .update-heading {
-  margin-bottom: 4px;
-}
+.preferences h3, .preferences .update-heading {margin-bottom: 10px}
 .preferences label {
   margin: 0;
   justify-content: space-between;
-  padding: 5px 0;
+  padding: 6px 0;
   color: var(--subtle);
-  font-size: 13px;
+  font-size: 14px;
 }
 .preferences select {
   width: 184px;
   color: var(--ink);
+  font-size: 13px;
   background-color: var(--panel);
-  border: 1px solid var(--edge);
-  border-radius: 8px;
+  border: 1px solid transparent;
+  border-radius: 9px;
 }
-.preferences select:hover {
-  border-color: var(--muted);
+.preferences select:hover {border-color: var(--edge)}
+.preferences [role="alert"] {font-size: 12px;color: var(--danger)}
+.preferences .update-status {margin-top: 16px}
+.preferences .update-status[data-update-state="available"] {color: var(--success)}
+.preferences .update-actions button {color: var(--ink); padding: 8px 12px}
+.preferences .update-actions button:disabled {color: var(--muted)}
+.preferences .update-actions [data-update-package] {color: var(--link)}
+.preferences .update-current {font: 12px system-ui}
+.preferences:has([data-update-state="available"]) [aria-controls="update-settings"]::after {
+  content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--success); margin-left: auto;
 }
-.preferences [role="alert"] {
+.theme-previews {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0,1fr));
+  gap: 14px;
+  padding: 4px 2px 10px;
+}
+.theme-previews button {
+  flex-direction: column;
+  padding: 0;
+  gap: 8px;
   font-size: 12px;
-  color: var(--danger);
+  background: transparent;
 }
-.preferences .update-status {
-  margin-top: 6px;
+.theme-previews button[aria-pressed=true] {color: var(--link); font-weight: 600}
+.theme-previews button > div {
+  --paper: #fff;
+  --dock: #eeeef0;
+  --bubble: #dedfe3;
+  --text: #93959b;
+  width: 100%;
+  height: 65px;
+  border-radius: 9px;
+  overflow: hidden;
+  box-shadow: 0 0 0 1px var(--edge);
+  background: var(--paper);
 }
-.preferences .update-status[data-update-state="available"] {
-  color: var(--success);
+.theme-previews button[value=dark] > div {
+  --paper: #28292c;
+  --dock: #1b1c1d;
+  --bubble: #525459;
+  --text: #b1b2b5;
 }
-.preferences .update-actions button {
-  color: var(--ink);
+.theme-previews button[value=system] > div {
+  --paper: linear-gradient(115deg,#fff 50%,#28292c 50%);
+  --bubble: #525459;
 }
-.preferences .update-actions button:disabled {
-  color: var(--muted);
+.theme-previews button > div > div {
+  height: 100%;
+  border-left: solid 23px var(--dock);
+  background:
+    linear-gradient(var(--bubble) 0 0) right 10px top 13px / 36% 8px,
+    linear-gradient(var(--text) 0 0) left 10px top 31px / 65% 3px,
+    linear-gradient(var(--text) 0 0) left 10px top 39px / 40% 3px;
+  background-repeat: no-repeat;
 }
-.preferences .update-actions [data-update-package] {
-  border-color: var(--violet);
-  color: var(--violet);
-}
-@media (max-height: 640px) {
-  .preferences > section {
-    padding: 10px 0;
-  }
+.theme-previews button:hover > div {box-shadow: 0 0 0 1px var(--muted)}
+.theme-previews button[aria-pressed=true] > div {box-shadow: 0 0 0 1px var(--base),0 0 0 3px var(--focus-ring)}
+@media (max-width: 635px) {
+  dialog.preferences {grid-template-columns: 100%;grid-template-rows: 52px auto minmax(0,1fr)}
+  .preferences nav {display: flex; padding: 6px 10px; gap: 4px; border-right: 0}
+  .preferences nav button {justify-content: center; padding: 8px 3px; gap: 5px; margin: 0}
+  .preferences > div {padding: 16px}
 }
 @media (max-width: 400px) {
-  .preferences label {
-    align-items: stretch;
-    flex-direction: column;
-    gap: 4px;
-  }
-  .preferences select {
-    width: 100%;
-  }
+  .preferences label {align-items: stretch;flex-direction: column;gap: 4px}
+  .preferences select {width: 100%}
+  .preferences nav button svg {display: none}
 }
 select,
 .model-picker summary {
@@ -1686,9 +1733,7 @@ dialog.choices,
   border: 1px solid var(--edge, #393b40);
   border-radius: 12px;
   padding: 5px;
-  box-shadow:
-    0 10px 32px #0002,
-    0 2px 6px #0001;
+  box-shadow: var(--popup-shadow);
 }
 dialog.choices {
   width: max-content;
@@ -1698,6 +1743,7 @@ dialog.choices {
 }
 .choices::backdrop {
   background: transparent;
+  backdrop-filter: none;
 }
 .choices button,
 .model-options button {
@@ -1847,25 +1893,26 @@ body.starting #openTabs {
 .portraits {
   display: grid;
   grid-template-columns: repeat(9, 1fr);
-  gap: 3px;
-  margin-bottom: 16px;
+  gap: 4px;
+  margin-bottom: 22px;
 }
 .portraits button {
-  padding: 2px;
-  border-radius: 10px;
+  padding: 3px;
+  justify-self: center;
+  border-radius: 50%;
   justify-content: center;
 }
 .portraits button[aria-pressed="true"] {
   box-shadow: 0 0 0 2px var(--violet);
 }
 .portraits .avatar {
-  width: 30px;
-  height: 30px;
-  border-radius: 8px;
+  width: clamp(24px,7vw,32px);
+  height: clamp(24px,7vw,32px);
+  border-radius: 50%;
 }
 #fields select {
   width: 100%;
-  background-color: var(--highlight);
+  background-color: var(--panel);
   margin: 6px 0;
 }
 #board .roomMembers {
@@ -2028,27 +2075,72 @@ aside > header,
 }
 .botSettings {
   overflow: auto;
-  padding: 20px;
+  padding: 32px clamp(16px,4vw,48px);
+  scrollbar-width: thin;
+  container-type: inline-size;
 }
 .botSettings form {
-  width: min(100%, 460px);
+  width: min(100%, 540px);
   margin: auto;
 }
-.botSettings .portraits {
-  margin: 24px 0;
+.botSettings form > h2 {font-size: 21px; letter-spacing: -.3px; margin: 0 0 6px}
+.bot-options {border-top: 1px solid var(--line); padding-block: 4px}
+.bot-options summary {
+  display: flex; gap: 10px; align-items: center;
+  cursor: pointer; padding: 12px 6px;
+  font-weight: 550; border-radius: 9px;
+}
+.bot-options summary:hover {background: var(--panel)}
+.bot-options summary svg {color: var(--muted)}
+.bot-options[open] summary svg:last-child {transform: rotate(180deg)}
+.bot-options[open] {padding-bottom: 14px}
+.bot-options small {display:block; line-height:1.65; overflow-wrap:anywhere}
+.botSettings .hint, .botSettings form > small {font-size: 13px; line-height: 1.65; color: var(--muted); overflow-wrap: anywhere}
+.botSettings .portraits {margin: 20px 0; max-width: 458px}
+.botSettings label:has([type=checkbox]) {display: flex; color: var(--ink); cursor: pointer}
+.botSettings label input[type=checkbox] {width: 16px; height: 16px; margin: 0; order: -1; accent-color: var(--link)}
+.bot-actions {
+  padding: 16px 0 4px;
+  border-top: 1px solid var(--line);
+}
+@container (max-width: 410px) {
+  .botSettings .portraits {grid-template-columns: repeat(auto-fit,minmax(38px,1fr))}
+  .botSettings .bot-defaults {grid-template-columns: 100%}
+}
+@media (max-width: 460px) {
+  #fields .portraits {grid-template-columns: repeat(auto-fit,minmax(34px,1fr))}
+  #fields .bot-defaults {grid-template-columns: 100%}
 }
 .botSettings label {
   display: block;
   margin: 14px 0;
   font-size: 13px;
 }
-.botSettings :is(select, input, textarea) {
+.botSettings :is(select, input:not([type=checkbox]), textarea) {
   display: block;
   background-color: var(--highlight);
   width: 100%;
   padding: 10px;
   border-radius: 8px;
   margin-top: 8px;
+}
+#fields > :is(input,textarea,select),
+#fields .bot-defaults :is(select,summary),
+.botSettings :is(select,input:not([type=checkbox]),textarea,.model-picker summary) {
+  background-color: var(--panel);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font-size: 14px;
+  min-height: 38px;
+}
+#fields > :is(input,textarea,select):focus,
+#fields .bot-defaults :is(select,summary):focus-visible,
+.botSettings :is(select,input:not([type=checkbox]),textarea,.model-picker summary):focus-visible {
+  background-color: var(--base);
+  border-color: var(--focus-ring);
+  outline: none;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus-ring) 12%, transparent);
 }
 .botSettings textarea {
   resize: vertical;
@@ -2078,6 +2170,7 @@ aside > header,
   position: fixed;
   bottom: auto;
   overflow: auto;
+  z-index: 10;
   width: min(350px, 90vw);
 }
 .bot-defaults .model-popup .hint {padding: 4px 8px 8px; font-size: 12px}
@@ -2390,10 +2483,6 @@ summary::-webkit-details-marker {
   line-height: 1.55;
   margin: 22px 0 30px auto;
 }
-body.light .log .user {
-  background: #e9f2fc;
-  color: #182e4d;
-}
 
 #team:has(.focused, .soloArea) {
   gap: 0;
@@ -2471,4 +2560,12 @@ main > header > #openTabs {
 }
 main > header > #openTabs::-webkit-scrollbar {
   display: none;
+}
+
+@media (prefers-reduced-motion:no-preference) {
+  :is(button, .portraits button, .threadLine, .tabItem, .project-actions button, summary, #compose, select) {
+    transition: background-color .14s ease, border-color .14s ease, box-shadow .14s ease, color .14s ease;
+  }
+  dialog[open]:not(.choices) {animation: show-panel .16s ease-out}
+  @keyframes show-panel {from {opacity: 0; translate: 0 4px} to {opacity: 1; translate: 0 0}}
 }

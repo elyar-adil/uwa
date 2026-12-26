@@ -1,20 +1,20 @@
 /* Chat controls share one keyboard and pointer path in every conversation. */
 #team:has(.focused, .soloArea) {padding-bottom: 18px}
 #team:has(.focused, .soloArea) #compose {
-  padding: 12px;
+  padding: 14px 14px 12px;
   border: 1px solid var(--edge);
-  background: var(--base);
-  border-radius: 18px;
-  box-shadow: 0 4px 20px #101b3310;
+  background: var(--menu);
+  border-radius: 23px;
+  box-shadow: 0 3px 16px #15161c09, 0 1px 3px #15161c06;
 }
 #team:has(.focused, .soloArea) #compose:focus-within {
-  border-color: color-mix(in srgb, var(--focus-ring) 55%, var(--line));
-  box-shadow: 0 4px 20px #101b3310, 0 0 0 3px color-mix(in srgb, var(--focus-ring) 8%, transparent);
+  border-color: color-mix(in srgb, var(--ink) 15%, var(--edge));
+  box-shadow: 0 6px 24px #15161c0c, 0 1px 4px #15161c08;
 }
 #compose #brief {padding: 2px 5px 10px; line-height: 1.55; margin: 0; background: transparent}
 #compose #brief {
   font-size: var(--chat-size,15px);
-  min-height: 42px;
+  min-height: 48px;
   max-height: 25vh;
   overflow-y: auto;
   overflow-wrap: anywhere;
@@ -26,29 +26,41 @@
 #compose #brief:empty::before {content: attr(aria-placeholder); color: var(--muted); pointer-events: none}
 #compose .composer-tools {gap: 5px; flex-wrap: wrap}
 #compose .composer-tools > b {min-width: 0}
-#compose #ref {border-radius: 9px; background: var(--panel); color: var(--subtle)}
+#compose #ref {border-radius: 50%; color: var(--subtle); border: 1px solid var(--line)}
 #compose #ref:hover {background: var(--hover)}
 #modelBar {max-width: 100%}
 #modelBar #scope {flex-wrap: wrap; row-gap: 6px}
 #modelBar #scope > div:has(.model-picker) {flex: 0 1 auto; max-width: min(224px, 36vw)}
 #modelBar #scope > div:has(.harness) {flex: none}
-#modelBar .harness {position: relative; gap: 0; color: var(--link)}
+#modelBar .harness {position: relative; gap: 0; color: var(--subtle)}
 #modelBar .harness > svg {position: absolute; left: 9px; width: 14px; height: 14px; pointer-events: none}
 #modelBar .harness select {
   cursor: pointer;
-  background-color: var(--tab-active);
+  background-color: transparent;
   color: inherit;
   padding-left: 29px !important;
   font-weight: 600;
-  width: 121px;
+  width: 120px;
+  field-sizing: content;
   max-width: none;
-  font-size: 12px;
+  font-size: 13px;
 }
 #modelBar .harness:has(option[value=claude]:checked) select {width: 139px}
 #modelBar .harness.missing select {width: 186px; color: var(--danger)}
 #modelBar .harness select:disabled {cursor: default; opacity: .7}
-#modelBar .harness select:enabled:hover {background-color: var(--sidebar-thread-selected)}
-#modelBar .model-picker summary {color: var(--subtle); font-weight: 520}
+@supports (field-sizing: content) {
+  #modelBar #scope .harness select {width: auto}
+}
+#modelBar .harness select:enabled:hover, #modelBar .model-picker summary:hover {background-color: var(--hover)}
+#team:has(.focused,.soloArea) #dispatch {padding: 10px}
+#team:has(.focused,.soloArea) #dispatch svg {width: 17px;height: 17px;stroke-width: 2.2}
+#team:has(.focused,.soloArea) #dispatch[aria-disabled=true] {
+  background: var(--hover);
+  color: var(--muted);
+  opacity: 1;
+}
+#team:has(.focused,.soloArea) #dispatch[aria-disabled=false]:hover {background: var(--link); color: var(--base)}
+#modelBar .model-picker summary {color: var(--subtle); font-weight: 520; font-size: 13px}
 #modelBar .model-popup {font-size: 13px}
 #compose .model-popup input {padding: 9px 10px; font-size: 13px}
 #modelBar .model-popup .hint {color: var(--muted); padding: 4px 8px 8px; font-size: 12px}
@@ -76,14 +88,15 @@ dialog.harness-menu {padding: 8px; width: max-content; min-width: 245px}
 .handover::before,.handover::after {content: ""; height: 1px; width: 52px; background: var(--line)}
 #board .log:has(> .chat-intro) {display: grid; align-items: center}
 .chat-intro {text-align: center; padding-block: 20px}
-.chat-intro .avatar {margin: 0 auto 18px; width: 70px; height: 70px; border-radius: 22px}
-.chat-intro h2 {font-size: clamp(20px, 2vw, 26px); font-weight: 620}
+.chat-intro .avatar {margin: 0 auto 24px; width: 76px; height: 76px; border-radius: 50%; box-shadow: 0 0 0 5px var(--base),0 0 0 6px var(--line),0 10px 26px #18191b12}
+.chat-intro h2 {font-size: clamp(22px, 2vw, 28px); line-height: 1.45; overflow-wrap: anywhere; font-weight: 630; letter-spacing: -.025em}
 .chat-intro p {color: var(--muted); margin: 6px 0 24px; font-size: 14px}
 .chat-intro .row {justify-content: center; flex-wrap: wrap}
-#board .chat-intro button {padding: 9px 14px; border: 1px solid var(--line); border-radius: 20px; font-size: 13px}
+#board .chat-intro button {padding: 9px 15px; box-shadow: var(--shadow); border-radius: 12px; font-size: 13px}
 .chat-intro button svg {color: var(--link)}
-#records .card-threads button.bot-activities {width: 100%; padding: 7px 6px; gap: 6px; font-size: 12px}
-#records .card-threads button.bot-activities :is(u,small) {color: var(--subtle); font-size: 12px; margin: 0}
+#records .card-threads button.bot-activities {width: 100%; padding: 7px 10px; gap: 6px; font-size: 13px}
+#records .card-threads button.bot-activities :is(u,small) {color: var(--subtle); font-size: 13px; margin: 0}
+#records .card-threads button.bot-activities small {font-size: 11px;color: var(--muted)}
 #records .card-threads button.bot-activities svg {width: 13px; height: 13px}
 #records .card-threads button.bot-activities.waiting small,.activity-bar .needs-input {color: var(--sidebar-review)}
 #board .activity-bar {
@@ -97,10 +110,16 @@ dialog.harness-menu {padding: 8px; width: max-content; min-width: 245px}
 }
 #board .activity-bar:hover {background: var(--hover)}
 .activity-bar > svg:first-child {color: var(--link)}
+.activity-ring {
+  width: 15px; height: 15px; flex: none;
+  border-radius: 50%;
+  background: conic-gradient(var(--link) var(--progress), var(--edge) 0);
+  mask: radial-gradient(closest-side, transparent 65%, black 72%);
+}
 .activity-bar span {display: block; overflow: hidden; text-overflow: ellipsis; color: var(--muted); margin-left: 6px}
 .activity-bar u {font-weight: 620}
 dialog.activity-panel {width: min(520px, 92vw); padding: 0; border-radius: 18px; background: var(--base); border: 1px solid var(--edge)}
-.activity-panel::backdrop {background: #10192855}
+.activity-panel::backdrop {background: var(--scrim)}
 .activity-panel > .row {padding: 18px 20px; border-bottom: 1px solid var(--line); gap: 12px}
 .activity-panel h2 {font-size: 17px; overflow-wrap: anywhere}
 .activity-list {padding: 4px 22px 20px; max-height: 64vh; overflow: auto; overscroll-behavior: contain}
@@ -136,17 +155,18 @@ dialog.activity-panel {width: min(520px, 92vw); padding: 0; border-radius: 18px;
 }
 #compose .bot-mention, .msg .bot-mention {
   color: var(--sidebar-accent);
-  background: var(--sidebar-thread-selected);
+  background: var(--highlight);
+  margin-inline: 2px;
   padding: 1px 5px;
   border-radius: 5px;
   font-weight: 600;
   overflow-wrap: anywhere;
 }
 #compose .bot-mention {display: inline-flex; align-items: center; gap: 5px; padding: 1px 6px; vertical-align: middle; line-height: 1.4; border-radius: 7px; max-width: 100%}
-#compose .bot-mention .avatar {width: 18px; height: 18px; border-radius: 5px}
+#compose .bot-mention .avatar {width: 18px; height: 18px; border-radius: 50%}
 #suggestions button {padding: 8px 10px; gap: 8px; background: transparent}
 #suggestions button small {margin-left: auto; padding-left: 10px}
-#suggestions button.current,#suggestions button:hover {background: var(--sidebar-thread-selected)}
+#suggestions button.current,#suggestions button:hover {background: var(--hover)}
 #board .bot-proposal {
   display: grid;
   gap: 9px;
@@ -160,6 +180,13 @@ dialog.activity-panel {width: min(520px, 92vw); padding: 0; border-radius: 18px;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
-#board .bot-proposal h3 {margin: 0; font-size: 17px}
+#board .lane .log .bot-proposal h3 {margin: 0; font-size: 16px; letter-spacing: 0}
+#board .bot-proposal .proposal-heading {gap: 11px}
+#board .bot-proposal .avatar {width: 38px;height: 38px;border-radius: 50%}
+#board .reply-author {margin-bottom: 12px;gap: 9px;font-size: 14px; font-weight: 620}
+#board .reply-author u {overflow: hidden; white-space: nowrap; text-overflow: ellipsis}
+#board .reply-author .avatar {width: 26px; height: 26px; border-radius: 50%}
+#board .reply-author + :is(p,h1,h2,h3,ol,ul) {margin-top: 0}
+#board .bot-proposal .primary:disabled {color: var(--link);background: var(--highlight);opacity: 1}
 #board .bot-proposal .proposal-model {color: var(--sidebar-accent);font-size: 13px}
-#board .bot-proposal .primary {justify-self: start; padding: 8px 14px; margin-top: 4px}
+#board .bot-proposal .primary {justify-self: stretch; justify-content: center; border-radius: 10px; padding: 9px 14px; margin-top: 4px}

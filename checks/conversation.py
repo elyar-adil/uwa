@@ -141,7 +141,7 @@ with ThreadingHTTPServer(
         harness.select_option("opencode")
         target.select_option(label="Milo")
         assert harness.input_value() == "codex"
-        assert send("@Luna 看看项目")["agent"] == "opencode"
+        assert send("请@Luna看看项目")["agent"] == "opencode"
         finish("好的")
         page.click("#new")
         page.click("#createBot")
@@ -185,20 +185,20 @@ with ThreadingHTTPServer(
         page.press("#brief","ArrowDown")
         page.press("#brief","ArrowUp")
         page.press("#brief","Enter")
-        assert page.eval_on_selector("#brief","el=>el.value") == "@Luna "
+        assert page.eval_on_selector("#brief","el=>el.value") == "@Luna"
+        assert not page.is_visible("#suggestions")
         assert page.inner_text("#brief .bot-mention") == "@Luna"
         assert page.locator("#brief .bot-mention .avatar").count() == 1
         assert not page.locator(".mention-bar").count()
         page.keyboard.press("Backspace")
-        page.keyboard.press("Backspace")
         assert page.eval_on_selector("#brief","el=>el.value") == ""
-        page.fill("#brief", "@Lu")
+        page.fill("#brief", "请@Lu")
         page.wait_for_selector("#suggestions .avatar")
         page.press("#brief", "Tab")
         page.keyboard.insert_text("第一行")
         page.keyboard.press("Shift+Enter")
         page.keyboard.insert_text("第二行")
-        assert page.eval_on_selector("#brief","el=>el.value") == "@Luna 第一行\n第二行"
+        assert page.eval_on_selector("#brief","el=>el.value") == "请@Luna第一行\n第二行"
         assert page.locator("#brief .bot-mention .avatar").count() == 1
         page.keyboard.press("ControlOrMeta+a")
         page.keyboard.insert_text("多行\n\n@Luna 保留空行")
@@ -216,6 +216,17 @@ with ThreadingHTTPServer(
         page.wait_for_selector(".bot-proposal button:text('已创建')")
         assert page.evaluate("profiles.at(-1).role") == "文稿润色"
         assert "uwa-bot" not in page.inner_text(".log")
+        page.fill("#brief", "请@")
+        cdp = page.context.new_cdp_session(page)
+        cdp.send("Input.imeSetComposition", dict(text="wen", selectionStart=3, selectionEnd=3))
+        assert not page.is_visible("#suggestions")
+        page.keyboard.insert_text("文")
+        page.wait_for_selector("#suggestions .avatar")
+        page.keyboard.press("Tab")
+        page.keyboard.insert_text("帮我检查")
+        assert page.eval_on_selector("#brief", "el=>el.value") == "请@文稿助手帮我检查"
+        assert page.inner_text("#brief .bot-mention") == "@文稿助手"
+        cdp.detach()
         page.evaluate("""tasks=[{id:"lost",agent:"opencode",origin:"desktop",started:1,updated:2,
           botId:"bot0",sessionId:"main-bot0",state:"unknown"}]; window.dispatchEvent(new Event('focus'))""")
         page.click(".interrupted-task button")
@@ -226,13 +237,25 @@ with ThreadingHTTPServer(
         page.click(".owner-confirm [data-decision=confirm]")
         page.wait_for_selector(".interrupted-task",state="hidden")
         assert not page.evaluate("tasks.length")
-        invitation = send("@Luna 帮我看一眼")
+        invitation = send("请@Luna帮我看一眼")
         assert invitation["botId"] == "bot0" and invitation["sessionId"] == "main-bot0"
-        finish("好的，@Milo 请查看。")
+        finish("好的，请@Milo查看。")
         assert page.locator(".log .user mark").last.inner_text() == "@Luna"
         assert page.locator(".log .reply mark").last.inner_text() == "@Milo"
+        page.click("#settings")
+        for theme in ["light", "dark", "system"]:
+            page.click(f".theme-previews button[value={theme}]")
+            assert page.evaluate("localStorage.theme") == theme
+            assert page.evaluate("document.body.classList.contains('light')") == (theme == "light")
+        for width in (920, 560):
+            page.set_viewport_size({"width":width, "height":590})
+            for tab in ("plugin-settings", "update-settings", "general-settings"):
+                page.click(f".preferences nav [aria-controls={tab}]")
+                assert page.is_visible("#"+tab)
+                assert page.eval_on_selector("#"+tab, "el => el.scrollWidth <= el.clientWidth")
+        page.keyboard.press("Escape")
         assert not errors, errors
-        print("PASS activities, restore, drafts, model isolation, harness switching room targeting, inline mentions, Bot proposals and interruption recovery")
+        print("PASS activities, drafts, harness switching, room targeting, Chinese IME mentions, Bot proposals, interruption recovery and preferences")
     finally:
         browser.close()
         server.shutdown()

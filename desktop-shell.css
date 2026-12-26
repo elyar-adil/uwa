@@ -8,78 +8,67 @@ body {
   --chrome-leading: 12px;
   /* 32px action + 8px gap + 70px brand + 8px breathing room. */
   --chrome-width: calc(var(--chrome-leading) + 118px);
-  --base: #171a20;
-  --panel: #1b2028;
-  --hover: #272e39;
-  --edge: #323b49;
-  --line: #2d3542;
-  --ink: #e8edf5;
-  --muted: #a0acbd;
-  --secondary: #a0acbd;
-  --subtle: #c0cad9;
-  --violet: #8cb6ff;
-  --link: #a9c8ff;
-  --success: #79d8b0;
-  --danger: #f0a4a7;
-  --menu: #222934;
-  --highlight: #2b384e;
-  --sidebar-bg: #12161d;
-  --sidebar-card: #1b2028;
-  --sidebar-border: #303844;
-  --sidebar-selected: #233348;
-  --sidebar-selected-border: #4773af;
-  --sidebar-thread-selected: #2b4261;
-  --sidebar-action: #aebccd;
-  --sidebar-action-bg: #26303f;
-  --sidebar-dim: #9eabbe;
-  --sidebar-accent: #9ec3ff;
-  --sidebar-run: #8ce1b4;
+  --base: #1b1c1e;
+  --panel: #252629;
+  --hover: #303135;
+  --edge: #404145;
+  --line: #313236;
+  --ink: #f3f3f2;
+  --muted: #a5a6ab;
+  --subtle: #c9c9ce;
+  --link: #79d8c5;
+  --success: #88dcb0;
+  --danger: #ffa3a0;
+  --menu: #242528;
+  --highlight: #293f3b;
+  --sidebar-bg: #161719;
+  --sidebar-thread-selected: #303134;
   --sidebar-queue: #a8c9ff;
   --sidebar-review: #ffd4a3;
-  --tab-active: #27354a;
-  --tab-active-line: #415d86;
-  --tab-text: #afbbcc;
-  --user-bubble: #24364e;
-  --user-ink: #e3ecff;
-  --user-edge: #314b6c;
-  --focus-ring: #8cb6ff;
+  --tab-active: #2e2f32;
+  --user-bubble: #303135;
+  --focus-ring: #60c6af;
+  --shadow: 0 1px 3px #0002, 0 0 0 1px #ffffff08;
+  --popup-shadow: 0 10px 36px #0004, 0 2px 6px #0002;
+  --scrim: #08090b88;
+  --on-accent: var(--base);
+  --secondary: var(--muted);
+  --violet: var(--link);
+  --sidebar-card: var(--menu);
+  --sidebar-border: var(--edge);
+  --sidebar-selected-border: var(--edge);
+  --sidebar-action: var(--muted);
+  --sidebar-action-bg: var(--hover);
+  --sidebar-dim: var(--muted);
+  --sidebar-accent: var(--link);
+  --sidebar-run: var(--success);
+  --tab-text: var(--subtle);
+  --user-ink: var(--ink);
 }
 body.light {
   --base: #fff;
-  --panel: #f6f8fb;
-  --hover: #eaf0f8;
-  --edge: #dce3ed;
-  --line: #e0e6ef;
-  --ink: #202a38;
-  --muted: #68758a;
-  --secondary: #68758a;
-  --subtle: #455469;
-  --violet: #275bbb;
-  --link: #275bbb;
+  --panel: #f7f7f8;
+  --hover: #ededee;
+  --edge: #dedee1;
+  --line: #ececee;
+  --ink: #202124;
+  --muted: #6b6c73;
+  --subtle: #494b51;
+  --link: #087561;
   --success: #13754b;
-  --danger: #af3843;
+  --danger: #b23038;
   --menu: #fff;
-  --highlight: #e8effb;
-  --sidebar-bg: #f1f3f7;
-  --sidebar-card: #ffffff;
-  --sidebar-border: #dce3ed;
-  --sidebar-selected: #f7faff;
-  --sidebar-selected-border: #9cb8e4;
-  --sidebar-thread-selected: #dfebfe;
-  --sidebar-action: #5e6b80;
-  --sidebar-action-bg: #edf1f7;
-  --sidebar-dim: #627188;
-  --sidebar-accent: #2356a8;
-  --sidebar-run: #126943;
+  --highlight: #e1f3ec;
+  --sidebar-bg: #f7f7f8;
+  --sidebar-thread-selected: #fff;
   --sidebar-queue: #295aac;
-  --sidebar-review: #8a5b20;
-  --tab-active: #e7effc;
-  --tab-active-line: #bfd2f2;
-  --tab-text: #58667b;
-  --user-bubble: #e7f0fe;
-  --user-ink: #193653;
-  --user-edge: #dbe8fb;
-  --focus-ring: #376ccb;
+  --sidebar-review: #905318;
+  --tab-active: #f1f1f2;
+  --user-bubble: #f3f3f4;
+  --focus-ring: #209781;
+  --shadow: 0 1px 3px #14161b0c, 0 0 0 1px #14161b0a;
+  --popup-shadow: 0 12px 40px #17191f14, 0 2px 6px #17191f08;
+  --scrim: #181a203d;
 }
 body > aside {
   width: var(--shell-side);
@@ -185,16 +174,16 @@ body.maximized main > header > .window-controls .restore {display: block}
 body > aside .sidebar-heading {
   height: 40px;
   flex: 0 0 40px;
-  padding: 0 2px 0 4px;
-  gap: 7px;
+  padding: 0 6px 0 8px;
+  gap: 0;
   display: flex;
   align-items: center;
 }
 body > aside .sidebar-heading strong {
   color: var(--ink);
-  font-size: 15px;
-  font-weight: 680;
-  letter-spacing: -.28px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0;
   line-height: 20px;
 }
 body > aside .sidebar-count,
@@ -207,7 +196,7 @@ body > aside .sidebar-heading #count {
   margin: 0;
   display: inline-grid;
   place-items: center;
-  background: var(--sidebar-action-bg);
+  background: transparent;
   color: var(--sidebar-dim);
   font: 600 11px/1 system-ui, sans-serif;
   font-variant-numeric: tabular-nums;
@@ -219,15 +208,15 @@ body > aside #newMenu summary#new {
   justify-content: center;
   align-items: center;
   padding: 0;
-  background: var(--sidebar-action-bg);
-  border: 1px solid var(--sidebar-border);
-  border-radius: 7px;
+  background: var(--menu);
+  box-shadow: var(--shadow);
+  border-radius: 50%;
   gap: 5px;
   color: var(--ink);
   font-size: 12px;
   font-weight: 600;
 }
-body > aside #newMenu summary#new svg {width: 14px;height: 14px;stroke-width: 1.9}
+body > aside #newMenu summary#new svg {width: 17px;height: 17px;stroke-width: 1.9}
 body > aside #newMenu summary#new:hover,
 body > aside #newMenu[open] summary#new {background: var(--highlight);color: var(--sidebar-accent)}
 body > aside #newMenu summary:focus-visible,
@@ -284,20 +273,12 @@ body > aside #records {
 }
 #records .sidebar-section-heading strong {font-size: 13px;line-height: 18px;font-weight: 670;letter-spacing: -.2px;color: var(--ink)}
 #records .sidebar-section-heading .sidebar-count {height: 17px;min-width: 17px;font-size: 10px;margin: 0}
-#records .bot-card {
-  background: var(--sidebar-card);
-  border: 1px solid var(--sidebar-border);
-  border-radius: var(--shell-radius);
-  flex: none;
-  min-width: 0;
-  padding: 8px;
-}
-#records .bot-card.selected-card {border-color: var(--sidebar-selected-border);background: var(--sidebar-selected)}
+#records .bot-card {flex: none;min-width: 0;padding: 6px 4px;border: 0;background: transparent}
 #records .bot-card .contact {
   display: grid;
   grid-template-columns: 32px minmax(0, 1fr) 30px;
   align-items: center;
-  column-gap: 8px;
+  column-gap: 10px;
   min-height: 36px;
   height: auto;
   margin: 0;
@@ -315,7 +296,7 @@ body > aside #records {
 }
 #records .bot-card .contact .groupTile {color: var(--sidebar-action);background: var(--sidebar-action-bg)}
 #records .bot-card .contact .groupTile svg {width: 17px;height: 17px;stroke-width: 1.75;opacity: 1}
-#records .bot-card .contact .botAvatar .avatar {height: 32px;width: 32px;border-radius: 7px;flex: none}
+#records .bot-card .contact .botAvatar .avatar {height: 32px;width: 32px;border-radius: 50%;flex: none}
 #records .bot-card .contact button.botAvatar:is(:hover,:focus-visible) {outline: 2px solid var(--focus-ring);outline-offset: 2px}
 #records .bot-card .contact .card-identity {
   min-width: 0;
@@ -331,8 +312,8 @@ body > aside #records {
 #records .bot-card .contact :is(.botName,.groupName) u {
   display: block;
   margin: 0;
-  font-size: 13px;
-  font-weight: 680;
+  font-size: 14px;
+  font-weight: 630;
   line-height: 18px;
   overflow: hidden;
   white-space: nowrap;
@@ -350,7 +331,7 @@ body > aside #records {
   gap: 0;
   opacity: 1;
   border-radius: 7px;
-  background: var(--sidebar-action-bg);
+  background: transparent;
   color: var(--sidebar-action);
 }
 #records .bot-card .contact .newThread[hidden] {display: none}
@@ -366,13 +347,13 @@ body > aside #records {
   color: var(--sidebar-dim);
   line-height: 14px;
 }
-#records .bot-card .contact .bot-card-meta small {margin: 0;font-size: 11px;line-height: 14px;font-weight: 500;min-width: 0;color: inherit}
+#records .bot-card .contact .bot-card-meta small {margin: 0;font-size: 12px;line-height: 15px;font-weight: 400;min-width: 0;color: inherit}
 #records .bot-meta-label {max-width: 100%;white-space: nowrap;overflow: hidden;text-overflow: ellipsis;display: block}
 #records .bot-card .contact .bot-card-meta .card-state-background {color: var(--sidebar-run);font-weight: 610}
 #records .card-threads {
-  border-top: 1px solid var(--sidebar-border);
-  margin: 8px 0 0;
-  padding: 5px 0 0;
+  border-left: 1px solid var(--edge);
+  margin: 7px 0 0 16px;
+  padding-left: 10px;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -391,11 +372,11 @@ body > aside #records {
 /* The one permanent conversation is the first row in every Bot card.
  * No delete slot or imitation action lives beside it. Tasks retain their controls. */
 #records .card-threads .primary-thread {grid-template-columns: minmax(0, 1fr)}
-#records .card-threads .threadLine.primary-thread button.thread u {font-weight: 650}
-#records .card-threads .threadLine.primary-thread button.thread > svg {color: var(--sidebar-accent)}
+#records .card-threads .threadLine.primary-thread button.thread u {font-weight: 480}
+#records .card-threads .threadLine.primary-thread button.thread > svg {color: var(--sidebar-dim)}
 #records .card-threads .primary-thread:has(+ .threadLine) {margin-bottom: 3px}
 #records .card-threads .threadLine:is(:hover,:focus-within) {background: var(--sidebar-action-bg)}
-#records .card-threads .threadLine.selected-thread {background: var(--sidebar-thread-selected);color: var(--sidebar-accent)}
+#records .card-threads .threadLine.selected-thread {background: var(--sidebar-thread-selected);box-shadow: var(--shadow);color: var(--ink)}
 #records .card-threads .threadLine button.thread {
   display: flex;
   flex: none;
@@ -405,7 +386,7 @@ body > aside #records {
   min-height: 31px;
   height: auto;
   margin: 0;
-  padding: 5px 4px 5px 6px;
+  padding: 6px 4px 6px 10px;
   background: transparent;
   gap: 6px;
   color: var(--subtle);
@@ -416,14 +397,14 @@ body > aside #records {
 #records .card-threads .threadLine button.thread u {
   margin: 0;
   flex: 1;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 480;
   color: inherit;
   min-width: 0;
   line-height: 18px;
 }
-#records .card-threads .threadLine.selected-thread button.thread {color: var(--sidebar-accent)}
-#records .card-threads .threadLine.selected-thread button.thread u {font-weight: 650}
+#records .card-threads .threadLine.selected-thread button.thread {color: var(--ink)}
+#records .card-threads .threadLine.selected-thread button.thread u {font-weight: 590}
 #records .card-threads .threadLine.selected-thread button.thread > svg {color: var(--sidebar-accent)}
 #records .card-threads .threadLine button.thread:has(.thread-statuses) {display: grid;grid-template-columns: 13px minmax(0, 1fr);grid-template-rows: 18px auto;gap: 1px 6px;padding-block: 5px}
 #records .card-threads .threadLine button.thread:has(.thread-statuses) > svg {grid-column: 1;grid-row: 1}
@@ -474,7 +455,7 @@ body > aside #records {
 /* One project dock, rather than three floating icons on the canvas. */
 body > aside .sidebar-footer {height: 46px;flex: 0 0 46px;gap: 4px;padding: 9px 0 0;border-top: 1px solid var(--line);align-items: center}
 body > aside #project-menu {flex: 1;min-width: 0}
-body > aside #project-menu summary {height: 32px;min-width: 0;display: flex;gap: 6px;align-items: center;padding: 0 7px;background: var(--sidebar-card);border: 1px solid var(--sidebar-border);border-radius: 7px;color: var(--ink);font-size: 12px;font-weight: 650}
+body > aside #project-menu summary {height: 32px;min-width: 0;display: flex;gap: 6px;align-items: center;padding: 0 7px;background: transparent;border: 0;border-radius: 8px;color: var(--ink);font-size: 13px;font-weight: 540}
 body > aside #project-menu[open] summary,
 body > aside #project-menu summary:hover {background: var(--sidebar-action-bg)}
 body > aside #project-menu summary svg {width: 15px;height: 15px;flex: 0 0 15px;color: var(--sidebar-action)}
@@ -508,11 +489,11 @@ main > header #chatTools button:hover {color: var(--ink);background: var(--hover
 main > header > #openTabs {min-height: 36px;gap: 4px;padding: 1px 0;align-items: center;flex: 0 1 auto;border: 0;background: transparent;scrollbar-width: none;min-width: 0;max-width: 100%}
 #openTabs .tabItem {height: 32px;border-radius: 7px;display: flex;align-items: center;min-width: 0;flex: 0 0 auto;max-width: 192px;gap: 1px;border: 1px solid transparent;padding: 0 3px 0 0;background: transparent}
 #openTabs .tabItem:hover {background: var(--hover)}
-#openTabs .tabItem.current {background: var(--tab-active);border-color: var(--tab-active-line)}
-#openTabs .tabItem button.tab-open {flex: 1;min-width: 0;display: flex;align-items: center;gap: 6px;height: 30px;padding: 0 6px 0 9px;color: var(--tab-text);font-size: 12px;font-weight: 510;background: none}
+#openTabs .tabItem.current {background: var(--tab-active);border-color: transparent}
+#openTabs .tabItem button.tab-open {flex: 1;min-width: 0;display: flex;align-items: center;gap: 8px;height: 30px;padding: 0 6px 0 9px;color: var(--tab-text);font-size: 13px;font-weight: 510;background: none}
 #openTabs .tabItem button.tab-open svg {width: 15px;height: 15px;flex: 0 0 15px;stroke-width: 1.75}
 #openTabs .tabItem button.tab-open u {min-width: 0;overflow: hidden;text-overflow: ellipsis;white-space: nowrap}
-#openTabs .tabItem.current button.tab-open {color: var(--ink);font-weight: 650}
+#openTabs .tabItem.current button.tab-open {color: var(--ink);font-weight: 560}
 #openTabs .tabItem.current button.tab-open svg {color: var(--sidebar-accent)}
 #openTabs .tabItem button.tab-close {width: 24px;height: 24px;flex: 0 0 24px;display: grid;place-items: center;padding: 0;gap: 0;border-radius: 5px;color: var(--sidebar-action);background: transparent}
 #openTabs .tabItem button.tab-close u {display: none}
@@ -524,7 +505,7 @@ body > article {background: var(--base);border-left: 1px solid var(--line)}
 body > article > header {height: var(--shell-header);min-height: var(--shell-header);padding-inline: 8px;gap: 4px;border-bottom: 1px solid var(--line)}
 body > article > header button {height: 32px;min-height: 32px;align-self: center;padding: 0 8px;gap: 5px;font-weight: 550;color: var(--subtle);border-radius: 7px;border: 1px solid transparent}
 body > article > header button:hover {background: var(--hover);color: var(--ink)}
-body > article > header button.active {background: var(--tab-active);color: var(--sidebar-accent);border-color: var(--tab-active-line)}
+body > article > header button.active {background: var(--tab-active);color: var(--sidebar-accent);border-color: transparent}
 body > article > header button svg {width: 15px;height: 15px;stroke-width: 1.75}
 @media (max-width: 980px) {body > article {inset-block-start: var(--shell-header);box-shadow: -8px 0 28px #0002}}
 /* Conversation typography respects the user's chat-size setting. Keep the
@@ -540,7 +521,7 @@ body > article > header button svg {width: 15px;height: 15px;stroke-width: 1.75}
 #board .lane .log .markdown :not(pre) > code {background: var(--hover);border-radius: 4px;padding: 2px 4px;color: var(--ink);font-size: .9em;letter-spacing: -.015em}
 #board .lane .log .markdown pre {border: 1px solid var(--line);border-radius: 10px;background: var(--panel);margin-block: 12px}
 #board .lane .log .markdown pre code {padding: 12px 14px}
-#board .lane .log .user {background: var(--user-bubble);border: 1px solid var(--user-edge);color: var(--user-ink);padding: 11px 14px;margin: 18px 0 22px auto;border-radius: 14px 14px 5px 14px;line-height: 1.55;max-width: min(84%, 600px);width: fit-content}
+#board .lane .log .user {background: var(--user-bubble);border: 0;color: var(--user-ink);padding: 11px 14px;margin: 18px 0 22px auto;border-radius: 18px;line-height: 1.55;max-width: min(84%, 600px);width: fit-content}
 #board .lane .log .user:first-child {margin-top: 0}
 #board .lane .log .replyActions {gap: 5px;color: var(--muted)}
 #board .lane .log .replyActions button {border-radius: 6px;color: var(--sidebar-action)}

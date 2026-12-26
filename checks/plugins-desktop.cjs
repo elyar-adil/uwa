@@ -46,6 +46,8 @@ app.on("browser-window-created", (_, win) => {
       assert(!calls.includes("status"));
       assert(!await js("!!document.querySelector('dialog[open]')"));
       await click("#settings");
+      await click("[aria-controls=plugin-settings]");
+      assert(await js("document.querySelector('#plugin-git').getClientRects().length > 0"));
       await click("#plugin-git");
       assert(await js("!document.querySelector('#git').hidden && !document.querySelector('.peer-routes-entry')"));
       await click("#plugin-peer-routes");
@@ -70,6 +72,7 @@ app.on("browser-window-created", (_, win) => {
       assert(calls.includes("peer.routes"));
       await click(".peer-routes-dialog header button");
       await click("#settings");
+      await click("[aria-controls=plugin-settings]");
       await click("#plugin-peer-routes");
       await click("#plugin-git");
       await click(".preferences header button");

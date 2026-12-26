@@ -2,12 +2,13 @@
 // lifecycle callbacks. Local storage holds one preference per plugin.
 const plugins = new Map();
 
-export function registerPlugin({ id, name, description, apply }) {
+export function registerPlugin({ id, name, icon, description, apply }) {
   if (plugins.has(id)) throw Error("Duplicate plugin: " + id);
   const key = "uwa.plugin." + id;
   const plugin = {
     id,
     name,
+    icon,
     description,
     enabled: localStorage.getItem(key) === "on",
     control(element) {
@@ -39,6 +40,9 @@ export function installPluginSettings(dialog) {
   for (const plugin of plugins.values()) {
     const row = document.createElement("label");
     row.className = "plugin-option";
+    const icon = document.createElement("i");
+    icon.dataset.lucide = plugin.icon || "blocks";
+    icon.setAttribute("aria-hidden", "true");
     const text = document.createElement("span");
     text.textContent = plugin.name;
     const hint = document.createElement("small");
@@ -61,7 +65,7 @@ export function installPluginSettings(dialog) {
         error.textContent = "无法更新插件设置，请重试。";
       }
     };
-    row.append(text, input);
+    row.append(icon, text, input);
     section.append(row);
   }
   section.append(error);

@@ -24,10 +24,20 @@
   flex-direction: row;
   align-items: center;
   gap: 16px;
-  padding: 8px 0;
+  padding: 18px 0;
   cursor: pointer;
 }
+.plugin-option + .plugin-option {border-top: 1px solid var(--line)}
+.preferences .plugin-option > svg {
+  width: 38px;
+  height: 38px;
+  padding: 9px;
+  color: var(--subtle);
+  background: var(--panel);
+  border-radius: 11px;
+}
 .preferences .plugin-option > span {
+  flex: 1;
   display: block;
   color: var(--ink);
 }
@@ -46,7 +56,7 @@
   padding: 3px;
   border: 0;
   border-radius: 12px;
-  background: var(--muted);
+  background: color-mix(in srgb, var(--muted) 50%, var(--base));
 }
 .preferences .plugin-option input::after {
   content: "";
@@ -57,7 +67,11 @@
   background: white;
 }
 .preferences .plugin-option input:checked {
-  background: var(--sidebar-accent);
+  background: #10856e;
+}
+@media (prefers-reduced-motion:no-preference) {
+  .preferences .plugin-option input::after {transition: transform .16s ease}
+  .preferences .plugin-option input {transition: background-color .16s ease}
 }
 .preferences .plugin-option input:checked::after {
   transform: translateX(14px);

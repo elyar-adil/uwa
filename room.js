@@ -1,16 +1,35 @@
-// Match whole names, including spaces, without matching email addresses or file paths.
+// Chinese prose can touch either side of a mention. Keep Latin identifiers,
+// email addresses and file extensions intact.
+const separators = /[\p{Script=Han}\s，。！？、：；（）【】《》「」『』“”‘’…—,;:!?()\[\]{}]/u;
+const beforeMention = new RegExp(`(?:^|${separators.source})$`, "u");
+const afterMention = new RegExp(`^(?:$|@|${separators.source})`, "u");
+
+export function canMentionAfter(bots, prefix) {
+  return beforeMention.test(prefix) || botMentions(bots,prefix).at(-1)?.end === prefix.length;
+}
+
+export function mentionQuery(bots, prefix) {
+  const at = prefix.lastIndexOf("@");
+  if (at < 0) return null;
+  const query = prefix.slice(at + 1);
+  if (/\s/u.test(query)) return null;
+  if (!canMentionAfter(bots,prefix.slice(0,at))) return null;
+  return query;
+}
+
 export function botMentions(bots, text) {
   const candidates = [...bots].sort((a, b) => b.name.length - a.name.length);
   const found = [];
-  for (const match of text.matchAll(/(?:^|[\s，。！？、：；（])@/gu)) {
-    const rest = text.slice(match.index + match[0].length);
+  for (const {index:start} of text.matchAll(/@/g)) {
+    if (start < (found.at(-1)?.end ?? 0)) continue;
+    if (!beforeMention.test(text.slice(0,start)) && found.at(-1)?.end !== start) continue;
+    const rest = text.slice(start + 1);
     const bot = candidates.find(
       ({ name }) =>
         rest.startsWith(name) &&
-        /^(?:$|[\s,，。:：!！?？、；;）])/u.test(rest.slice(name.length)),
+        afterMention.test(rest.slice(name.length)),
     );
     if (bot) {
-      const start = match.index + match[0].length - 1;
       found.push({bot, start, end:start + 1 + bot.name.length});
     }
   }

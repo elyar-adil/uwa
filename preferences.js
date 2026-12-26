@@ -38,14 +38,27 @@ export function preferences(tasks) {
       <h2 id="preferences-title">设置</h2>
       <button type="button" aria-label="关闭设置"><i data-lucide="x"></i></button>
     </header>
-    <section aria-labelledby="display-title"><h3 id="display-title">外观与字号</h3></section>
-    <section aria-labelledby="behavior-title"><h3 id="behavior-title">操作习惯</h3></section>`;
+    <nav aria-label="设置分类">
+      <button aria-controls="general-settings"><i data-lucide="sliders-horizontal"></i>通用</button>
+      <button aria-controls="plugin-settings"><i data-lucide="blocks"></i>内置插件</button>
+      <button aria-controls="update-settings"><i data-lucide="refresh-cw"></i>软件更新</button>
+    </nav>
+    <div id="general-settings">
+      <section aria-labelledby="display-title"><h3 id="display-title">外观</h3></section>
+      <section aria-labelledby="behavior-title"><h3 id="behavior-title">操作习惯</h3></section>
+    </div>`;
   document.body.append(d);
   d.querySelector("button").onclick = () => d.close();
   const [display, behavior] = d.querySelectorAll("section");
   const dispatch = document.querySelector("#dispatch");
+  const themes = document.createElement("div");
+  themes.className = "theme-previews";
+  themes.setAttribute("role","group");
+  themes.setAttribute("aria-label","外观");
   function apply() {
     document.body.classList.toggle("light", light());
+    for (const button of themes.children)
+      button.setAttribute("aria-pressed", String(button.value === theme.value));
     document.body.style.setProperty(
       "--chat-size",
       (Number(localStorage.chatSize) || 15) + "px",
@@ -75,9 +88,10 @@ export function preferences(tasks) {
       localStorage[key] = s.value;
       apply();
     };
+    return s;
   }
   const sizes = Array.from({ length: 14 }, (_, i) => [i + 11, i + 11 + " px"]);
-  add(
+  const theme = add(
     display,
     "theme",
     "外观",
@@ -88,6 +102,19 @@ export function preferences(tasks) {
     ],
     "system",
   );
+  theme.parentElement.hidden = true;
+  for (const option of theme.options) {
+    const button = document.createElement("button");
+    button.value = option.value;
+    button.innerHTML = '<div aria-hidden="true"><div></div></div>';
+    button.append(option.text);
+    button.onclick = () => {
+      theme.value = option.value;
+      theme.dispatchEvent(new Event("change", {bubbles:true}));
+    };
+    themes.append(button);
+  }
+  display.append(themes);
   add(display, "chatSize", "聊天字号", sizes, 15);
   add(display, "size", "编辑器和终端字号", sizes, 14);
   add(
@@ -137,8 +164,24 @@ export function preferences(tasks) {
     loadCloseBehavior = () => sync();
     close.onchange = () => sync(close.value);
   }
-  installPluginSettings(d);
-  installUpdateSettings(d);
+  const nav = d.querySelector("nav");
+  const panel = id => {
+    const page = document.createElement("div");
+    page.id = id;
+    d.append(page);
+    return page;
+  };
+  installPluginSettings(panel("plugin-settings"));
+  installUpdateSettings(panel("update-settings"));
+  function selectPage(current) {
+    for (const tab of nav.children) {
+      const active = tab === current;
+      tab.setAttribute("aria-pressed", String(active));
+      d.querySelector("#" + tab.getAttribute("aria-controls")).hidden = !active;
+    }
+  }
+  for (const button of nav.children) button.onclick = () => selectPage(button);
+  selectPage(nav.firstElementChild);
   document.querySelector("#settings").onclick = () => {
     loadCloseBehavior?.();
     d.showModal();

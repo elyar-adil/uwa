@@ -38,6 +38,7 @@ app.on("browser-window-created",(_,w)=>{
       assert.equal(opened.length,0,"automatic update detection must not open/download anything");
       await js("document.querySelector('#settings').click()");
       await wait("document.querySelector('dialog.preferences').open");
+      await js("document.querySelector('[aria-controls=update-settings]').click()");
       await state("available");
       console.log("update fixture: startup candidate");
       assert(await js(`document.querySelector('.update-current').innerText===${literal(marker.tag)}`));

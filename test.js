@@ -286,12 +286,23 @@ test("Primary activities merge follow-ups, preserve results and never infer succ
 });
 
 test("Room messages route to exact, distinct members and default to the first", async () => {
-  const { roomRecipients } = await import("./room.js");
-  const bots = ["Milo", "Lu", "Luna", "Lu Chen"].map(name => ({name}));
+  const { roomRecipients, mentionQuery, canMentionAfter } = await import("./room.js");
+  const bots = ["Milo", "Lu", "Luna", "Lu Chen", "舟", "舟舟"].map(name => ({name}));
   const names = text => roomRecipients(bots, text).map(b => b.name);
   assert.deepEqual(names("hi"), ["Milo"]);
   assert.deepEqual(names("@Luna，看看 @Lu Chen @Luna"), ["Luna", "Lu Chen"]);
   assert.deepEqual(names("abc@Lu @Lu/file.js @Luna.md"), ["Milo"]);
+  assert.deepEqual(names("请@Luna帮我找@舟舟确认"), ["Luna","舟舟"]);
+  assert.deepEqual(names("「@舟」和@Lu Chen一起看"), ["舟","Lu Chen"]);
+  assert.deepEqual(names("@Luna@舟舟帮忙"), ["Luna","舟舟"]);
+  assert.deepEqual(names("请@Lunatic帮忙 @Lu.txt test@Luna.com"), ["Milo"]);
+  assert.equal(mentionQuery(bots,"请@Lu"),"Lu");
+  assert.equal(mentionQuery(bots,"请@Luna@舟"),"舟");
+  assert.equal(mentionQuery(bots,"user@Lu"),null);
+  assert.equal(canMentionAfter(bots,"请@Luna"),true);
+  assert.equal(canMentionAfter(bots,"src/"),false);
+  assert.deepEqual(names("【邀请】@Luna…问问@舟舟"), ["Luna","舟舟"]);
+  assert.deepEqual(names("请@Luna.md @./舟舟 @src/@Lu"), ["Milo"]);
 });
 
 test("Contacts migrate once across workspaces without losing namesakes", async () => {

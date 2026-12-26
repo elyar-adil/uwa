@@ -7,7 +7,7 @@ import { createReadingPositions, captureReading, restoreReading, readingId, loca
 import { recordTool, activity } from "./activity.js";
 import { contacts, addContact } from "./contacts.js";
 import { showChatMenu } from "./chat-menu.js";
-import { botMentions, roomRecipients } from "./room.js";
+import { botMentions, canMentionAfter, mentionQuery, roomRecipients } from "./room.js";
 import { proposalGuide, readProposal } from "./bot-proposals.js";
 import { installMentionEditor } from "./mention-editor.js";
 import { imeGuard, createDraftStore } from "./composer-input.js";
@@ -91,6 +91,7 @@ const name = (p) =>
 function notice(e) {
   let t = $("#toast");
   t.classList.remove("queue-feedback");
+  t.classList.toggle("error", e instanceof Error);
   t.textContent = e.message || e;
   t.hidden = false;
   clearTimeout(timer);
@@ -112,10 +113,11 @@ function modal(title, fields, run) {
   box.replaceChildren();
   form.querySelector("p").textContent = "";
   for (let [key, label, value, type] of fields) {
-    el("small", box, label);
+    const caption = el("label", box, label);
     const inp = el(type==="textarea"?"textarea":"input", box);
     if(type==="textarea")inp.rows=4;
     inp.name = key;
+    inp.id = caption.htmlFor = "field-" + key;
     inp.value = value || "";
     inp.required = !["port", "memory", "model", "role"].includes(key);
   }
@@ -544,8 +546,8 @@ $("#createBot").onclick = async () => {
     "新建 Bot",
     [
       ["name", "名称", defaultName()],
-      ["memory", "工作偏好（可选）"],
       ["role", "角色（可选）"],
+      ["memory", "工作偏好（可选）"],
     ],
     async ({ name, memory, engine, role }) => {
       name = name.trim();
@@ -570,6 +572,9 @@ $("#createBot").onclick = async () => {
       else await openPrimary(current,profile);
     },
   );
+  $("#modal .primary").textContent = "创建 Bot";
+  $("#fields input[name=role]").placeholder = "例如，产品设计师";
+  $("#fields input[name=memory]").placeholder = "描述沟通方式和工作习惯";
   $("#fields").prepend(avatarPicker($("#fields"), avatar, (i) => (avatar = i)));
   const defaults = botDefaults($("#fields"), current);
 };
@@ -584,6 +589,7 @@ $("#collapse").onclick = () => setSidebar(document.body.classList.contains("left
 $("#side").onclick = () => document.body.classList.toggle("rightOff");
 const gitPlugin = registerPlugin({
   id: "git",
+  icon: "git-branch",
   name: "Git",
   description: "创建或克隆仓库，查看差异、提交更改和浏览历史。",
   apply(enabled) {
@@ -593,6 +599,7 @@ const gitPlugin = registerPlugin({
 });
 const peerPlugin = registerPlugin({
   id: "peer-routes",
+  icon: "network",
   name: "跨节点路由",
   description: "管理不同节点间的 Bot 通信。关闭入口不会撤销已有授权。",
   apply() {
@@ -1464,13 +1471,14 @@ function editBot(profile) {
   }
   const t = task(profile.name + " · 设置", "settings");
   t.botId = profile.id;
+  t.bar.hidden = true;
   t.surface.classList.add("botSettings");
   const form = el("form", t.surface);
   el("h2", form, "Bot 设置");
   const hint = el(
     "div",
     form,
-    "新会话使用这里的引擎和模型。已开始的会话保留原来的选择。",
+    "默认引擎和模型仅对新会话生效。",
   );
   hint.className = "hint";
   function dirty() {
@@ -1484,8 +1492,8 @@ function editBot(profile) {
     avatar = value;
     dirty();
   });
-  const field = (label, tag, value) => {
-    const wrap = el("label", form, label);
+  const field = (label, tag, value, parent = form) => {
+    const wrap = el("label", parent, label);
     const input = el(tag, wrap);
     input.value = value || "";
     input.oninput = dirty;
@@ -1493,19 +1501,29 @@ function editBot(profile) {
   };
   const name = field("名称", "input", profile.name);
   name.required = true;
+  const role = field("角色", "input", profile.role || "");
+  role.placeholder = "例如，产品设计师";
   const { engine, model, reset } = botDefaults(form, t.p, profile, dirty);
   const memory = field("身份 · 工作偏好", "textarea", profile.memory);
+  memory.placeholder = "描述希望 Bot 遵循的沟通方式和工作习惯";
+  function group(title, glyph) {
+    const details = el("details", form);
+    details.className = "bot-options";
+    const summary = el("summary", details);
+    summary.append(icon(glyph), title, document.createElement("b"), icon("chevron-down"));
+    return details;
+  }
+  const behavior = group("记忆与收件", "inbox");
   const memoryPolicy = choice(
-    el("label",form,"Uwa 结构化记忆策略"),
+    el("label",behavior,"记忆使用方式"),
     [["manual","手动检索（默认）"],["inject","自动附带相关记忆"],["off","关闭 Bot 的记忆访问"]],
     profile.memoryPolicy || "manual",
     dirty
   );
   memoryPolicy.name="memory-policy";
   memoryPolicy.disabled=!!profile.remote;
-  small(form,"只控制 Uwa 记录的访问/注入，不读取、不覆盖外部引擎原生记忆。");
-  const role = field("角色", "input", profile.role || "");
-  memory.rows = 4;
+  small(behavior,"仅控制 Uwa 的记忆，不读取或覆盖外部引擎的记忆。");
+  memory.rows = 3;
   const canBindInbox = !profile.remote && t.p && !t.p.target;
   const inboxChoices = [["manual", "仅手动接收"]];
   if (canBindInbox) inboxChoices.push(["current", "自动接收 · 当前本地工作区"]);
@@ -1515,12 +1533,12 @@ function editBot(profile) {
   let inboxSetting = profile.inboxRoot
     ? canBindInbox && profile.inboxRoot === t.p.root ? "current" : "existing"
     : "manual";
-  const inboxPolicy = choice(el("label", form, "Bot 间消息"), inboxChoices, inboxSetting, value => {
+  const inboxPolicy = choice(el("label", behavior, "Bot 间消息"), inboxChoices, inboxSetting, value => {
     inboxSetting = value; inboxTouched = true; dirty();
   });
   inboxPolicy.name = "inbox-policy";
   inboxPolicy.disabled = !!profile.remote;
-  const inboxModel = field("自动收件专用模型（可选）", "input", profile.inboxModel || "");
+  const inboxModel = field("自动收件专用模型（可选）", "input", profile.inboxModel || "", behavior);
   inboxModel.placeholder = "留空使用 Bot 默认模型";
   inboxModel.disabled = !!profile.remote;
   t.refreshDefaults = next => {
@@ -1528,15 +1546,17 @@ function editBot(profile) {
     inboxModel.value = next.inboxModel || "";
     reset(next);
   };
-  small(form, "同一已授权本地工作区的 Bot 可自动唤醒此 Bot；忙碌时按接收顺序等待。不会自动执行其他工作区、远程代理或缺少来源的旧消息。可随时关闭。");
-  if (profile.inboxRoot) small(form, "已绑定：" + profile.inboxRoot);
-  const delegateLabel = el("label", form, "允许此 Bot 自主委派本地任务（独立 Git 快照，不自动合并）");
+  small(behavior, "自动收件仅限同一已授权本地工作区的 Bot。忙碌时按接收顺序排队。远程代理或缺少来源的旧消息不会自动执行。");
+  if (profile.inboxRoot) small(behavior, "已绑定工作区 · " + profile.inboxRoot);
+  const delegation = group("任务委派", "workflow");
+  const delegateLabel = el("label", delegation, "允许自主委派本地任务（独立 Git 快照，不自动合并）");
   const delegateEnabled = el("input", delegateLabel);
   delegateEnabled.type = "checkbox";
   delegateEnabled.checked = profile.delegateEnabled === true;
   delegateEnabled.onchange = dirty;
-  const delegateCheck = field("授权在子任务快照中自动执行的验证命令（JSON 参数数组，例如 [\"npm\",\"test\"]）", "input", profile.delegateCheck ? JSON.stringify(profile.delegateCheck) : "");
-  const actions = row(form);
+  const delegateCheck = field("授权在子任务快照中自动执行的验证命令（JSON 参数数组）", "input", profile.delegateCheck ? JSON.stringify(profile.delegateCheck) : "", delegation);
+  delegateCheck.placeholder = '例如 ["npm","test"]';
+  const actions = row(form, "bot-actions");
   const remove = btn(actions, "trash-2", "删除 Bot", () => deleteBot(profile));
   remove.className = "delete-bot";
   remove.type = "button";
@@ -1553,7 +1573,11 @@ function editBot(profile) {
     let approvedCheck;
     if(delegateEnabled.checked) {
       try { approvedCheck=JSON.parse(delegateCheck.value); }
-      catch { return notice("启用委派需要有效的验证命令 JSON 参数数组"); }
+      catch {
+        delegation.open = true;
+        delegateCheck.focus();
+        return notice("启用委派需要有效的验证命令 JSON 参数数组");
+      }
     }
     if (inboxSetting === "current" && !t.p?.agents?.includes(engine.value))
       return notice("请先在当前工作区安装并配置所选引擎，或选择手动接收");
@@ -2887,7 +2911,7 @@ function records(p) {
     name.title = c.name;
     const meta = row(identity, "bot-card-meta");
     const description = c.agent
-      ? [c.profile && "默认", engines[c.agent] || c.agent, c.profile?.model].filter(Boolean).join(" · ")
+      ? [engines[c.agent] || c.agent, c.profile?.model].filter(Boolean).join(" · ")
       : (count ? `${count} 个会话` : "暂无会话");
     const caption = small(meta, description);
     caption.className = "bot-meta-label";
@@ -3372,7 +3396,7 @@ function mountModel(parent, p, engine, value, onChange) {
 
 function harnessPicker(parent, p, active, change) {
   const wrap = row(parent, "harness");
-  wrap.append(icon("repeat-2"));
+  wrap.append(icon("cpu"));
   createIcons({icons,root:wrap});
   const select = choice(wrap, Object.entries(engines), active, change);
   select.setAttribute("aria-label", "切换引擎（Harness）");
@@ -3574,33 +3598,43 @@ function selectSuggestion(index = 0) {
   selected.scrollIntoView({block:"nearest"});
 }
 const briefIME=imeGuard(brief);
+// Chromium may commit its final composition input before compositionend.
+// Refresh matches once the IME has released the text, without sending Enter.
+brief.addEventListener("compositionend", () => {
+  const seq = mentionSeq;
+  queueMicrotask(() => {
+    if (seq === mentionSeq && document.activeElement === brief) brief.oninput();
+  });
+});
 brief.oninput = async (event) => {
   if(brief.dataset.context)drafts.set(brief.dataset.context,brief.value);
   updateDispatch(selectedGroup);
   hideSuggestions();
   if(briefIME.active||event?.isComposing)return;
-  const m = brief.value
-    .slice(0, brief.selectionStart)
-    .match(/(?:^|[\s，。！？、：；（])@([^\s@]*)$/);
-  if (!m || !current) return;
-  const end = brief.selectionStart,
-    seq = mentionSeq;
-  const prefix = m[1],
-    base = prefix.slice(0, prefix.lastIndexOf("/") + 1);
+  const end = brief.selectionStart;
+  const before = brief.value.slice(0,end);
+  if (!current || !before.includes("@")) return;
+  const candidates = mentionCandidates();
+  const prefix = mentionQuery(candidates,before);
+  if (prefix === null) return;
+  const seq = mentionSeq;
+  const base = prefix.slice(0, prefix.lastIndexOf("/") + 1);
   if (base.startsWith("/") || base.includes("..") || base.includes("\\"))
     return;
   suggestions.replaceChildren();
   if (!base) {
-    for (const member of mentionCandidates().filter((b) =>
-      b.name.toLowerCase().includes(prefix.toLowerCase()),
-    )) {
+    const matches = candidates.filter(b => b.name.toLowerCase().includes(prefix.toLowerCase()));
+    // An exact name already rendered as a chip must win over a longer match.
+    matches.sort((a,b) => Number(b.name === prefix) - Number(a.name === prefix));
+    for (const member of matches) {
       const button = el("button", suggestions);
       badge(button, member);
       el("u", button, "@" + member.name);
       small(button,engines[member.agent]);
       button.onclick = () => {
-        brief.setRangeText(member.name + " ", end - prefix.length, end, "end");
+        brief.setRangeText(member.name, end - prefix.length, end, "end");
         brief.dispatchEvent(new Event("input"));
+        hideSuggestions();
         brief.focus();
       };
     }
@@ -3619,8 +3653,10 @@ brief.oninput = async (event) => {
     .filter(([n]) => n.toLowerCase().includes(q))
     .slice(0, 10)) {
     btn(suggestions, isDir ? "folder" : "file", base + file, () => {
-      const qualify = !base && !isDir && mentionCandidates().some(b=>b.name === file);
-      const text = (qualify ? "./" : "") + base + file + (isDir ? "/" : " ");
+      // A Chinese filename may start with a Bot's complete name, e.g. 小舟文档.md.
+      const path = base + file + (isDir ? "/" : " ");
+      const qualify = !base && botMentions(candidates,"@" + path).length > 0;
+      const text = (qualify ? "./" : "") + path;
       brief.setRangeText(text, end - prefix.length, end, "end");
       hideSuggestions();
       if(brief.dataset.context)drafts.set(brief.dataset.context,brief.value);
@@ -3842,10 +3878,11 @@ function renderSetup(p) {
 }
 mode.onchange = () => teamView(current);
 $("#ref").onclick = () => {
-  if (mentionCandidates().length) {
+  const candidates = mentionCandidates();
+  if (candidates.length) {
     brief.focus();
     brief.setRangeText(
-      (brief.selectionStart ? " " : "") + "@",
+      canMentionAfter(candidates, brief.value.slice(0,brief.selectionStart)) ? "@" : " @",
       brief.selectionStart,
       brief.selectionEnd,
       "end",
@@ -4381,6 +4418,10 @@ function activityBar(g) {
     small(bar, "正在处理 " + pending.length + " 项请求");
     bar.title = pending.join("\n");
   } else {
+    const ring = el("div",bar);
+    ring.className = "activity-ring";
+    ring.style.setProperty("--progress", (100 * done / items.length) + "%");
+    bar.firstElementChild.replaceWith(ring);
     small(bar, done + "/" + items.length + " 已完成");
     const next = items.find(a => a.state === "waiting") || items.find(a => a.state !== "done");
     if (next) el("span",bar,next.title);
@@ -4396,11 +4437,16 @@ function renderProposal(block, message, bot) {
   const group = groups.find(g => g.bots.includes(bot));
   if (!group || group.p.target || group.mode !== "solo") return;
   const card = el("div", block);
+  const actions = block.querySelector(":scope > .replyActions");
+  if (actions) actions.before(card);
   card.className = "bot-proposal";
   const creating = !proposal.id;
-  const label = creating ? "创建 Bot" : "更新默认配置";
-  small(card, label);
-  el("h3",card,proposal.name);
+  const head = row(card, "proposal-heading");
+  const contact = profiles().find(b => b.id === proposal.id || (creating && b.id === proposal.applied));
+  badge(head, contact || {avatar: profiles().length % 9, color: 0});
+  const identity = el("div", head);
+  el("h3",identity,proposal.name);
+  small(identity, creating ? "新 Bot" : "更新默认配置");
   if (proposal.role) el("div",card,proposal.role);
   const describe = p => engines[p.agent] + " · " + (p.model || "默认模型");
   el("div",card,(creating ? "" : describe(proposal.before) + " → ") + describe(proposal)).className = "proposal-model";
@@ -4454,8 +4500,8 @@ function renderLog(b) {
     const intro = el("div",log);
     intro.className = "chat-intro";
     badge(intro,b,true);
-    el("h2",intro,"今天想交给 " + b.name + " 什么事？");
-    el("p",intro,"一次说几件事也可以，我会按活动整理进度和结果。");
+    el("h2",intro,"今天想让 " + b.name + " 做什么？");
+    el("p",intro,"可以一次交代几件事，我会分别跟进。");
     const examples = row(intro);
     for (const [glyph,title,text] of [
       ["folders","熟悉项目","帮我梳理项目结构，找出主要入口，再列出本地运行和测试步骤。"],
@@ -4487,6 +4533,12 @@ function renderLog(b) {
       if (streaming) body = body.split(/(?:^|\n)```uwa-bot(?:\r?\n|$)/)[0];
       renderReply(block, body, !busy(m.sender || b));
       if (body.includes("@")) highlightMentions(block, profiles());
+      if (g && body) {
+        const author = row(block, "reply-author");
+        badge(author, b, true);
+        el("u", author, b.name);
+        block.prepend(author);
+      }
       if (m.proposal) renderProposal(block, m, b);
     } else if(m.kind==="peer" || m.kind==="peerReceipt"){
       const heading=el("div",block);
