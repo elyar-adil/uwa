@@ -21,6 +21,13 @@
       </span>
     </header>
     <aside id="botSidebar" aria-label="Bots 工作台">
+      <nav id="projectSwitcher" class="project-switcher" aria-label="项目切换" hidden>
+        <div class="project-switcher-heading">
+          <span>项目</span><small id="projectSwitcherCount"></small>
+          <button id="projectSwitcherManage" type="button" title="管理项目" aria-label="管理项目" data-icon="settings-2"></button>
+        </div>
+        <div id="projectSwitcherList"></div>
+      </nav>
       <div class="sidebar-heading">
         <strong>Bots</strong><small id="count" class="sidebar-count">0</small><b></b>
         <details id="newMenu">
@@ -33,14 +40,6 @@
           </div>
         </details>
       </div>
-
-      <section id="projectSwitcher" class="project-switcher" aria-label="项目切换">
-        <div class="project-switcher-heading">
-          <span>项目</span><small id="projectSwitcherCount"></small>
-          <button id="projectSwitcherManage" type="button" title="管理项目" aria-label="管理项目" data-icon="settings-2"></button>
-        </div>
-        <div id="projectSwitcherList"></div>
-      </section>
 
       <div id="runCount" class="sidebar-overview" hidden></div>
       <div id="records" aria-label="Bot 和群组列表">

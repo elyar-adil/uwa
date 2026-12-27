@@ -110,6 +110,9 @@ let projects = JSON.parse(localStorage.projects || "[]"),
   revision = 0;
 const name = (p) =>
   p.defaultWorkspace ? "默认工作区" : p.root.split(/[\\/]/).pop() || "/";
+// Keep visual positions stable while "projects" tracks most recent use for startup.
+let projectOrder = projects.slice();
+const lastWorkspacePane = new WeakMap();
 function notice(e) {
   let t = $("#toast");
   t.classList.remove("queue-feedback");
@@ -329,7 +332,12 @@ window.uwa.onAction((action) => {
   else if (action === "new") { setSidebar(true); $("#new").click(); }
 });
 
-let connecting = 0,activeSshAttempt=null;
+let connecting = 0,activeSshAttempt=null, pendingProject;
+function setPendingProject(p) {
+  projectButtons.get(pendingProject)?.removeAttribute("aria-busy");
+  pendingProject = p;
+  projectButtons.get(p)?.setAttribute("aria-busy", "true");
+}
 class SshCanceled extends Error {}
 function cancelSshAttempt(attempt,superseded=false){
   if(!attempt||attempt.done)return;
@@ -339,7 +347,10 @@ function cancelSshAttempt(attempt,superseded=false){
   attempt.canceled=true;
   attempt.done=true;
   if(activeSshAttempt===attempt)activeSshAttempt=null;
-  if(connecting===attempt.seq)connecting++;
+  if(connecting===attempt.seq) {
+    connecting++;
+    setPendingProject();
+  }
   const message=attempt.mutation?"已停止等待。远端安装可能仍在继续；请稍后重新连接核对，不会自动重试。":"已取消等待连接。";
   attempt.cancel(new SshCanceled(message));
   attempt.finish(attempt.superseded,message);
@@ -402,6 +413,7 @@ async function connect(config,options={}) {
   if(activeSshAttempt)cancelSshAttempt(activeSshAttempt,true);
   const seq = ++connecting;
   const attempt=(interactive||restoring)?sshProgress(config,seq,options.dialogEpoch,restoring):null;
+  setPendingProject(options.quickSwitch ? config : undefined);
   const assertActive=()=>{if(seq!==connecting||attempt?.done)throw new SshCanceled("连接已取消或替换");};
   const awaitRpc=(work,ms=45000,mutation=false)=>attempt?attempt.wait(work,ms,mutation):work;
   let p,serverResult=null,promptFingerprint=false,ok=false;
@@ -451,7 +463,11 @@ async function connect(config,options={}) {
       }else{observed.sshCompatibility=true;}
     }
     assertActive();
-    if(!p){p={...config};projects.unshift(p);}
+    if(!p){
+      p={...config};
+      projects.unshift(p);
+      projectOrder.unshift(p);
+    }
     Object.assign(p,observed);
     if(p.serverSetupPending||p.serverRequired){
       remotePrimaryCatalogs.delete(remoteCatalogKey(p));
@@ -461,16 +477,18 @@ async function connect(config,options={}) {
     }
     delete p.compatibility;
     if(config.defaultWorkspace)p.defaultWorkspace=true;
-    projects=[p,...projects.filter(x=>x!==p)];
-    localStorage.projects=JSON.stringify(projects);
-    if(serviceReady){
+    if(serviceReady && !p.target){
       try{await registerInboxDefaults(p);await ensurePrimaryGroups(p);}
       catch(error){console.error("Bot inbox workspace registration",error);}
     }
     assertActive();
+    projects=[p,...projects.filter(x=>x!==p)];
+    localStorage.projects=JSON.stringify(projects);
     attempt?.stage("打开项目","已确认工作区，更新 Bot 和文件面板");
     palette.invalidate();
-    show(p);panel(view, true);
+    const previous = current !== p && lastWorkspacePane.get(p);
+    show(p, previous && tasks.includes(previous) ? previous : undefined);
+    panel(view, true);
     if(p.target){
       if(serverResult)updateServer(p,serverEndpointKey(p),serverResult);
       else void checkRemoteServer(p);
@@ -480,9 +498,10 @@ async function connect(config,options={}) {
     }
     ok=true;return p;
   }catch(error){
-    if(error instanceof SshCanceled||seq!==connecting){if(error instanceof SshCanceled&&!attempt?.superseded)notice(error.message);return;}
+    if(error instanceof SshCanceled||seq!==connecting){if(attempt?.canceled&&!attempt.superseded)notice(error.message);return;}
     attempt?.finish(false,error.message||String(error));throw error;
   }finally{
+    if(seq===connecting)setPendingProject();
     if(attempt&&!attempt.done)attempt.finish(ok);
   }
 }
@@ -507,10 +526,12 @@ function sidebar() {
     remove.title = "移除项目";
     remove.onclick = (e) => {
       e.stopPropagation();
+      if (p === pendingProject) return notice("正在切换到此项目，请稍后再移除");
       if (tasks.some((t) => t.p === p))
         return notice("请先关闭此项目下的会话和文件");
       if (p === current) return notice("请先切换到其他项目");
       projects = projects.filter((x) => x !== p);
+      projectOrder = projectOrder.filter(x => x !== p);
       localStorage.projects = JSON.stringify(projects);
       sidebar();
     };
@@ -518,36 +539,77 @@ function sidebar() {
   if (current) drawTabs(current);
   paint();
 }
+const projectButtons = new WeakMap();
 function renderProjectSwitcher() {
   const list = $("#projectSwitcherList");
-  if (!list) return;
-  list.replaceChildren();
-  const count = $("#projectSwitcherCount");
-  count.textContent = projects.length ? String(projects.length) : "";
-  for (const p of projects) {
-    const button = el("button", list);
-    button.type = "button";
-    button.className = "project-switcher-item" + (p === current ? " active" : "");
+  const nav = $("#projectSwitcher");
+  nav.hidden = !projects.length;
+  const mod = window.uwa.mac ? "Meta" : "Control";
+  nav.setAttribute("aria-keyshortcuts", mod+"+Shift+ArrowLeft "+mod+"+Shift+ArrowRight");
+  const previous = list.querySelector(".active");
+  $("#projectSwitcherCount").textContent = projects.length;
+  for (const [i,p] of projectOrder.entries()) {
+    let button = projectButtons.get(p);
+    if (!button) {
+      button = document.createElement("button");
+      button.type = "button";
+      button.className = "project-switcher-item";
+      button.append(icon(p.target ? "monitor" : "folder"));
+      const copy = el("span", button);
+      copy.className = "project-switcher-copy";
+      el("strong", copy);
+      el("small", copy).className = "project-switcher-path";
+      button.onclick = () => switchProject(p);
+      projectButtons.set(p, button);
+    }
+    if (list.children[i] !== button) list.insertBefore(button, list.children[i] || null);
+    button.classList.toggle("active", p === current);
     button.setAttribute("aria-current", p === current ? "true" : "false");
-    button.title = p.defaultWorkspace ? "默认工作区" : remoteLabel(p) + " · " + p.root;
-    button.append(icon(p.target ? "monitor" : "folder"));
-    const copy = el("span", button);
-    copy.className = "project-switcher-copy";
-    el("strong", copy, name(p));
-    const path = el("small", copy, p.defaultWorkspace ? "默认工作区" : p.root);
-    path.className = "project-switcher-path";
-    const mark = el("span", button);
-    mark.className = "project-switcher-mark";
-    mark.setAttribute("aria-hidden", "true");
-    button.onclick = () => {
-      if (p === current) return;
-      connect(p, p.target ? { interactive: true, autoServer: !p.sshCompatibility } : {});
-    };
+    button.title = remoteLabel(p) + " · " + p.root + (projects.length > 1 ? "\n" + projectSwitchHint() : "");
+    button.querySelector("strong").textContent = name(p);
+    button.querySelector("small").textContent = p.target ? remoteLabel(p) + " · " + p.root : p.root;
   }
-  list.classList.toggle("empty", projects.length === 0);
+  while (list.children.length > projectOrder.length) list.lastElementChild.remove();
+  const selected = projectButtons.get(current);
+  if (selected && previous !== selected) {
+    if (list.contains(document.activeElement)) selected.focus({preventScroll:true});
+    selected.scrollIntoView({block:"nearest"});
+  }
+}
+function projectSwitchHint() {
+  return window.uwa.mac ? "⌘ ⇧ ← / → 切换项目" : "Ctrl + Shift + ← / → 切换项目";
+}
+function switchProject(p, keyboard = false) {
+  if (!projects.includes(p) || pendingProject === p) return;
+  if (p === current) {
+    if (pendingProject) {
+      if (activeSshAttempt) cancelSshAttempt(activeSshAttempt);
+      else connecting++;
+      setPendingProject();
+    }
+    return;
+  }
+  // Cycling past a saved SSH workspace must never initiate server installation.
+  const options = keyboard ? {restore:true} : {interactive:true, autoServer:!p.sshCompatibility};
+  return connect(p, {...options, quickSwitch:true}).catch(notice);
+}
+function cycleProject(e) {
+  if (e.defaultPrevented || e.repeat || e.isComposing || e.keyCode === 229 ||
+      (window.uwa.mac ? !e.metaKey || e.ctrlKey : !e.ctrlKey || e.metaKey) ||
+      e.target.isContentEditable || e.target.closest?.("input, textarea, select, .ace_editor, .terminal, [role=textbox]")) return;
+  const index = projectOrder.indexOf(pendingProject || current);
+  if (projectOrder.length < 2 || index < 0) return;
+  e.preventDefault();
+  const offset = e.key === "ArrowLeft" ? -1 : 1;
+  switchProject(projectOrder[(index + offset + projectOrder.length) % projectOrder.length], true);
 }
 function show(p, t) {
   if (!p) return;
+  const switching = current !== p;
+  if (switching && current) {
+    if (!current.target && (active?.ed || active?.icon === "terminal")) lastWorkspacePane.set(current, active);
+    else lastWorkspacePane.delete(current);
+  }
   // Capture the outgoing DOM scope before changing pane visibility or selection.
   readingPositions.rememberBoard(board);
   document.body.classList.remove("starting");
@@ -559,8 +621,11 @@ function show(p, t) {
   mention = false;
   for (let s of $("#panes").children) s.hidden = s !== (t?.node || $("#team"));
   $("#chatTools").replaceChildren();
-  if (!t) teamView(p, false);
+  // The shared composer and chat selection must follow the workspace even
+  // when returning directly to an editor or terminal.
+  if (!t || switching) teamView(p, false);
   else records(p);
+  if (t && switching) $("#chatTools").replaceChildren();
   $("#projectName").textContent = name(p);
   $("#projectName").title = p.defaultWorkspace ? "" : remoteLabel(p) + " · " + p.root;
   if (t) $("#title").textContent = t.label.slice(0, 25);
@@ -1063,6 +1128,10 @@ async function panel(tab = view, allowDeferral = false) {
 for (let k of ["files", "find", "git"]) $("#" + k).onclick = () => panel(k);
 window.onkeydown = (e) => {
   if (!(e.metaKey || e.ctrlKey) || $("dialog[open]")) return;
+  if (e.shiftKey && !e.altKey && ["ArrowLeft", "ArrowRight"].includes(e.key)) {
+    cycleProject(e);
+    return;
+  }
   if (e.key === "s" && active?.save) {
     e.preventDefault();
     active.save();
@@ -1602,6 +1671,7 @@ async function closeTabs(p, targets, pointer) {
   const chats = tabsFor(p);
   for (const t of closing) {
     if (t.node) {
+      if (lastWorkspacePane.get(p) === t) lastWorkspacePane.delete(p);
       t.dispose?.();
       t.node.remove();
     } else {
@@ -2331,6 +2401,7 @@ async function ensurePrimaryGroups(p){
 async function openPrimary(p,profile){
   try{
     const g=await ensurePrimaryGroup(p,profile);
+    if (current !== p) return;
     if(!g)return notice("远程主会话尚未支持；请使用已有的隔离任务入口");
     openChat(p,g,g.bots[0]);
   }catch(e){notice(e);}
@@ -7110,6 +7181,11 @@ function paletteItems(p) {
   },"plugin");
   section="工作区";
   action("collapse","切换侧栏","panel-left","sidebar");
+  for (const target of projectOrder) {
+    if (target === p) continue;
+    command("project:"+key(target), "切换项目 · "+name(target), target.target?"monitor":"folder",
+      () => switchProject(target), "workspace project "+name(target), remoteLabel(target)+" · "+target.root);
+  }
   if (!p) return entries;
   if (window.uwa.attachments && !p.target && !active && !$("#compose").hidden) {
     action("addAttachment","添加附件","file-plus","file 图片 视频 附件");
