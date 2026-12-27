@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer: ipc } = require("electron");
+const { contextBridge, ipcRenderer: ipc, webUtils } = require("electron");
 let id = 0;
 const prefix=Date.now().toString(36)+"-"+Math.random().toString(36).slice(2)+"-";
 const nextKey=()=>prefix+(++id);
@@ -21,14 +21,30 @@ contextBridge.exposeInMainWorld("uwa", {
       finally { ipc.send("confirm-exit-result", approved); }
     }),
     state: () => ipc.invoke("windowState"),
+    setBrandBounds: bounds => ipc.send("brand-bounds", bounds),
+    onBrandHover: fn => ipc.on("brand-hover", (_, active) => fn(active)),
     onState: (fn) => ipc.on("window-state", (_, state) => fn(state)),
   },
   desktopInfo: () => ipc.invoke("desktopInfo"),
+  initialTask: () => ipc.invoke("initialTask"),
   setGitMenuVisible: (visible) => ipc.invoke("gitMenu", visible),
   hosts: () => ipc.invoke("hosts"),
   saveHost: (q) => ipc.invoke("saveHost", q),
   keyPath: () => ipc.invoke("keyPath"),
   request: (q) => ipc.invoke("request", q),
+  mobile: (method, data) => ipc.invoke("mobile", method, data),
+  preview: {
+    request: q => ipc.invoke("preview", q),
+    onState: fn => {
+      const cb = (_, data) => fn(data);
+      ipc.on("preview:state", cb);
+      return () => ipc.off("preview:state", cb);
+    },
+  },
+  attachments: {
+    request:q=>ipc.invoke("attachments",q),
+    fromFile:(scope,file)=>ipc.invoke("attachment-import",scope,webUtils.getPathForFile(file)),
+  },
   createProject: (data) => ipc.invoke("createProject", data),
   pick: () => ipc.invoke("pick"),
   workspace: () => ipc.invoke("workspace"),

@@ -238,21 +238,54 @@ function inboundDescriptor(db,id){
 function provenance(db,id){
   const v=inboundDescriptor(db,id);
   if(!v)return null;
-  const e=JSON.parse(v.row.packet).envelope;
-  return {routeId:v.r.id,nodeId:e.source.nodeId,root:e.source.root,botId:e.source.botId,
+  return sourceOf(v.r.id,v.row.packet);
+}
+function sourceOf(routeId,packet){
+  const e=JSON.parse(packet).envelope;
+  return {routeId,nodeId:e.source.nodeId,root:e.source.root,botId:e.source.botId,
     name:e.source.name,taskId:e.senderTaskId,primarySessionId:e.destination.primaryId};
+}
+function routeError(db,r,d,deps){
+  try{
+    if(!r.enabled)throw Error("Peer route disabled");
+    const {bot}=destinationScope(db,d,deps);
+    if(bot.inboxRoot!==d.destination.root)throw Error("Recipient inbox no longer authorized");
+  }catch(error){return String(error.message).slice(0,800);}
+  return null;
 }
 function inboundError(db,id,deps){
   const v=inboundDescriptor(db,id);
   if(!v)return null;
-  try{
-    if(!v.r.enabled)throw Error("Peer route disabled");
-    const {bot}=destinationScope(db,v.d,deps);
-    if(bot.inboxRoot!==v.d.destination.root)throw Error("Recipient inbox no longer authorized");
-    const link=db.prepare("SELECT sessionId FROM primary_messages WHERE messageId=?").get(id);
-    if(link?.sessionId!==v.d.destination.primaryId)throw Error("Peer primary identity changed");
-  }catch(error){return String(error.message).slice(0,800);}
-  return null;
+  const reason=routeError(db,v.r,v.d,deps);
+  if(reason)return reason;
+  const link=db.prepare("SELECT sessionId FROM primary_messages WHERE messageId=?").get(id);
+  return link?.sessionId===v.d.destination.primaryId ? null : "Peer primary identity changed";
+}
+// For one owner or task history projection. No private route keys, transport
+// addresses or sealed packets are loaded. Scope checks are reused only within
+// this read, and execution admission always validates the route independently.
+function historySources(db,ids,deps,sidebar=false){
+  const routes=new Map(), sources=new Map();
+  if(!ids.length)return sources;
+  const records=db.prepare(`SELECT i.id,r.id AS routeId,r.enabled,r.descriptor,m.state,p.sessionId
+    ${sidebar?"":",i.packet"} FROM peer_inbound i
+    JOIN messages m ON m.id=i.id LEFT JOIN primary_messages p ON p.messageId=i.id
+    LEFT JOIN peer_routes r ON r.id=i.routeId AND r.direction='in'
+    WHERE i.state='accepted' AND i.id IN (SELECT value FROM json_each(?))`);
+  for(const row of records.iterate(JSON.stringify(ids))){
+    if(!row.routeId)throw Error("Peer route not found or not authorized");
+    let reason=null;
+    if(row.state==="pending"){
+      if(!routes.has(row.routeId)){
+        const descriptor=JSON.parse(row.descriptor);
+        routes.set(row.routeId,{primaryId:descriptor.destination.primaryId,reason:routeError(db,row,descriptor,deps)});
+      }
+      const cached=routes.get(row.routeId);
+      reason=cached.reason || (cached.primaryId===row.sessionId ? null : "Peer primary identity changed");
+    }
+    sources.set(row.id,{reason,source:sidebar?null:sourceOf(row.routeId,row.packet)});
+  }
+  return sources;
 }
 // These narrow owner operations are the only peer management requests
 // exposed over the authenticated persistent Server channel. The binding is
@@ -550,4 +583,4 @@ function service(db,method,data,actor,deps){
   }
   throw Error("Unknown peer operation");
 }
-module.exports={schema,service,inboundError,provenance,sealPacket,validOutboxPage,outboxPageStart};
+module.exports={schema,service,inboundError,provenance,historySources,sealPacket,validOutboxPage,outboxPageStart};

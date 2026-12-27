@@ -2,7 +2,10 @@ const { app, BrowserWindow, Menu, Tray, nativeImage, dialog, ipcMain } = require
 const path = require("node:path"),
   fs = require("node:fs");
 const { pathToFileURL } = require("node:url");
-const { launch, request } = require("./backend.cjs");
+const { launch, request, spawnTerminal } = require("./backend.cjs");
+const attachmentUI = require("./attachments-electron.cjs");
+const preview = require("./preview-electron.cjs");
+attachmentUI.registerScheme();
 const entry = path.join(__dirname, "dist", "index.html");
 const mac = process.platform === "darwin";
 const legacyData = path.join(app.getPath("appData"), "Orbit");
@@ -36,7 +39,8 @@ function ensureTray() {
   tray.on("click", showWindow);
 }
 app.on("before-quit", () => { quitting = true; });
-app.on("will-quit", () => tray?.destroy());
+let mobile;
+app.on("will-quit", () => { mobile?.shutdown(); tray?.destroy(); });
 const sessions = new Map();
 function trusted(e) {
   return (
@@ -53,7 +57,38 @@ function handle(name, fn) {
     return fn(...args);
   });
 }
-handle("request", request);
+handle("request", async q => {
+  const result = await request(q);
+  if (q.op === "info") preview.rememberProject(q,result);
+  return result;
+});
+handle("mobile", (method, data) => (mobile ||= require("./mobile.cjs")).desktop(method, data));
+// Electron ignores DOM pointer events over native titlebar drag regions.
+// Check just the visible focused window, and publish only enter/leave edges.
+let brandBounds,brandTimer,brandActive=false;
+function brandHover(active) {
+  if (brandActive===active)return;
+  brandActive=active;
+  if(win&&!win.isDestroyed()&&!win.webContents.isDestroyed())win.webContents.send("brand-hover",active);
+}
+function observeBrand() {
+  clearTimeout(brandTimer);
+  if(!brandBounds || !win || win.isDestroyed() || !win.isFocused() || !win.isVisible() || win.isMinimized())
+    return brandHover(false);
+  const cursor=require("electron").screen.getCursorScreenPoint();
+  const bounds=win.getContentBounds(), zoom=win.webContents.getZoomFactor();
+  const x=(cursor.x-bounds.x)/zoom, y=(cursor.y-bounds.y)/zoom;
+  const rect=brandBounds;
+  brandHover(x>=rect.x && x<rect.x+rect.width && y>=rect.y && y<rect.y+rect.height);
+  brandTimer=setTimeout(observeBrand, y>=-20 && y<=80 ? 48 : 240);
+  brandTimer.unref();
+}
+ipcMain.on("brand-bounds",(e,rect)=>{
+  if (!trusted(e) || !rect || !["x","y","width","height"].every(k=>Number.isFinite(rect[k])) ||
+      rect.x<0 || rect.x>240 || rect.y<0 || rect.y>60 || rect.width>125 || rect.height>60)return;
+  brandBounds=rect;
+  observeBrand();
+});
 handle("closeBehavior", value => {
   if (value === undefined) return closeBehavior;
   if (!["quit", "tray"].includes(value)) throw Error("Invalid close behavior");
@@ -73,6 +108,23 @@ ipcMain.on("confirm-exit-result", (event, approved) => {
   } else quitting = false;
 });
 handle("desktopInfo", () => ({platform:process.platform,arch:process.arch}));
+// Only resolve existing local owner tasks. Never accept a path, prompt or
+// provider session from a deep link. Reloading keeps the user's current tab.
+let initialTask=app.commandLine.getSwitchValue("uwa-task");
+handle("initialTask",()=>{
+  const id=initialTask;
+  initialTask="";
+  if(!id)return null;
+  if(!/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/.test(id))return {unavailable:true};
+  try {
+    const {service}=require("./service.cjs");
+    const t=service("task.get",{id});
+    if(t.target || !["cli","desktop","schedule"].includes(t.origin))return {unavailable:true};
+    const primary=service("primary.verify",{id:t.sessionId,botId:t.botId,root:t.root});
+    if(primary.root!==t.root)return {unavailable:true};
+    return {taskId:t.id,sessionId:primary.id,botId:t.botId,root:primary.root,section:"user"};
+  } catch { return {unavailable:true}; }
+});
 handle("windowState", () => ({
   maximized: !!win?.isMaximized(),
   fullScreen: !!win?.isFullScreen(),
@@ -157,8 +209,8 @@ ipcMain.on("resume", (e,id,data)=>{
 ipcMain.on("input", (e, id, q) => {
   if (!trusted(e)) return;
   const t = sessions.get(id);
-  if (q.input !== undefined) t?.write(q.input);
-  else if (q.cols > 0 && q.rows > 0) t?.resize(q.cols, q.rows);
+  if (typeof q.input === "string") t?.write?.(q.input);
+  else if (q.cols > 0 && q.rows > 0) t?.resize?.(q.cols, q.rows);
 });
 function stop(id) {
   const t = sessions.get(id);
@@ -169,7 +221,9 @@ ipcMain.on("stop", (e, id) => {
   if (trusted(e)) stop(id);
 });
 function create() {
+  const smoke=app.commandLine.hasSwitch("uwa-smoke-test");
   win = new BrowserWindow({
+    show:!smoke,
     width: 1360,
     height: 880,
     minWidth: 920,
@@ -182,6 +236,7 @@ function create() {
       ? { trafficLightPosition: { x: 16, y: 19 }, titleBarOverlay: true }
       : {}),
     webPreferences: {
+      backgroundThrottling:!smoke,
       preload: path.join(__dirname, "preload.cjs"),
       sandbox: true,
       contextIsolation: true,
@@ -195,6 +250,7 @@ function create() {
         fullScreen: win.isFullScreen(),
       });
   };
+  for (const event of ["focus","blur","hide","show","minimize","restore"]) win.on(event,observeBrand);
   for (const event of ["maximize", "unmaximize", "restore", "enter-full-screen", "leave-full-screen"])
     win.on(event, notifyWindowState);
   win.webContents.setWindowOpenHandler(({url})=>{
@@ -202,8 +258,10 @@ function create() {
     return {action:"deny"};
   });
   win.webContents.on("will-navigate", (e) => e.preventDefault());
+  win.webContents.on("render-process-gone",()=>mobile?.shutdown());
   win.webContents.on("did-start-navigation",(_event,_url,inPlace,isMainFrame)=>{
     if(!isMainFrame || inPlace)return;
+    mobile?.shutdown();
     for(const [id,session] of sessions){
       if(session.detach)session.detach();else session.kill();
       sessions.delete(id);
@@ -223,6 +281,9 @@ function create() {
     win.webContents.send("confirm-exit");
   });
   win.on("closed", () => {
+    mobile?.shutdown();
+    clearTimeout(brandTimer);
+    brandBounds=null;brandActive=false;
     for (const [id,session] of sessions) {
       if(session.detach){session.detach();sessions.delete(id);} else stop(id);
     }
@@ -267,7 +328,9 @@ function create() {
           if (!safe || controls?.x !== 16 || controls?.y !== 19)
             throw new Error("Window control layout failed");
         }
-        const pty = require("node-pty").spawn("/bin/echo", ["UwaPTY"], {
+        const windows = process.platform === "win32";
+        const pty = spawnTerminal(windows ? process.env.ComSpec : "/bin/echo",
+          windows ? ["/d", "/c", "echo", "UwaPTY"] : ["UwaPTY"], {
           cwd: app.getPath("temp"),
         });
         let output = "";
@@ -310,6 +373,8 @@ app.whenReady().then(() => {
     }
   }
   installMenu(false);
+  attachmentUI.install({handle,window:()=>win});
+  preview.install({handle,window:()=>win});
   create();
   app.on("activate", showWindow);
 });
@@ -326,6 +391,8 @@ function installMenu(git) {
             action("克隆仓库…", undefined, "clone"),
           ] : []),
           action("打开文件夹…", "CmdOrCtrl+O", "folder"),
+          action("快速打开…", "CmdOrCtrl+P", "palette"),
+          action("查找功能…", "CmdOrCtrl+Shift+P", "commands"),
           action("SSH 远程连接…", "CmdOrCtrl+Shift+O", "ssh"),
           action("新建会话", "CmdOrCtrl+K", "new"),
           action("打开终端", "CmdOrCtrl+Shift+T", "shell"),

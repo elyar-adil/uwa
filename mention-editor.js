@@ -57,14 +57,29 @@ export function installMentionEditor(editor, candidates, badge) {
     editor.value = old.slice(0,start) + text + old.slice(end);
     select(start + text.length);
   };
+  // Keep the native selection, composition and undo stack when chips have
+  // not changed. Measuring a Range from the start for each mark was quadratic.
+  function unchanged(text, hits) {
+    let offset = 0, index = 0, trailingBreak = false;
+    for (const node of editor.childNodes) {
+      if (node.nodeType === Node.TEXT_NODE) {
+        offset += node.length;
+      } else if (node.nodeName === "MARK") {
+        const hit = hits[index++];
+        if (!hit || hit.start !== offset || node.dataset.bot !== String(hit.bot.id) ||
+            node.title !== "@" + hit.bot.name ||
+            node.textContent !== text.slice(hit.start,hit.end)) return false;
+        offset = hit.end;
+      } else if (node.nodeName === "BR" && node === editor.lastChild) {
+        trailingBreak = true;
+      } else return false;
+    }
+    return hits.length === index && trailingBreak === text.endsWith("\n");
+  }
   function render() {
     const text = editor.value;
     const hits = text.includes("@") ? botMentions(candidates(),text) : [];
-    const marks = [...editor.querySelectorAll("mark")];
-    const trailingBreak = text.endsWith("\n");
-    if (marks.length === hits.length && editor.querySelectorAll("br").length === Number(trailingBreak) &&
-        marks.every((mark,i) => mark.dataset.bot === hits[i].bot.id &&
-          position(mark,0) === hits[i].start && mark.textContent === "@"+hits[i].bot.name)) return;
+    if (unchanged(text,hits)) return;
     const saved = document.activeElement === editor && selection();
     const fragment = document.createDocumentFragment();
     let offset = 0;
@@ -74,13 +89,14 @@ export function installMentionEditor(editor, candidates, badge) {
       mark.contentEditable = "false";
       mark.className = "bot-mention";
       mark.dataset.bot = bot.id;
+      mark.title = "@" + bot.name;
       badge(mark,bot);
       mark.append(text.slice(start,end));
       fragment.append(mark);
       offset = end;
     }
     if (offset < text.length) fragment.append(text.slice(offset));
-    if (trailingBreak) fragment.append(document.createElement("br"));
+    if (text.endsWith("\n")) fragment.append(document.createElement("br"));
     editor.replaceChildren(fragment);
     if (saved) select(...saved);
   }
@@ -93,9 +109,26 @@ export function installMentionEditor(editor, candidates, badge) {
     editor.setRangeText("\n",start,end);
     editor.dispatchEvent(new Event("input",{bubbles:true}));
   });
-  // Chromium sometimes inserts one div per pasted line, with a placeholder
-  // br for an empty line. Flatten these before draft persistence or matching.
+  // Chromium can add a placeholder DIV/BR or leave the caret before a
+  // trailing newline. Keep native paste and undo when the result is correct.
+  // Otherwise recover the exact plaintext from this paste, not innerText
+  // (which includes layout breaks around the non-editable chips).
+  let paste;
+  editor.addEventListener("paste", event => {
+    const text = event.clipboardData?.getData("text/plain")?.replace(/\r\n?/g,"\n");
+    if (!text?.includes("\n")) return;
+    const old = editor.value, [start,end] = selection();
+    paste = {text:old.slice(0,start) + text + old.slice(end), caret:start + text.length};
+    setTimeout(() => { paste = undefined; }, 0);
+  });
   editor.addEventListener("input", e => {
+    if (paste && !e.isComposing && e.inputType === "insertFromPaste") {
+      const {text,caret} = paste;
+      paste = undefined;
+      if (editor.value !== text || editor.querySelector(":scope > div")) editor.value = text;
+      select(caret);
+      return;
+    }
     if (e.isComposing || !editor.querySelector(":scope > div")) return;
     const s = window.getSelection();
     let text = "", caret;

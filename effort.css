@@ -1,0 +1,35 @@
+#modelBar .effort-trigger,.role .effort-trigger {
+  display:flex; align-items:center; gap:6px; flex:none; padding:7px 8px;
+  font-size:13px; line-height:18px; color:var(--subtle); font-weight:520;
+  border-radius:7px; white-space:nowrap; background:transparent;
+}
+#modelBar .effort-trigger:enabled:hover,.role .effort-trigger:enabled:hover {background:var(--hover)}
+.effort-trigger:disabled {color:var(--muted);cursor:default}
+.effort-trigger > svg {width:15px;height:15px}
+.effort-trigger > svg:last-child {width:13px;height:13px;color:var(--muted)}
+.effort-meter {display:inline-flex;align-items:end;gap:1.5px;height:14px;flex:none}
+.effort-meter i {width:2px;border-radius:1px;background:currentColor;opacity:.2}
+.effort-meter .filled {opacity:1}
+.effort-trigger .effort-meter {color:var(--link)}
+dialog.effort-menu {
+  position:fixed; margin:0; padding:7px; width:min(298px,calc(100vw - 16px));
+  max-height:calc(100dvh - 16px); overflow:auto; overscroll-behavior:contain;
+  color:var(--ink); background:var(--menu); border-radius:15px;
+  border:1px solid var(--edge); box-shadow:var(--popup-shadow); animation:none!important;
+}
+.effort-menu::backdrop {background:transparent;backdrop-filter:none}
+.effort-heading,.effort-option,.effort-name {display:flex;align-items:center}
+.effort-heading {font-weight:620;font-size:13px;justify-content:space-between;padding:7px 10px 10px}
+.effort-note,.effort-menu small {font-size:12px;line-height:18px;font-weight:400;color:var(--muted)}
+.effort-note {padding:9px 10px 3px;margin-top:6px;border-top:1px solid var(--line)}
+.effort-menu .effort-option {gap:12px;text-align:left;width:100%;border-radius:9px;padding:8px 10px;color:var(--subtle)}
+.effort-menu .effort-option[aria-pressed=true] {color:var(--link);background:color-mix(in srgb,var(--link) 8%,transparent)}
+.effort-option:hover,.effort-option:focus-visible {background:var(--hover)}
+.effort-option:focus-visible,.effort-trigger:focus-visible {outline:2px solid var(--focus-ring);outline-offset:-1px}
+.effort-option > svg {width:16px;height:16px}
+.effort-menu .effort-option .effort-copy {display:flex;flex-direction:column;align-items:stretch;gap:0;flex:1;min-width:0;white-space:normal}
+.effort-menu .effort-copy .effort-name {display:flex;font-size:14px;line-height:21px;gap:7px;color:var(--ink);font-weight:550}
+.effort-menu .effort-copy small {display:block;white-space:normal}
+.effort-name code {font:12px/16px "Cascadia Mono",Consolas,monospace;color:var(--muted)}
+.role .row:has(.effort-trigger) {flex-wrap:wrap}
+.role .row .effort-slot,#modelBar #scope .effort-slot {flex:none}

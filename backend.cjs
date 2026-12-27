@@ -1,15 +1,22 @@
 const { readFileSync } = require("fs"),
   { execFile } = require("child_process");
-const { agents, local } = require("./local.cjs");
-const worker = readFileSync(
-  require("path").join(__dirname, "worker.py"),
-  "utf8",
-);
+const { agents, local, managedOpenCode } = require("./local.cjs");
+// A verbatim Python source argument expands again at both shell quoting
+// boundaries. Compress only our bundled worker, never the request or argv.
+const source=readFileSync(require("path").join(__dirname, "worker.py"));
+const worker='import zlib,base64;exec(compile(zlib.decompress(base64.b64decode("'+
+  require("node:zlib").deflateSync(source).toString("base64")+'")),"worker.py","exec"))';
+const remoteSearches=new Map();
+function searchScope(q) {
+  if (typeof q.channel!=="string" || !q.channel || !["fileIndex","search","cancelSearch"].includes(q.op)) return;
+  return JSON.stringify([q.target,String(q.port||""),q.binding?.nodeId,q.root,q.channel]);
+}
 const quote = (s) => "'" + s.replaceAll("'", "'\\''") + "'";
 function command({ target, root, port, binding }, interactive = false, args = [], administrative = false) {
   if (!root || typeof root !== "string") throw Error("请输入项目目录");
   if (!target) {
     if (!interactive) throw Error("缺少目标");
+    if(args[0]==="opencode") args=[managedOpenCode()||args[0],...args.slice(1)];
     if (process.platform === "win32") {
       const powershell =
         process.env.SystemRoot +
@@ -426,10 +433,28 @@ function remoteQueueOrder(q){
 function request(q) {
   if(Object.hasOwn(q,"expectedServer")&&!["remoteServerStatus","remotePrimaryCatalog","remotePrimaryView","remotePeerOutbox","remotePeerGet","remoteMaintenanceCandidateStatus","remoteTaskStateHistory","remotePrimaryQueueMove","remotePrimaryQueueEdit","remotePrimaryQueueDelete","remotePrimaryQueueMutationReceipt"].includes(q.op))
     throw Error("Expected Server pin is restricted to recovery reads");
+  if(q.op?.startsWith("engine."))return require("./engine-manager.cjs").request(q,command);
   if(q.op==="remoteTaskStateHistory")return remoteTaskHistory(q);
   if(["remotePrimaryQueueMove","remotePrimaryQueueEdit","remotePrimaryQueueDelete","remotePrimaryQueueMutationReceipt"].includes(q.op))return remoteQueueOrder(q);
   if(Object.hasOwn(maintenanceOps,q.op))return remoteMaintenanceOwner(q);
   if (["remoteServerStatus","remoteServerUpgradeStatus","remoteServerTrust","remoteServerInstall","remoteServerUpgrade","remoteServerPreviousEnable","remoteServerPreviousDisable"].includes(q.op))return setupServer(q);
+  if (q.op === "service" && q.method === "extension.probe")
+    return require("./extensions.cjs").probe(q.data,require("./service.cjs").service);
+  if (q.op === "service" && ["diagnostics.summary","diagnostics.read"].includes(q.method))
+    return require("./diagnostics.cjs").summary(q.data,require("./service.cjs").service,q.method);
+  if (q.op === "service" && q.method === "daemon.refresh") {
+    if (q.target || q.data?.target || ["UWA_EXPECTED_NODE","UWA_EXPECTED_RUNTIME","UWA_BOT_TOKEN"].some(key=>Object.hasOwn(process.env,key)))
+      throw Error("只有本机所有者可以更新本地服务");
+    return require("./daemon-client.cjs").ensure().then(()=>true);
+  }
+  if (q.op === "service" && q.method?.startsWith("schedule.")) {
+    const {service}=require("./service.cjs");
+    if (q.method==="schedule.wake") {
+      return service("schedule.active") ? require("./daemon-client.cjs").ensure().then(()=>true) : false;
+    }
+    if (["schedule.create","schedule.resume","schedule.run","schedule.update"].includes(q.method))
+      return require("./daemon-client.cjs").ensure().then(()=>service(q.method,q.data));
+  }
   if (q.op === "service") return require("./service.cjs").service(q.method, q.data);
   if (Object.hasOwn(remotePeerOps,q.op)) return remotePeer(q);
   const primaryOps={remotePrimaryCatalog:"catalog",remoteTaskCreate:"task-create",remotePrimaryView:"view",remotePrimaryEnqueue:"enqueue",
@@ -527,13 +552,28 @@ function request(q) {
     });
   }
   if (!q.target) return local(q);
+  const scope=searchScope(q);
+  if(q.op==="cancelSearch"){
+    if(scope)remoteSearches.get(scope)?.();
+    return true;
+  }
   return new Promise((resolve, reject) => {
     const [bin, args] = command(q);
+    if(scope)remoteSearches.get(scope)?.();
+    let cancelled=false;
+    const cancel=()=>{
+      cancelled=true;
+      remoteSearches.delete(scope);
+      proc.kill();
+      resolve(q.op==="search"?[]:{files:[],truncated:false});
+    };
     const proc = execFile(
       bin,
       args,
       { timeout: 35000, maxBuffer: 16000000, windowsHide: true },
       (err, out, stderr) => {
+        if(cancelled)return;
+        if(scope && remoteSearches.get(scope)===cancel)remoteSearches.delete(scope);
         if (err) return reject(Error(stderr || err.code));
         try {
           resolve(JSON.parse(out));
@@ -542,6 +582,7 @@ function request(q) {
         }
       },
     );
+    if(scope)remoteSearches.set(scope,cancel);
     proc.stdin.on("error", () => {});
     proc.stdin.end(JSON.stringify(q));
   });
@@ -589,7 +630,7 @@ function launch(q, output) {
         "\r\n保持此会话打开，关闭时停止转发。\r\n",
     );
   }
-  return require("node-pty").spawn(bin, argv, {
+  return spawnTerminal(bin, argv, {
     name: "xterm-256color",
     cwd: q.target ? require("os").homedir() : q.root,
     cols: q.cols,
@@ -597,4 +638,50 @@ function launch(q, output) {
     env: { ...process.env, TERM: "xterm-256color" },
   });
 }
-module.exports = { request, launch, command };
+// node-pty 1.1 leaves the input pipe and ConPTY reader worker alive after a
+// normal exit on Windows. Dispose them after its final output has drained.
+// During the drain interval exitCode is set but onExit hasn't fired yet.
+function spawnTerminal(bin, argv, options) {
+  // The bundled ConPTY pairs its input pipe and process lifetime. The older
+  // system path asks a helper to attach to a console it has already closed.
+  const pty = require("node-pty").spawn(bin, argv,
+    process.platform==="win32" ? {useConptyDll:true,...options} : options);
+  const agent = process.platform === "win32" && pty._agent;
+  if (!agent) return pty;
+  let stopped = false, pendingSize, ready = false;
+  const ended = () => stopped || agent.exitCode !== undefined;
+  agent.inSocket?.on("error", error => {
+    if (!ended() && error.code !== "EPIPE") console.error("Terminal input:", error.message);
+  });
+  pty.onExit(() => {
+    stopped = true;
+    agent.inSocket?.destroy();
+    agent._conoutSocketWorker?.dispose();
+  });
+  // node-pty defers resizes until its first data event. A short-lived
+  // command can exit in the meantime, throwing inside its deferred callback.
+  const first = pty.onData(() => {
+    first.dispose();
+    queueMicrotask(() => {
+      ready = true;
+      if (pendingSize && !ended()) pty.resize(...pendingSize);
+      pendingSize = undefined;
+    });
+  });
+  return {
+    onData: pty.onData,
+    onExit: pty.onExit,
+    write(data) { if (!ended()) pty.write(data); },
+    resize(cols, rows) {
+      if (ended() || !Number.isInteger(cols) || !Number.isInteger(rows) || cols < 1 || rows < 1) return;
+      if (ready) pty.resize(cols, rows);
+      else pendingSize = [cols, rows];
+    },
+    kill() {
+      if (ended()) return;
+      stopped = true;
+      pty.kill();
+    },
+  };
+}
+module.exports = { request, launch, command, spawnTerminal };

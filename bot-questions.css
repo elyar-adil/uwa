@@ -1,0 +1,52 @@
+.decision-card {
+  max-width: 540px;
+  margin: 12px 0 6px;
+  padding: 16px;
+  border-radius: 16px;
+  border: 1px solid var(--edge);
+  background: color-mix(in srgb, var(--panel) 60%, var(--base));
+  white-space: normal;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.decision-card:focus-visible {outline: 2px solid var(--link); outline-offset: 2px}
+.decision-card h3 {margin: 6px 0 12px; font-size: 15px; font-weight: 600; color: var(--ink)}
+.decision-head,.decision-actions,.decision-label {display: flex; gap: 7px; align-items: center}
+.decision-head > :first-child,.decision-head > :nth-child(2) {color: var(--link)}
+.decision-head > :nth-child(3) {margin-left: auto}
+.decision-choices {display: grid; gap: 6px}
+.decision-choices label {
+  margin: 0;
+  align-items: flex-start;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--edge);
+  background: var(--base);
+  color: var(--ink);
+  font-size: 14px;
+  cursor: pointer;
+}
+.decision-choices label:hover {border-color: var(--muted)}
+.decision-choices label:has(:checked), .decision-choices label:focus-within {
+  border-color: var(--link);
+  background: color-mix(in srgb,var(--link) 6%,var(--base));
+}
+.decision-choices input {width: 15px; height: 15px; flex: none; padding: 0; margin: 3px 2px 0 0; accent-color: var(--link)}
+.decision-choices small {color: var(--subtle)}
+.decision-label {flex-wrap: wrap; font-weight: 500; gap: 4px 8px}
+.decision-label .decision-rec {color: var(--link); padding: 1px 7px; font-size: 11px; border-radius: 10px; background: color-mix(in srgb,var(--link) 11%,transparent)}
+.decision-card textarea {
+  display: block; margin: 10px 0 0; width: 100%; min-height: 42px; max-height: 130px;
+  field-sizing: content; resize: vertical; padding: 10px; border: 1px solid var(--edge);
+  border-radius: 9px; background: var(--base); font-size: 13px;
+}
+.decision-card textarea:focus {border-color: var(--link)}
+.decision-actions {margin-top: 12px; justify-content: end; flex-wrap: wrap}
+.decision-actions button {padding: 7px 14px; margin: 0; font-size: 13px; border-radius: 9px}
+.decision-error {color: var(--danger, #c3554c); font-size: 13px}
+.decision-card.compact {padding: 12px 14px}
+.decision-card.compact h3 {margin-bottom: 2px; font-size: 14px}
+.question-followup {margin-top:12px}
+.question-followup > :first-child {margin-top:0}
+.question-followup > :last-child {margin-bottom:0}
+.decision-answer {font-size: 13px; white-space: pre-wrap; color: var(--subtle)}

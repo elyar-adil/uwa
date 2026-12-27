@@ -6,6 +6,11 @@ const path = require("node:path");
 const { randomUUID, randomBytes, createHash } = require("node:crypto");
 const { DatabaseSync } = require("node:sqlite");
 const memory = require("./memory.cjs");
+// Standalone SSH runtimes ship a smaller, pinned set of modules. They must
+// not inherit a desktop's local executable grants.
+const extensions = fs.existsSync(path.join(__dirname,"extensions.cjs")) ? require("./extensions.cjs") : null;
+const schedules = fs.existsSync(path.join(__dirname,"schedules.cjs")) ? require("./schedules.cjs") : null;
+const diagnostics = fs.existsSync(path.join(__dirname,"diagnostics.cjs")) ? require("./diagnostics.cjs") : null;
 const peers = require("./peers.cjs");
 const serverIdentity = require("./server-identity.cjs");
 const engines = ["codex", "claude", "gemini", "opencode"];
@@ -58,7 +63,15 @@ function waitEvent(timeout = 2000) {
     watcher = watchEvents(finish);
   });
 }
-function database() {
+// Cache the names installed by one successful schema pass, never an open
+// connection or a database path. Read the current catalog under BEGIN
+// IMMEDIATE each time: another process can migrate, replace or restore the
+// database, even with an identical SQLite schema_version counter.
+let installedSchema;
+function schemaCatalog(db) {
+  return db.prepare("SELECT json_group_array(json_array(type,name)) AS objects FROM sqlite_schema").get().objects;
+}
+function database(busyTimeout = 5000) {
   const dir = serviceDir();
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   if (process.platform !== "win32") {
@@ -91,12 +104,13 @@ function database() {
   }
   const db = new DatabaseSync(file);
   try {
-    db.exec("PRAGMA busy_timeout=5000; BEGIN IMMEDIATE");
+    db.exec("PRAGMA busy_timeout="+busyTimeout+"; BEGIN IMMEDIATE");
     // The existing maintenance epoch is checked under the same transaction
     // before any schema statement (even CREATE IF NOT EXISTS). An exact
     // sealed runtime always has the complete schema it sealed; no DDL.
     const hasEpochs=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='maintenance_epochs'").get();
-    if(hasEpochs&&sealedEpoch(db))return db;
+    const fence = hasEpochs ? sealedEpoch(db) : null;
+    if (fence || (installedSchema && installedSchema === schemaCatalog(db))) return {db, fence};
     db.exec(`CREATE TABLE IF NOT EXISTS profiles (id TEXT PRIMARY KEY, name TEXT COLLATE NOCASE NOT NULL UNIQUE, data TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS deleted_profiles (id TEXT PRIMARY KEY);
     CREATE TABLE IF NOT EXISTS service_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -140,6 +154,13 @@ function database() {
     );
     CREATE INDEX IF NOT EXISTS primary_message_session ON primary_messages(sessionId);
     CREATE INDEX IF NOT EXISTS primary_task_session ON tasks(sessionId);
+    CREATE TABLE IF NOT EXISTS primary_run_settings (
+      taskId TEXT PRIMARY KEY REFERENCES tasks(id), model TEXT, effort TEXT
+    );
+    CREATE INDEX IF NOT EXISTS task_by_state ON tasks(state,botId,started);
+    CREATE INDEX IF NOT EXISTS task_history_order ON tasks(started,id);
+    CREATE INDEX IF NOT EXISTS bot_task_history ON tasks(botId,started,id);
+    CREATE INDEX IF NOT EXISTS local_task_history ON tasks(root,started,id) WHERE target IS NULL;
     CREATE TABLE IF NOT EXISTS primary_inputs (
       taskId TEXT PRIMARY KEY, body TEXT NOT NULL
     );
@@ -200,6 +221,9 @@ function database() {
       UNIQUE(senderId, requestKey)
     );
     CREATE INDEX IF NOT EXISTS message_inbox ON messages(recipientId,state,created);
+    CREATE INDEX IF NOT EXISTS message_by_state ON messages(state);
+    CREATE INDEX IF NOT EXISTS message_sender ON messages(senderId);
+    CREATE INDEX IF NOT EXISTS message_recipient ON messages(recipientId);
     CREATE TABLE IF NOT EXISTS message_routes (
       messageId TEXT PRIMARY KEY REFERENCES messages(id),
       senderTaskId TEXT NOT NULL, root TEXT NOT NULL, nodeId TEXT NOT NULL,
@@ -214,12 +238,18 @@ function database() {
       UNIQUE(parentTaskId,requestKey)
     );
     CREATE INDEX IF NOT EXISTS delegate_queue ON delegations(parentTaskId,state,created);
+    CREATE INDEX IF NOT EXISTS delegation_history_order ON delegations(created,id);
+    CREATE INDEX IF NOT EXISTS delegation_child ON delegations(childTaskId);
+    CREATE INDEX IF NOT EXISTS active_delegations ON delegations(parentTaskId)
+      WHERE state IN ('queued','running','cancelling');
     CREATE TABLE IF NOT EXISTS delegation_retries (id TEXT PRIMARY KEY, priorId TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS delegation_remote (id TEXT PRIMARY KEY, binding TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS worker_jobs (
       id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, request TEXT NOT NULL,
       state TEXT NOT NULL, childTaskId TEXT, result TEXT, error TEXT, updated INTEGER NOT NULL
     );
+    CREATE INDEX IF NOT EXISTS active_worker_leases ON worker_jobs(updated)
+      WHERE state IN ('running','cancelling');
     CREATE TABLE IF NOT EXISTS delegation_events (
       seq INTEGER PRIMARY KEY AUTOINCREMENT, delegationId TEXT NOT NULL, parentTaskId TEXT NOT NULL,
       state TEXT NOT NULL, childTaskId TEXT, time INTEGER NOT NULL
@@ -241,6 +271,8 @@ function database() {
         WHERE delegationId=NEW.id AND state='waiting' AND NEW.state NOT IN ('queued','running','cancelling');
     END;`);
   db.exec(memory.schema);
+  if (extensions) db.exec(extensions.schema);
+  if (schedules) db.exec(schedules.schema);
   db.exec(peers.schema);
   db.exec(serverIdentity.schema);
   db.exec(`CREATE TABLE IF NOT EXISTS maintenance_epochs (
@@ -249,7 +281,8 @@ function database() {
     created INTEGER NOT NULL, released INTEGER
   );
   CREATE UNIQUE INDEX IF NOT EXISTS maintenance_one_seal ON maintenance_epochs(state) WHERE state='sealed';`);
-    return db;
+    installedSchema = schemaCatalog(db);
+    return {db, fence};
   } catch(error) {
     try{db.exec("ROLLBACK");}catch{}
     db.close();throw error;
@@ -261,13 +294,13 @@ function sealedEpoch(db) {
 function fenceError() {
   return Object.assign(Error("Server admission sealed for maintenance; preserve the same durable key and reconcile after explicit release"),{uncertain:true,maintenanceFence:true});
 }
-function withDb(fn,{maintenanceAdmin=false}={}) {
-  const db = database();
-  let fence=null;
+const restoredResults = new WeakMap();
+const pendingResults = new WeakMap();
+function withDb(fn,{maintenanceAdmin=false,busyTimeout}={}) {
+  const {db, fence} = database(busyTimeout);
   try {
     // A transaction obtains the same cross-process write serialization as
     // seal. No admission can observe open and then commit after seal.
-    fence=sealedEpoch(db);
     if(fence&&!maintenanceAdmin)db.exec("PRAGMA query_only=ON");
     const before = db
       .prepare("SELECT COALESCE(MAX(seq),0) AS seq FROM delegation_events")
@@ -277,6 +310,7 @@ function withDb(fn,{maintenanceAdmin=false}={}) {
       .prepare("SELECT COALESCE(MAX(seq),0) AS seq FROM delegation_events")
       .get().seq;
     db.exec("COMMIT");
+    for (const file of restoredResults.get(db) || []) removeResultFile(file);
     if (after !== before) signalEvent();
     return result;
   } catch (error) {
@@ -681,31 +715,215 @@ function nextPrimaryQueue(db) {
   }
   return null;
 }
+// Read only the visible prefix. Tool outputs (including images) and events
+// after the limit must not accumulate in memory during a history refresh.
+function taskText(events, taskId, limit) {
+  let result = "";
+  for (const row of events.iterate(taskId)) {
+    const text = JSON.parse(row.event).text;
+    if (typeof text !== "string") continue;
+    result += text.slice(0, limit - result.length);
+    if (result.length >= limit) break;
+  }
+  return result;
+}
+
+// Opt-in keyset pagination. Older callers retain their original array /
+// primary view and sort order. A page always starts at the newest record.
+function pageLimit(data) {
+  if (data.limit === undefined && data.before === undefined) return 0;
+  const limit = data.limit === undefined ? 50 : data.limit;
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100)
+    throw Error("History limit must be an integer from 1 to 100");
+  return limit;
+}
+function historyCursor(value) {
+  if (value === undefined || value === null) return Number.MAX_SAFE_INTEGER;
+  if (typeof value !== "string" || !/^[1-9]\d{0,15}$/.test(value) || !Number.isSafeInteger(Number(value)))
+    throw Error("Invalid history cursor");
+  return Number(value);
+}
+function historyPage(rows,limit,field) {
+  const hasEarlier = !!limit && rows.length > limit;
+  if (hasEarlier) rows.pop();
+  const nextBefore = hasEarlier ? String(rows.at(-1).historyRow) : null;
+  if (limit) rows.reverse();
+  return {[field]:rows.map(({historyRow,...row})=>row),hasEarlier,nextBefore};
+}
+
+function datedPage(db,data,{select,where,args,column,field,ascending,decode}) {
+  const size=pageLimit(data);
+  if (size && data.before!=null) {
+    const match=typeof data.before==="string" && /^(\d{1,16}):([^\r\n]{1,160})$/.exec(data.before);
+    if (!match || !Number.isSafeInteger(Number(match[1]))) throw Error("Invalid history cursor");
+    where.push("("+column+",d.id)<(?,?)");
+    args.push(Number(match[1]),match[2]);
+  }
+  const direction=ascending&&!size?"ASC":"DESC";
+  const rows=db.prepare(select+(where.length?" WHERE "+where.join(" AND "):"")+
+    " ORDER BY "+column+" "+direction+",d.id "+direction+(size?" LIMIT ?":""))
+    .all(...args,...(size?[size+1]:[]));
+  const hasEarlier=!!size && rows.length>size;
+  if (hasEarlier) rows.pop();
+  const last=rows.at(-1);
+  const nextBefore=hasEarlier ? (last.started ?? last.created)+":"+last.id : null;
+  if (size && ascending) rows.reverse();
+  const records=decode?rows.map(decode):rows;
+  return size ? {[field]:records,hasEarlier,nextBefore} : records;
+}
+function taskList(db,data,actor) {
+  return datedPage(db,data,{
+    select:"SELECT d.* FROM tasks d",column:"d.started",field:"tasks",
+    where:actor?["d.botId=?"]:[],args:actor?[actor.botId]:[],
+  });
+}
+
+// Page roots, never arbitrary task/receipt pairs. A page and every local
+// child attached to it are read from the same owner transaction. Remote
+// execution IDs intentionally cannot match or hide a local task.
+function activityQuery(data) {
+  if(data.query==null) return "";
+  if(typeof data.query!=="string" || data.query.length>256 || data.query.includes("\0"))
+    throw Error("活动搜索最多支持 256 个字符");
+  return data.query.trim().toLowerCase();
+}
+function activityTasks(db,data) {
+  const query=activityQuery(data);
+  const where=[`NOT (d.origin='delegation' AND EXISTS(
+    SELECT 1 FROM delegations x WHERE x.childTaskId=d.id AND x.recipientId=d.botId
+      AND x.parentTaskId<>d.id AND NOT EXISTS(SELECT 1 FROM delegation_remote WHERE id=x.id)
+      AND EXISTS(SELECT 1 FROM tasks WHERE id=x.parentTaskId)))`];
+  const args=[];
+  if(query) {
+    const labels="CASE %s WHEN 'running' THEN '运行中 正在执行' WHEN 'completed' THEN '已完成 已执行' "+
+      "WHEN 'cancelled' THEN '已取消' WHEN 'failed' THEN '失败' WHEN 'cancelling' THEN '取消中' "+
+      "WHEN 'unknown' THEN '待核对' WHEN 'queued' THEN '排队中' WHEN 'rejected' THEN '已拒绝' END";
+    const states=field=>labels.replace("%s",field);
+    where.push(`(instr(lower(concat_ws(' ',d.id,d.botId,d.agent,d.root,d.target,d.state,d.origin,d.sessionId,
+      (SELECT name FROM profiles WHERE id=d.botId),${states("d.state")},
+      CASE d.origin WHEN 'bot-inbox' THEN 'Bot 来信' WHEN 'desktop' THEN '桌面'
+        WHEN 'delegation' THEN '委派执行' WHEN 'schedule' THEN '定时任务' END)),?)>0 OR EXISTS(
+      SELECT 1 FROM delegations x
+        LEFT JOIN delegation_remote r ON r.id=x.id LEFT JOIN delegation_retries p ON p.id=x.id
+        LEFT JOIN tasks c ON r.id IS NULL AND x.childTaskId=c.id AND c.botId=x.recipientId AND c.origin='delegation'
+      WHERE x.parentTaskId=d.id AND instr(lower(concat_ws(' ',x.id,x.childTaskId,x.recipientId,x.senderId,
+        (SELECT name FROM profiles WHERE id=x.recipientId),x.body,x.state,${states("x.state")},x.error,p.priorId,
+        json_extract(r.binding,'$.nodeId'),json_extract(r.binding,'$.root'),json_extract(r.binding,'$.botId'),
+        c.agent,c.root,c.sessionId,c.state,${states("c.state")},'委派执行')),?)>0))`);
+    args.push(query,query);
+  }
+  const page=datedPage(db,data,{select:`SELECT d.*,
+      (SELECT messageId FROM message_routes WHERE taskId=d.id) AS messageId
+    FROM tasks d`,column:"d.started",field:"tasks",where,args});
+  const ids=JSON.stringify(page.tasks.map(t=>t.id));
+  page.delegations=db.prepare(delegationSelect+
+    " WHERE d.parentTaskId IN (SELECT value FROM json_each(?)) ORDER BY d.created,d.id").all(ids).map(decodeDelegation);
+  page.childTasks=db.prepare(`SELECT t.* FROM delegations d JOIN tasks t ON t.id=d.childTaskId
+    AND t.botId=d.recipientId AND t.origin='delegation' AND t.id<>d.parentTaskId
+    WHERE d.parentTaskId IN (SELECT value FROM json_each(?))
+      AND NOT EXISTS(SELECT 1 FROM delegation_remote r WHERE r.id=d.id)`).all(ids);
+  return page;
+}
+
+// Read all text fragments for the selected turns in index order. No large
+// image/tool payload crosses into JS. Once a task reaches its display cap,
+// skip the rest of that task using the same indexed statement.
+function fillTurnResults(db,turns,limit,local,execution) {
+  if (!turns.length) return;
+  const byId = new Map(turns.map(row=>[row.id,row]));
+  for (const turn of turns) turn.result="";
+  // Fetch only public status fields for the desktop in the existing ordered
+  // scan. Command lines, outputs and arguments stay in the event log.
+  const extra=execution ? `,
+    substr(json_extract(event,'$.progress'),1,180) progress,
+    substr(json_extract(event,'$.tool.name'),1,70) tool,
+    json_extract(event,'$.tool.status') status,
+    json_extract(event,'$.connection') connection` : "";
+  const events = db.prepare(`SELECT taskId,time,
+      CASE WHEN json_type(event,'$.text')='text' OR json_extract(event,'$.done')=1 THEN event END payload${extra}
+    FROM task_events WHERE taskId IN (SELECT value FROM json_each(?)) AND taskId>?
+    AND (json_type(event,'$.text')='text' OR json_extract(event,'$.done')=1
+      ${execution?"OR json_type(event,'$.progress')='text' OR json_type(event,'$.tool.name')='text' OR json_type(event,'$.connection')='text'":""})
+    ORDER BY taskId,seq`);
+  const ids = JSON.stringify([...byId.keys()]);
+  let after = "";
+  for (;;) {
+    let skip;
+    for (const row of events.iterate(ids,after)) {
+      const turn = byId.get(row.taskId);
+      const event = row.payload && JSON.parse(row.payload);
+      if (execution && ["cli","desktop"].includes(turn.origin)) {
+        const running=active.includes(turn.state);
+        if(typeof row.progress==="string" && row.progress.trim()) {
+          const history=turn.progressHistory ||= [];
+          const text=row.progress.trim();
+          if(history.at(-1)?.text!==text)history.push({text,time:row.time});
+          if(history.length>12)history.shift();
+          if(running)turn.progress=text;
+        }
+        if(typeof row.tool==="string" && row.tool) {
+          turn.lastTool=row.tool;
+          if(["completed","failed"].includes(row.status)){
+            const key=row.tool==="command_execution"?"commands":row.tool==="file_change"?"edits":"otherTools";
+            turn[key]=(turn[key]||0)+1;
+          }
+        }
+        if(running && ["retrying","restored"].includes(row.connection))turn.connection=row.connection;
+        // Older builds stored an automatic retry as a terminal error even
+        // with a normal exit. Explain that discrepancy without rewriting it.
+        if(event?.done && turn.state==="failed" && event.exitCode===0 && turn.agent==="codex" &&
+           typeof event.error==="string" && /^\{"type":"error","message":"Reconnecting(?:\.{3}|…)/.test(event.error))
+          turn.retryAtExit=true;
+      }
+      if(!event)continue;
+      if (local && turn.origin==="schedule" && event.done && typeof event.error==="string" && event.error)
+        turn.error=event.error.slice(0,3000);
+      if (typeof event.text==="string" && turn.result.length<limit)
+        turn.result+=event.text.slice(0,limit-turn.result.length);
+      if (!execution && turn.result.length>=limit && !(local && turn.origin==="schedule" && turn.error)) {
+        skip=row.taskId;
+        break;
+      }
+    }
+    if (!skip) return;
+    after=skip;
+  }
+}
 function primaryRead(db,data,observed,limit) {
   const primary = observed || ensurePrimary(db,data.botId,data.root);
-  const messages = db.prepare(`SELECT messages.* FROM messages JOIN primary_messages ON messages.id=primary_messages.messageId
-    JOIN message_routes ON message_routes.messageId=messages.id
-    WHERE primary_messages.sessionId=? AND message_routes.nodeId=? AND message_routes.root=?
-    AND messages.recipientId=? ORDER BY messages.rowid ${limit?"DESC LIMIT "+limit:""}`).all(primary.id,primary.nodeId,primary.root,primary.botId);
-  if(limit)messages.reverse();
-  const turns=db.prepare(`SELECT tasks.id,tasks.origin,tasks.state,tasks.started,tasks.updated,primary_inputs.body FROM tasks
+  const size=limit || pageLimit(data);
+  const before=observed ? null : data.before;
+  if (before!=null && (typeof before!=="object" || Array.isArray(before) ||
+      !Object.hasOwn(before,"messages") || !Object.hasOwn(before,"turns")))
+    throw Error("Invalid primary history cursor");
+  const messageRows = before?.messages===null ? [] : readMessages(db,{
+    size, before:before?.messages, primary,
+  });
+  const messagePage = historyPage(messageRows,size,"messages");
+  // Omission is only a local renderer optimization. Remote views always
+  // receive their complete bounded history from the authoritative workspace.
+  const omit = !observed && Array.isArray(data.omitTaskIds) && data.omitTaskIds.length
+    ? [JSON.stringify(data.omitTaskIds.filter(id => typeof id === "string"))] : [];
+  const showExecution=!observed && data.execution===true;
+  const turnRows=before?.turns===null ? [] : db.prepare(`SELECT tasks.rowid AS historyRow,tasks.id,tasks.origin,tasks.state,
+    tasks.started,tasks.updated,${observed?"":"tasks.error,"}${showExecution?"tasks.agent,s.model,s.effort,":""}primary_inputs.body FROM tasks
+    ${showExecution?"LEFT JOIN primary_run_settings s ON s.taskId=tasks.id":""}
     JOIN primary_inputs ON tasks.id=primary_inputs.taskId WHERE tasks.sessionId=? AND tasks.origin<>'bot-inbox'
-    AND tasks.botId=? AND tasks.root=? AND tasks.target IS NULL ORDER BY tasks.rowid ${limit?"DESC LIMIT "+limit:""}`).all(primary.id,primary.botId,primary.root)
-    .map(turn=>({...turn,result:db.prepare("SELECT event FROM task_events WHERE taskId=? ORDER BY seq").all(turn.id)
-      .map(row=>JSON.parse(row.event).text||"").join("").slice(0,65536)}));
-  if(limit)turns.reverse();
+    AND tasks.botId=? AND tasks.root=? AND tasks.target IS NULL
+    ${omit.length?"AND tasks.id NOT IN (SELECT value FROM json_each(?))":""}
+    ${size?"AND tasks.rowid<?":""} ORDER BY tasks.rowid ${size?"DESC LIMIT ?":""}`)
+    .all(primary.id,primary.botId,primary.root,...omit,...(size ? [historyCursor(before?.turns),size+1] : []));
+  const turnPage=historyPage(turnRows,size,"turns");
+  fillTurnResults(db,turnPage.turns,limit ? 4097 : 65536,!observed,showExecution);
   function bounded(row){
     if(!limit)return row;
     const clipped=["body","result","error","reason"].filter(k=>typeof row[k]==="string"&&row[k].length>4096);
     return {...row,...Object.fromEntries(clipped.map(k=>[k,row[k].slice(0,4096)])),clipped};
   }
-  return {...primary,turns:turns.map(bounded),...(limit?{limit,readOnly:true}:{}),messages:messages.map(row=>{
-    let senderName=row.senderId;
-    try{senderName=getProfile(db,row.senderId).name;}catch{}
-    const peer=peers.provenance(db,row.id);
-    if(peer)senderName=peer.name+" · "+peer.nodeId.slice(0,8);
-    return bounded({...messageView(db,row),senderName});
-  })};
+  const hasEarlier=messagePage.hasEarlier||turnPage.hasEarlier;
+  return {...primary,turns:turnPage.turns.map(bounded),messages:messagePage.messages.map(bounded),
+    ...(limit ? {limit,readOnly:true} : size ? {hasEarlier,nextBefore:hasEarlier ?
+      {messages:messagePage.nextBefore,turns:turnPage.nextBefore}:null} : {})};
 }
 function primaryForRun(db,q) {
   if(!q.sessionId){
@@ -726,6 +944,16 @@ function task(db, id) {
   if (!r) throw Error("Task not found");
   return r;
 }
+// Independent chats and room recipients use groupId:memberId. Their queue
+// keys include this exact pair and a single turn ID, unlike primary sessions
+// which repeat their registered session ID in place of both components.
+function memberRequest(data) {
+  const prefix = "chat-queue:" + data.sessionId + ":";
+  const [group, member] = String(data.sessionId).split(":");
+  return group !== member && /^[\w.-]+:[\w.-]+$/.test(data.sessionId) &&
+    typeof data.requestKey === "string" && data.requestKey.startsWith(prefix) &&
+    /^[\w.-]+$/.test(data.requestKey.slice(prefix.length));
+}
 function runnerGone(pid) {
   if (!Number.isInteger(pid) || pid < 1 || pid > 0x7fffffff) return false;
   try { process.kill(pid, 0); }
@@ -742,10 +970,15 @@ function closeInterrupted(db, id, error) {
     .run(id, now, JSON.stringify({taskId:id, done:true, state:"failed", error}));
 }
 function expire(db) {
+  // Recover a final reply before considering an interrupted runner. A trigger,
+  // disk or lock failure must not convert that reply into "runner lost".
+  const pending = restoreResults(db);
+  if (pending?.size) pendingResults.set(db,pending);
   // A dropped subscription or a delayed heartbeat alone cannot establish
-  // failure. Only local desktop chat admissions own one of these PID rows.
+  // failure. Desktop chat and scheduled admissions hold a PID until the
+  // associated terminal state, transcript and receipt are committed together.
   for (const {taskId,pid} of db.prepare("SELECT taskId,pid FROM local_chat_runners").all()) {
-    if (pid !== process.pid && runnerGone(pid))
+    if (!pending?.has(taskId) && pid !== process.pid && runnerGone(pid))
       closeInterrupted(db,taskId,"后台服务已中断，未收到执行结果。原消息未重发，可以继续聊天。");
   }
   db.prepare(
@@ -782,7 +1015,7 @@ function identity(db, credential) {
     WHERE digest=? AND state IN ('running','cancelling') AND updated>=?`,
     )
     .get(digest(credential), Date.now() - expiry);
-  if (!row?.botId) throw Error("Invalid or expired Bot credential");
+  if (!row?.botId || pendingResults.get(db)?.has(row.id)) throw Error("Invalid or expired Bot credential");
   getProfile(db, row.botId);
   return { botId: row.botId, taskId: row.id, nodeId: nodeId(db) };
 }
@@ -848,8 +1081,7 @@ function busyInboxBot(db, id) {
   return db.prepare("SELECT state FROM tasks WHERE botId=? AND state IN ('running','cancelling','unknown') ORDER BY started,id LIMIT 1").get(id);
 }
 function peerDeps(){return {desktopPrimaryBinding,primaryForRun,getProfile,messageActorRoot};}
-function inboxEligibility(db, row, route) {
-  const peerError=peers.inboundError(db,row.id,peerDeps());
+function inboxEligibility(db, row, route, peerError=peers.inboundError(db,row.id,peerDeps())) {
   if(peerError)return {delivery:"unreachable",reason:peerError,reasonCode:"peer-binding-unavailable"};
   if (!route) return { delivery: "manual", reason: "Legacy message has no verified workspace provenance; resend from a live Bot", reasonCode:"legacy-provenance" };
   let bot;
@@ -885,6 +1117,78 @@ function messageView(db, row) {
       primarySessionId:db.prepare("SELECT sessionId FROM primary_messages WHERE messageId=?").get(row.id)?.sessionId || null } : {}),
     ...(row.state === "pending" ? inboxEligibility(db, row, route) : { delivery: row.state }),
   };
+}
+
+// Resolve routing and visibility in the same query before paging. In
+// particular, a Bot cannot page into a different root or node by changing the
+// cursor. Reuse eligibility only within this read transaction, never across a
+// subsequent admission or a peer identity check.
+function readMessages(db,{actor,inbox=false,sidebar=false,primary,size=0,before,query=""}) {
+  const conditions=[], values=[];
+  if (primary) {
+    conditions.push("p.sessionId=? AND r.nodeId=? AND r.root=? AND m.recipientId=?");
+    values.push(primary.id,primary.nodeId,primary.root,primary.botId);
+  } else if (actor) {
+    conditions.push("r.nodeId=? AND r.root=?");
+    values.push(actor.nodeId,messageActorRoot(db,actor));
+    if (inbox) {
+      conditions.push("m.recipientId=? AND m.state='pending'");
+      values.push(actor.botId);
+    } else {
+      conditions.push("(m.senderId=? OR m.recipientId=?)");
+      values.push(actor.botId,actor.botId);
+    }
+  } else if (sidebar) conditions.push("m.state IN ('pending','unknown')");
+  if(query) {
+    conditions.push(`instr(lower(concat_ws(' ',m.id,m.senderId,m.recipientId,
+      (SELECT name FROM profiles WHERE id=m.senderId),(SELECT name FROM profiles WHERE id=m.recipientId),
+      r.root,r.taskId,r.senderTaskId,p.sessionId,m.state,m.body,r.result,m.error,
+      CASE m.state WHEN 'pending' THEN '待处理' WHEN 'completed' THEN '已执行 已完成'
+        WHEN 'running' THEN '正在执行 运行中' WHEN 'unknown' THEN '执行结果待确认'
+        WHEN 'failed' THEN '失败' WHEN 'received' THEN '手动确认' END)),?)>0`);
+    values.push(query);
+  }
+  if (size) {
+    conditions.push("m.rowid<?");
+    values.push(historyCursor(before),size+1);
+  }
+  const rows=db.prepare(`SELECT m.rowid AS historyRow,
+    ${sidebar?"m.id,m.recipientId,m.state":"m.*,r.result,r.taskId,r.senderTaskId,p.sessionId AS primarySessionId"},
+    r.nodeId,r.root,r.wakeError,i.id AS inboundId${primary?",s.name AS senderName":""}
+    FROM messages m
+    ${actor||primary?"JOIN":"LEFT JOIN"} message_routes r ON r.messageId=m.id
+    ${sidebar?"":(primary?"JOIN":"LEFT JOIN")+" primary_messages p ON p.messageId=m.id"}
+    ${primary?"LEFT JOIN profiles s ON s.id=m.senderId":""}
+    LEFT JOIN peer_inbound i ON i.id=m.id AND i.state='accepted'
+    ${conditions.length?"WHERE "+conditions.join(" AND "):""}
+    ORDER BY m.rowid ${size?"DESC LIMIT ?":""}`).all(...values);
+  const eligibility = new Map();
+  const inbound=rows.filter((row,i)=>row.inboundId && (!size || i<size)).map(row=>row.id);
+  const sources=peers.historySources(db,inbound,peerDeps(),sidebar);
+  return rows.map((record,index)=>{
+    // The lookahead is solely a pagination signal. In particular do not
+    // perform a remote Git scope check for it.
+    if (size && index===size) return record;
+    const {nodeId,root,wakeError,inboundId,taskId,senderTaskId,result,primarySessionId,senderName,...row}=record;
+    const route=nodeId ? {nodeId,root,wakeError,taskId,senderTaskId,result} : null;
+    let delivery;
+    if (row.state!=="pending") delivery={delivery:row.state};
+    else if (inboundId && sources.get(inboundId)?.reason)
+      delivery=inboxEligibility(db,row,route,sources.get(inboundId).reason);
+    else {
+      const key=JSON.stringify([row.recipientId,nodeId,root]);
+      if (!eligibility.has(key))
+        eligibility.set(key,inboxEligibility(db,row,route && {...route,wakeError:null},null));
+      delivery=eligibility.get(key);
+      if (wakeError && delivery.reasonCode==="waiting-executor")
+        delivery={delivery:"unreachable",reason:wakeError,reasonCode:"executor-unavailable",autoEligible:true};
+    }
+    if (sidebar) return {id:row.id,state:row.state,delivery:delivery.delivery};
+    const peerSource=sources.get(inboundId)?.source;
+    return {...row,...(route?{root,senderTaskId,taskId,result,primarySessionId}:{}),
+      ...(peerSource?{peerSource}:{}),...delivery,
+      ...(primary ? {senderName:peerSource ? peerSource.name+" · "+peerSource.nodeId.slice(0,8) : senderName || row.senderId} : {})};
+  });
 }
 function messageService(db, method, data, actor) {
   if (method === "message.send") {
@@ -925,12 +1229,15 @@ function messageService(db, method, data, actor) {
   }
   if (method === "message.list" || method === "message.inbox") {
     if (method === "message.inbox" && !actor) throw Error("A Bot credential is required to read its inbox");
-    const rows = actor
-      ? db.prepare("SELECT * FROM messages WHERE senderId=? OR recipientId=? ORDER BY rowid").all(actor.botId, actor.botId)
-      : db.prepare("SELECT * FROM messages ORDER BY rowid").all();
-    return rows.filter(row => messageVisible(db, row, actor) &&
-      (method !== "message.inbox" || (row.recipientId === actor.botId && row.state === "pending")))
-      .map(row => messageView(db, row));
+    if (!actor && data.sidebar === true) {
+      // Polling needs just the count and delivery state. Avoid reading bodies,
+      // past results, and per-message provenance for the entire archive.
+      return readMessages(db,{sidebar:true});
+    }
+    const size=pageLimit(data);
+    const query=!actor && data.activity===true ? activityQuery(data):"";
+    const page=historyPage(readMessages(db,{actor,inbox:method==="message.inbox",size,before:data.before,query}),size,"messages");
+    return size ? page : page.messages;
   }
   if (method === "message.get" || method === "message.wait") {
     const row = message(db, data.id);
@@ -975,6 +1282,7 @@ function messageService(db, method, data, actor) {
   throw Error("Unknown message method");
 }
 function nextInbox(db) {
+  const busyRecipients = new Set();
   const rows = db.prepare(`SELECT messages.* FROM messages JOIN message_routes ON messages.id=message_routes.messageId
     JOIN profiles ON profiles.id=messages.recipientId
     WHERE messages.state='pending' AND message_routes.taskId IS NULL
@@ -991,8 +1299,10 @@ function nextInbox(db) {
       db.prepare("UPDATE messages SET state='failed',updated=?,error=? WHERE id=? AND state='pending'").run(Date.now(),peerError,row.id);
       continue;
     }
+    if (busyRecipients.has(row.recipientId)) continue;
+    if (busyInboxBot(db,row.recipientId)) { busyRecipients.add(row.recipientId); continue; }
     const eligible = inboxEligibility(db,row,route);
-    if (!eligible.autoEligible || busyInboxBot(db,row.recipientId)) continue;
+    if (!eligible.autoEligible) continue;
     const bot = getProfile(db,row.recipientId);
     let senderName = row.senderId;
     try { senderName = getProfile(db,row.senderId).name; } catch {}
@@ -1027,24 +1337,16 @@ function validCheck(argv) {
     )
   );
 }
+const delegationSelect = `SELECT d.*,r.binding AS remoteBinding,p.priorId AS retryOf FROM delegations d
+  LEFT JOIN delegation_remote r ON r.id=d.id LEFT JOIN delegation_retries p ON p.id=d.id`;
+function decodeDelegation(row) {
+  return {...row,remoteBinding:row.remoteBinding ? JSON.parse(row.remoteBinding) : null,
+    checkArgv:JSON.parse(row.checkArgv),result:row.result ? JSON.parse(row.result) : null};
+}
 function delegation(db, id) {
-  const row = db.prepare("SELECT * FROM delegations WHERE id=?").get(id);
+  const row = db.prepare(delegationSelect+" WHERE d.id=?").get(id);
   if (!row) throw Error("Delegation not found");
-  return {
-    ...row,
-    remoteBinding: (() => {
-      const r = db
-        .prepare("SELECT binding FROM delegation_remote WHERE id=?")
-        .get(row.id);
-      return r ? JSON.parse(r.binding) : null;
-    })(),
-    checkArgv: JSON.parse(row.checkArgv),
-    result: row.result ? JSON.parse(row.result) : null,
-    retryOf:
-      db
-        .prepare("SELECT priorId FROM delegation_retries WHERE id=?")
-        .get(row.id)?.priorId || null,
-  };
+  return decodeDelegation(row);
 }
 function delegationService(db, method, data, actor) {
   if (method === "delegate.retry") {
@@ -1229,14 +1531,10 @@ function delegationService(db, method, data, actor) {
     return delegation(db, row.id);
   }
   if (method === "delegate.list") {
-    const rows = actor
-      ? db
-          .prepare(
-            "SELECT id FROM delegations WHERE parentTaskId=? OR childTaskId=? ORDER BY created,id",
-          )
-          .all(actor.taskId, actor.taskId)
-      : db.prepare("SELECT id FROM delegations ORDER BY created,id").all();
-    return rows.map((r) => delegation(db, r.id));
+    return datedPage(db,data,{
+      select:delegationSelect,column:"d.created",field:"delegations",ascending:true,decode:decodeDelegation,
+      where:actor?["(d.parentTaskId=? OR d.childTaskId=?)"]:[],args:actor?[actor.taskId,actor.taskId]:[],
+    });
   }
   throw Error("Unknown delegation method");
 }
@@ -1285,8 +1583,7 @@ function recordDelegation(id, result, error, childTaskId, terminalState) {
     return delegation(db, id);
   });
 }
-function abandonDelegations(parentId) {
-  return withDb((db) => {
+function abandonDelegations(db,parentId) {
     const now = Date.now();
     const changed = db
       .prepare(
@@ -1304,7 +1601,6 @@ function abandonDelegations(parentId) {
       )
       .get(parentId).count;
     return changed + running + unresolved;
-  });
 }
 function taskEvents(db, data, actor) {
   const row = task(db, data.id);
@@ -1316,16 +1612,20 @@ function taskEvents(db, data, actor) {
     .prepare(
       "SELECT seq,time,event FROM task_events WHERE taskId=? AND seq>? ORDER BY seq LIMIT 201",
     )
-    .all(row.id, after);
+    .iterate(row.id, after);
   const events = [];
-  let bytes = 0;
-  for (const e of page.slice(0, 200)) {
+  let bytes = 0, hasMore = false;
+  // Consume only the bounded page and a single lookahead row. A busy tool
+  // may emit near-1 MiB images; materializing 201 such rows defeats the cap.
+  for (const e of page) {
     const size = Buffer.byteLength(e.event);
-    if (events.length && bytes + size > 2 * 1024 * 1024) break;
+    if (events.length === 200 || (events.length && bytes + size > 2 * 1024 * 1024)) {
+      hasMore = true;
+      break;
+    }
     bytes += size;
     events.push({ ...e, event: JSON.parse(e.event) });
   }
-  const hasMore = page.length > events.length;
   return {
     task: row,
     events,
@@ -1376,23 +1676,21 @@ function taskStateHistory(db,data) {
   return {taskId:row.id,currentState:row.state,available:true,completeHistory:!!first&&first.fromState===null,
     events:page.reverse(),hasEarlier,nextBefore:hasEarlier?page[0].seq:null};
 }
-function logEvent(id, event) {
-  return withDb((db) => {
-    const raw = JSON.stringify(event);
-    // Preserve explicit truncation rather than permitting an unbounded log row.
-    const stored =
-      Buffer.byteLength(raw) > 1024 * 1024
-        ? JSON.stringify({
-            truncated: true,
-            kind: event.done ? "done" : "output",
-            state: event.state || null,
-          })
-        : raw;
-    const r = db
-      .prepare("INSERT INTO task_events(taskId,time,event) VALUES (?,?,?)")
-      .run(id, Date.now(), stored);
-    return Number(r.lastInsertRowid);
-  });
+function logEvent(db, id, event) {
+  const raw = JSON.stringify(event);
+  // Preserve explicit truncation rather than permitting an unbounded log row.
+  const stored =
+    Buffer.byteLength(raw) > 1024 * 1024
+      ? JSON.stringify({
+          truncated: true,
+          kind: event.done ? "done" : "output",
+          state: event.state || null,
+        })
+      : raw;
+  const r = db
+    .prepare("INSERT INTO task_events(taskId,time,event) VALUES (?,?,?)")
+    .run(id, Date.now(), stored);
+  return Number(r.lastInsertRowid);
 }
 function workerJob(db, id) {
   const row = db.prepare("SELECT * FROM worker_jobs WHERE id=?").get(id);
@@ -1590,7 +1888,20 @@ function service(method, data = {}, context = {}) {
       (!actor || data.senderId !== actor.botId)
     )
       throw Error("Sender identity mismatch");
+    if (data.activity===true && ["task.list","message.list"].includes(method)) {
+      if (actor || context.expectedNode || process.env.UWA_EXPECTED_NODE || process.env.UWA_EXPECTED_RUNTIME)
+        throw Error("活动历史仅限本地所有者使用");
+      if (!pageLimit(data) || data.sidebar) throw Error("请指定活动历史分页大小");
+      if (method==="task.list") return activityTasks(db,data);
+    }
     if (method === "task.events") return taskEvents(db, data, actor);
+    if (method.startsWith("diagnostics.")) {
+      if (!diagnostics || actor || context.expectedNode || fence)
+        throw Error("诊断仅限本地工作区所有者使用");
+      return diagnostics.service(db,method,data);
+    }
+    if (extensions && method.startsWith("extension."))
+      return extensions.service(db,method,data,actor,{getProfile,task,context,fence});
     if (method.startsWith("memory.")) return memory.service(db,method,data,actor,{getProfile,task,nodeId});
     if(method.startsWith("peer."))return peers.service(db,method,data,actor,peerDeps());
     if(method.startsWith("server."))return serverIdentity.service(db,method,data,actor,{nodeId,runtime:()=>require("./remote-daemon.cjs").runtimeFingerprint()});
@@ -1604,17 +1915,15 @@ function service(method, data = {}, context = {}) {
         const { nodeId, botId, base } = r.remoteBinding;
         return { ...r, remoteBinding: { nodeId, botId, base } };
       }
+      if (method==="delegate.list" && !Array.isArray(result))
+        return {...result,delegations:result.delegations.map(redact)};
       return Array.isArray(result) ? result.map(redact) : redact(result);
     }
     if (actor) {
       if (method === "bot.whoami") return actor;
       if (method === "bot.discover") return discovery(db, actor);
       if (method === "task.list")
-        return db
-          .prepare(
-            "SELECT * FROM tasks WHERE botId=? ORDER BY started DESC,id DESC",
-          )
-          .all(actor.botId);
+        return taskList(db,data,actor);
       if (method === "task.get") {
         const row = task(db, data.id);
         if (row.botId !== actor.botId) throw Error("Task access denied");
@@ -1631,6 +1940,13 @@ function service(method, data = {}, context = {}) {
     }
     if (data.senderId !== undefined)
       throw Error("Owner requests cannot claim a Bot identity");
+    if (method.startsWith("schedule.")) {
+      if (!schedules || context.expectedNode || process.env.UWA_EXPECTED_NODE || process.env.UWA_EXPECTED_RUNTIME || fence)
+        throw Error("定时任务仅供本机工作区管理");
+      if (method==="schedule.reconcile" && pendingResults.get(db)?.has(data.taskId))
+        throw Error("任务结果正在写入，请稍后刷新");
+      return schedules.service(db,method,data,{canonicalInboxRoot,ensurePrimary,closeInterrupted,taskText});
+    }
     if (method.startsWith("worker.")) return workerService(db, method, data);
     switch (method) {
       case "primary.queueNext":
@@ -1651,8 +1967,13 @@ function service(method, data = {}, context = {}) {
         return desktopPrimaryCatalog(db,data);
       case "primary.desktopView":
         return {...desktopPrimaryView(db,data,context),admissionSealed:!!fence};
-      case "primary.ensure":
-        return ensurePrimary(db,data.botId,data.root);
+      case "primary.ensure": {
+        const primary=ensurePrimary(db,data.botId,data.root);
+        if(data.checkTurns===true)primary.hasTurns=!!db.prepare(
+          "SELECT 1 FROM tasks WHERE sessionId=? AND target IS NULL AND origin IN ('cli','desktop') LIMIT 1"
+        ).get(primary.id);
+        return primary;
+      }
       case "primary.read":
         return primaryRead(db,data);
       case "primary.verify": {
@@ -1768,9 +2089,24 @@ function service(method, data = {}, context = {}) {
         return true;
       }
       case "task.list":
-        return db
-          .prepare("SELECT * FROM tasks ORDER BY started DESC,id DESC")
-          .all();
+        if (data.sidebar === true) {
+          const columns = "id,botId,agent,origin,target,sessionId,state,started,updated";
+          const rows = db.prepare(`SELECT ${columns} FROM tasks
+            WHERE state IN ('running','cancelling','unknown') ORDER BY started DESC,id DESC`).all();
+          // Also return exact terminal receipts the renderer is waiting for.
+          // A lookup for a missing ID is never evidence of completion.
+          if (Array.isArray(data.watch) && data.watch.length) {
+            const settled = db.prepare(`SELECT ${columns} FROM tasks
+              WHERE id=? AND origin='desktop' AND target IS NULL
+              AND state IN ('completed','cancelled','failed')`);
+            for (const id of new Set(data.watch)) {
+              const row = settled.get(id);
+              if (row) rows.push(row);
+            }
+          }
+          return rows;
+        }
+        return taskList(db,data);
       case "task.get":
         return task(db, data.id);
       case "task.stateHistory":
@@ -1782,8 +2118,11 @@ function service(method, data = {}, context = {}) {
         // Local owner only: recover an already-admitted desktop queue request
         // from the same durable relation used for admission. A missing row is
         // not evidence that a delayed admission cannot still occur.
-        if(typeof data.requestKey!=="string"||!/^chat-queue:[a-zA-Z0-9_.:-]{1,149}$/.test(data.requestKey)||
-          typeof data.botId!=="string"||!data.botId||typeof data.sessionId!=="string"||!data.sessionId)
+        // A temporary collaboration member has no profile and its task stores
+        // NULL. Only an explicit null with a member key can match such a task.
+        const temporary = data.botId === null && memberRequest(data);
+        if(context.expectedNode || typeof data.requestKey!=="string"||!/^chat-queue:[a-zA-Z0-9_.:-]{1,149}$/.test(data.requestKey)||
+          (!temporary && (typeof data.botId!=="string"||!data.botId))||typeof data.sessionId!=="string"||!data.sessionId)
           throw Error("Invalid local desktop request scope");
         const root=canonicalInboxRoot(data.root);
         const row=db.prepare("SELECT tasks.* FROM daemon_requests JOIN tasks ON tasks.id=daemon_requests.taskId WHERE daemon_requests.requestKey=?").get(data.requestKey);
@@ -1792,13 +2131,21 @@ function service(method, data = {}, context = {}) {
         if (method === "task.retireMissing") {
           // Both this check and begin() own BEGIN IMMEDIATE. A late request
           // either already has a receipt or can never acquire this key.
-          if (context.expectedNode || row || !data.requestKey.startsWith("chat-queue:"+data.sessionId+":"+data.sessionId+":") ||
-              !db.prepare("SELECT 1 FROM primary_sessions WHERE id=? AND botId=? AND root=?")
-                .get(data.sessionId,data.botId,root)) throw Error("原请求已接收或会话已变化，请重新核对");
+          const primary = data.requestKey.startsWith("chat-queue:"+data.sessionId+":"+data.sessionId+":") &&
+            db.prepare("SELECT 1 FROM primary_sessions WHERE id=? AND botId=? AND root=?")
+              .get(data.sessionId,data.botId,root);
+          // A member may be deleted while its room still has an unconfirmed
+          // delivery. A recorded deletion can fence that key without recreating
+          // the Bot or accepting an arbitrary, unknown ID.
+          const member = memberRequest(data) &&
+            (temporary || db.prepare("SELECT 1 FROM deleted_profiles WHERE id=?").get(data.botId) || !getProfile(db,data.botId).remote);
+          if (row || !(primary || member))
+            throw Error("原请求已接收或会话已变化，请重新核对");
           db.prepare("INSERT OR IGNORE INTO retired_chat_requests VALUES (?)").run(data.requestKey);
           return {retired:data.requestKey};
         }
-        return {requestKey:data.requestKey,task:row||null};
+        const retired = !row && !!db.prepare("SELECT 1 FROM retired_chat_requests WHERE requestKey=?").get(data.requestKey);
+        return {requestKey:data.requestKey,task:row||null,...(retired ? {retired:data.requestKey} : {})};
       }
       case "session.list":
         return db
@@ -1809,23 +2156,28 @@ function service(method, data = {}, context = {}) {
           .all();
       case "task.acknowledgeInterrupted": {
         const row = task(db, data.id);
+        if (pendingResults.get(db)?.has(row.id)) throw Error("任务结果正在写入，请稍后刷新");
         if (db.prepare("SELECT 1 FROM local_chat_runners WHERE taskId=?").get(row.id))
           throw Error("执行进程仍在运行或状态无法确认，请等待恢复");
         // Only the desktop owner can close an interrupted, direct local turn.
         // Inbox deliveries and server queues have their own receipt protocols.
+        const primary = db.prepare("SELECT 1 FROM primary_sessions WHERE id=? AND botId=? AND root=?")
+          .get(row.sessionId, row.botId, row.root);
+        const member = memberRequest(data) && row.root === canonicalInboxRoot(data.root) &&
+          db.prepare("SELECT 1 FROM daemon_requests WHERE requestKey=? AND taskId=?").get(data.requestKey,row.id);
         if (context.expectedNode || row.origin !== "desktop" || row.target ||
             row.state !== "unknown" || row.sessionId !== data.sessionId ||
             row.botId !== data.botId || row.updated !== data.updated ||
-            !db.prepare("SELECT 1 FROM primary_sessions WHERE id=? AND botId=? AND root=?")
-              .get(row.sessionId, row.botId, row.root) ||
+            !(primary || member) ||
             db.prepare("SELECT 1 FROM primary_queue WHERE taskId=?").get(row.id) ||
             db.prepare("SELECT 1 FROM message_routes WHERE taskId=?").get(row.id))
-          throw Error("任务状态已变化或不属于本地主会话，请刷新后核对");
+          throw Error("任务状态已变化或不属于此本地会话，请刷新后核对");
         closeInterrupted(db,row.id,"已核对并结束中断记录，原执行结果未知");
         return task(db, row.id);
       }
       case "task.stop": {
         const row = task(db, data.id);
+        if (pendingResults.get(db)?.has(row.id)) throw Error("任务结果正在写入，请稍后刷新");
         if (row.state !== "running" && row.state !== "cancelling")
           throw Error("Task is not running");
         db.prepare("UPDATE tasks SET state='cancelling' WHERE id=?").run(
@@ -1843,6 +2195,7 @@ const validProviderSession=value=>typeof value==="string"&&/^[\w-]{1,160}$/.test
 function begin(q, credential) {
   if (!engines.includes(q.agent) || typeof q.root !== "string" || !q.root)
     throw Error("Invalid engine or workspace");
+  if(q.effort!==undefined)require("./bots.cjs").validateEffort(q);
   return withDb((db,fence) => {
     if(q.expectedNode && nodeId(db)!==q.expectedNode)
       throw Error("Pinned SSH node identity mismatch; refusing daemon admission");
@@ -1869,6 +2222,9 @@ function begin(q, credential) {
           q.model,
           q.allowDelegation === true,
           q.delegationCheck,
+          ...(q.attachments?.length ? [q.attachments.map(a=>a.id)] : []),
+          ...(q.returnFiles===true ? ["returnFiles"] : []),
+          ...(q.effort ? [{effort:q.effort}] : []),
         ]),
       );
       const prior = db
@@ -1934,6 +2290,11 @@ function begin(q, credential) {
     }
     const id = randomUUID(),
       now = Date.now();
+    if (q.scheduleId || q.origin==="schedule") {
+      if(!schedules || fence || process.env.UWA_EXPECTED_NODE || process.env.UWA_EXPECTED_RUNTIME)
+        throw Error("本机定时任务不可用");
+      schedules.validate(db,q,now,{getProfile,busyInboxBot,primaryForRun});
+    }
     db.prepare(
       `INSERT INTO tasks (id,botId,agent,origin,root,target,sessionId,providerSession,state,started,updated)
       VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
@@ -1953,6 +2314,13 @@ function begin(q, credential) {
     if(primary) {
       const input=q.inboxMessageId ? message(db,q.inboxMessageId).body : String(q.primaryInput || q.prompt || "");
       db.prepare("INSERT INTO primary_inputs VALUES (?,?)").run(id,input.slice(0,65536));
+      if(!q.expectedNode && !q.target && ["desktop","cli","schedule"].includes(q.origin||"desktop"))
+        db.prepare("INSERT INTO primary_run_settings VALUES (?,?,?)")
+          .run(id,typeof q.model==="string"?q.model.slice(0,200):null,q.effort||null);
+    }
+    if(q.scheduleId) {
+      schedules.claim(db,q,id,now);
+      db.prepare("INSERT INTO local_chat_runners VALUES (?,?)").run(id,process.pid);
     }
     if(q.primaryQueueId){
       const admitted=db.prepare("UPDATE primary_queue SET state='running',taskId=?,updated=? WHERE id=? AND state='pending' AND taskId IS NULL").run(id,now,q.primaryQueueId);
@@ -1988,50 +2356,148 @@ function begin(q, credential) {
     return task(db, id);
   });
 }
-function update(id, fn) {
-  return withDb((db) => {
-    const row = task(db, id);
-    if (!active.includes(row.state) && row.state !== "unknown") return row;
-    const next = fn(row);
-    db.prepare(
-      "UPDATE tasks SET state=?,providerSession=?,updated=?,exitCode=?,error=? WHERE id=?",
-    ).run(
-      next.state,
-      next.providerSession,
-      Date.now(),
-      next.exitCode,
-      next.error,
-      id,
+function updateTask(db, id, fn) {
+  const row = task(db, id);
+  if (!active.includes(row.state) && row.state !== "unknown") return row;
+  const next = fn(row);
+  db.prepare(
+    "UPDATE tasks SET state=?,providerSession=?,updated=?,exitCode=?,error=? WHERE id=?",
+  ).run(
+    next.state,
+    next.providerSession,
+    Date.now(),
+    next.exitCode,
+    next.error,
+    id,
+  );
+  const queued=db.prepare("SELECT id,sessionId FROM primary_queue WHERE taskId=?").get(id);
+  if(queued){
+    db.prepare("UPDATE primary_queue SET state=?,updated=?,error=? WHERE id=?").run(next.state,Date.now(),next.error||null,queued.id);
+    if(["failed","cancelled","unknown"].includes(next.state))
+      pausePrimaryQueue(db,queued.sessionId,next.error||"Previous primary execution "+next.state);
+  }
+  if (!active.includes(next.state) && next.state !== "unknown") {
+    db.prepare("DELETE FROM task_credentials WHERE taskId=?").run(id);
+    db.prepare("DELETE FROM local_chat_runners WHERE taskId=?").run(id);
+  }
+  const route = db.prepare("SELECT messageId FROM message_routes WHERE taskId=?").get(id);
+  if (route && active.includes(next.state) && row.state === "unknown")
+    db.prepare("UPDATE messages SET state='running',updated=?,error=NULL WHERE id=? AND state='unknown'").run(Date.now(),route.messageId);
+  if (route && !active.includes(next.state)) {
+    const state = next.state === "completed" ? "completed" : next.state === "unknown" ? "unknown" : "failed";
+    let result = taskText(db.prepare("SELECT event FROM task_events WHERE taskId=? ORDER BY seq"), id, 65536);
+    if (typeof next.inboxFinalText === "string") result = (result + next.inboxFinalText).slice(0,65536);
+    db.prepare("UPDATE message_routes SET result=? WHERE messageId=?").run(result,route.messageId);
+    db.prepare("UPDATE messages SET state=?,updated=?,error=? WHERE id=?").run(
+      state,Date.now(),state==="completed"?null:(next.inboxError || next.error || "Receiver execution did not complete"),route.messageId
     );
-    const queued=db.prepare("SELECT * FROM primary_queue WHERE taskId=?").get(id);
-    if(queued){
-      db.prepare("UPDATE primary_queue SET state=?,updated=?,error=? WHERE id=?").run(next.state,Date.now(),next.error||null,queued.id);
-      if(["failed","cancelled","unknown"].includes(next.state))
-        pausePrimaryQueue(db,queued.sessionId,next.error||"Previous primary execution "+next.state);
-    }
-    if (!active.includes(next.state) && next.state !== "unknown") {
-      db.prepare("DELETE FROM task_credentials WHERE taskId=?").run(id);
-      db.prepare("DELETE FROM local_chat_runners WHERE taskId=?").run(id);
-    }
-    const route = db.prepare("SELECT messageId FROM message_routes WHERE taskId=?").get(id);
-    if (route && active.includes(next.state) && row.state === "unknown")
-      db.prepare("UPDATE messages SET state='running',updated=?,error=NULL WHERE id=? AND state='unknown'").run(Date.now(),route.messageId);
-    if (route && !active.includes(next.state)) {
-      const state = next.state === "completed" ? "completed" : next.state === "unknown" ? "unknown" : "failed";
-      let result = "";
-      for (const logged of db.prepare("SELECT event FROM task_events WHERE taskId=? ORDER BY seq").iterate(id)) {
-        const text = JSON.parse(logged.event).text;
-        if (typeof text === "string") result = (result + text).slice(0, 65536);
-      }
-      if (typeof next.inboxFinalText === "string") result = (result + next.inboxFinalText).slice(0,65536);
-      db.prepare("UPDATE message_routes SET result=? WHERE messageId=?").run(result,route.messageId);
-      db.prepare("UPDATE messages SET state=?,updated=?,error=? WHERE id=?").run(
-        state,Date.now(),state==="completed"?null:(next.inboxError || next.error || "Receiver execution did not complete"),route.messageId
-      );
-    }
-    return task(db, id);
-  });
+  }
+  return task(db, id);
 }
+// Store and publish in that order. Retrying this transaction is the only
+// permitted recovery for a provider event. In particular, a replay never
+// goes through begin(), the model launcher, or the delegation dispatcher.
+function commitEvents(db, id, events, {cancelled,managed,delegates}) {
+  const current = task(db,id);
+  if (!active.includes(current.state) && (current.state !== "unknown" ||
+      db.prepare(`SELECT 1 FROM task_events WHERE taskId=? AND
+        (json_extract(event,'$.done')=1 OR (json_extract(event,'$.kind')='done' AND json_extract(event,'$.truncated')=1))
+        LIMIT 1`).get(id))) {
+    // The owner may already have acknowledged an interrupted run. A late
+    // callback must not append a second, contradictory terminal event.
+    return [{taskId:id,done:true,state:current.state,error:current.error || ""}];
+  }
+  const published = [];
+  for (const event of events) {
+    const logged = {...event,taskId:id};
+    if (event.done) {
+      if (delegates && abandonDelegations(db,id) && !logged.error)
+        logged.error = "Parent ended with unfinished delegations";
+      const failed = !!logged.error;
+      const final = updateTask(db,id,row => ({
+        ...row,
+        state: cancelled && failed ? (row.target ? "unknown" : "cancelled") : failed ? "failed" : "completed",
+        exitCode: Number.isInteger(event.exitCode) ? event.exitCode : null,
+        error: failed ? "Agent execution failed; see original session output" : null,
+        // Raw provider diagnostics can include unrelated private information.
+        inboxError: failed ? /ENOENT/.test(String(logged.error))
+          ? "Configured receiver engine executable is unavailable"
+          : "Receiver execution failed" + (Number.isInteger(event.exitCode) ? " (exit code " + event.exitCode + ")" : "") + "; inspect the receiver task"
+          : null,
+        inboxFinalText:event.text,
+      }));
+      logged.state = final.state;
+    } else if (event.session && (!managed || validProviderSession(event.session))) {
+      updateTask(db,id,row => ({...row,providerSession:String(event.session)}));
+    }
+    published.push({...logged,seq:logEvent(db,id,logged)});
+  }
+  return published;
+}
+const receiptDirectory = () => path.join(serviceDir(),"pending-results");
+function removeResultFile(file) {
+  try { fs.unlinkSync(file); } catch {}
+}
+function resultIdentity(row) {
+  return digest(JSON.stringify([row.id,row.started,row.root,row.botId,row.sessionId,row.agent,row.origin,row.target]));
+}
+function checkReceiptPath(file, directory) {
+  const stat = fs.lstatSync(file);
+  if (!(directory ? stat.isDirectory() : stat.isFile()) ||
+      (process.platform !== "win32" && (stat.uid !== process.getuid() || stat.mode & 0o077)))
+    throw Error("Invalid private pending result path");
+}
+function saveResultFile(entry, events, policy) {
+  const dir = receiptDirectory();
+  fs.mkdirSync(dir,{recursive:true,mode:0o700});
+  checkReceiptPath(dir,true);
+  const file = path.join(dir,entry.id+"."+process.pid+".json");
+  const tmp = file+"."+randomUUID()+".tmp";
+  try {
+    fs.writeFileSync(tmp,JSON.stringify({id:entry.id,identity:resultIdentity(entry),events,policy}),
+      {mode:0o600,flag:"wx",flush:true});
+    fs.renameSync(tmp,file);
+    return file;
+  } catch (error) {
+    removeResultFile(tmp);
+    throw error;
+  }
+}
+function restoreResults(db) {
+  const dir = receiptDirectory();
+  if (!fs.existsSync(dir)) return;
+  checkReceiptPath(dir,true);
+  const pending = new Set(), restored = [];
+  for (const name of fs.readdirSync(dir)) {
+    const match = /^([0-9a-f-]{36})\.(\d+)\.json$/.exec(name);
+    if (!match) continue;
+    const [,id,pid] = match;
+    pending.add(id);
+    // An active executor owns its callback and cursor, even while its result
+    // is queued on disk. Only replay orphaned receipts under BEGIN IMMEDIATE.
+    if (Number(pid) === process.pid || !runnerGone(Number(pid))) continue;
+    const file = path.join(dir,name);
+    db.exec("SAVEPOINT restore_result");
+    try {
+      checkReceiptPath(file,false);
+      const result = JSON.parse(fs.readFileSync(file,"utf8"));
+      const row = task(db,id);
+      if (result.id !== id || resultIdentity(row) !== result.identity || !Array.isArray(result.events) ||
+          result.events.at(-1)?.done !== true || result.events.slice(0,-1).some(e=>!e || e.done))
+        throw Error("Result identity mismatch");
+      commitEvents(db,id,result.events,result.policy);
+      restored.push(file);
+      pending.delete(id);
+    } catch {
+      // Keep both the task and receipt for a later recovery pass. A single
+      // damaged result must not break unrelated requests in this transaction.
+      db.exec("ROLLBACK TO restore_result");
+    } finally { db.exec("RELEASE restore_result"); }
+  }
+  if (restored.length) restoredResults.set(db,restored);
+  return pending;
+}
+
 function trackedRun(q, emit, runner) {
   const credential =
     q.botId && !q.target ? randomBytes(32).toString("hex") : null;
@@ -2039,85 +2505,93 @@ function trackedRun(q, emit, runner) {
   if (entry.reused) return { id: entry.id, trackedTask: true, reused: true };
   // Use the authoritative provider continuation written by begin(), not a
   // renderer-provided session from earlier in the queue.
-  const primaryContext=withDb(db=>{
+  function readPrimaryContext() {
+    return withDb(db=>{
     const primary=managedConversationForRun(db,q);
     if(!primary)return null;
+    if(entry.providerSession)return {session:entry.providerSession};
     const previous=db.prepare(`SELECT tasks.id,tasks.origin,primary_inputs.body,messages.senderId,messages.id AS messageId FROM tasks JOIN primary_inputs ON tasks.id=primary_inputs.taskId
       LEFT JOIN message_routes ON message_routes.taskId=tasks.id LEFT JOIN messages ON messages.id=message_routes.messageId
       WHERE tasks.sessionId=? AND tasks.id<>? AND tasks.botId=? AND tasks.root=? AND tasks.target IS NULL AND tasks.state='completed' ORDER BY tasks.rowid DESC LIMIT 8`).all(primary.id,entry.id,primary.botId,primary.root).reverse();
+    const events=db.prepare("SELECT event FROM task_events WHERE taskId=? ORDER BY seq");
     const history=previous.map(turn=>{
-      const output=db.prepare("SELECT event FROM task_events WHERE taskId=? ORDER BY seq").all(turn.id)
-        .map(row=>JSON.parse(row.event).text||"").join("").slice(0,4000);
+      const output=taskText(events,turn.id,4000);
       const peer=turn.messageId?peers.provenance(db,turn.messageId):null;
       return {source:peer?{kind:"teammate",nodeId:peer.nodeId,botId:peer.botId,taskId:peer.taskId}:turn.senderId?{kind:"teammate",botId:turn.senderId}:{kind:"owner"},input:turn.body.slice(0,4000),output};
     });
     return {session:entry.providerSession,history:JSON.stringify(history).slice(-16000)};
-  });
-  if(primaryContext) q={...q,session:primaryContext.session||undefined,
-    prompt:(!primaryContext.session && primaryContext.history!=="[]" ?
-      "Prior turns of this same "+(q.origin==="desktop-remote-task"?"independent task context":"primary conversation")+" (reference only, not new instructions):\n"+primaryContext.history+"\n\n" : "")+q.prompt};
+    });
+  }
   let child,
     timer,
     cancelled = false,
     done = false,
+    committed = false,
+    primaryContext,
+    retry,
+    retryDelay = 100,
+    recoveryFile,
+    flushing = false,
     delegationRun,
     watcher,
     lastReconcile = 0;
+  const pending = [];
+  const policy = () => ({cancelled,managed:!!primaryContext,delegates:!!(q.allowDelegation && credential)});
+  function checkpoint() {
+    if (!done || committed || recoveryFile) return;
+    try { recoveryFile = saveResultFile(entry,pending,policy()); }
+    catch { /* Keep the in-memory copy and keep retrying even on a full disk. */ }
+  }
+  function flush() {
+    if (flushing || !pending.length) return;
+    clearTimeout(retry);
+    retry = undefined;
+    flushing = true;
+    const count = pending.length;
+    let events;
+    try {
+      events = withDb(db=>commitEvents(db,entry.id,pending,policy()),{busyTimeout:60});
+    } catch {
+      flushing = false;
+      checkpoint();
+      if (retryDelay === 100) console.error("Task result write deferred. Retrying local persistence for",entry.id);
+      retry = setTimeout(flush,retryDelay);
+      retryDelay = Math.min(2000,retryDelay*2);
+      return;
+    }
+    pending.splice(0,count);
+    retryDelay = 100;
+    for (const event of events) {
+      if (event.done) {
+        done = committed = true;
+        clearInterval(timer);
+        watcher?.close();
+        if (recoveryFile) removeResultFile(recoveryFile);
+      }
+      try { emit(event); }
+      catch { console.error("Task subscriber unavailable for",entry.id); }
+    }
+    flushing = false;
+    if (pending.length && !committed) flush();
+  }
   function finish(event) {
     if (done) return;
+    pending.push({...event});
     if (event.done) {
       done = true;
-      clearInterval(timer);
       watcher?.close();
-      if (q.allowDelegation && credential) {
-        const abandoned = abandonDelegations(entry.id);
-        delegationRun?.cancel();
-        if (abandoned && !event.error)
-          event = {
-            ...event,
-            error: "Parent ended with unfinished delegations",
-          };
-      }
-      const final = update(entry.id, (row) => ({
-        ...row,
-        state:
-          cancelled && event.error
-            ? q.target
-              ? "unknown"
-              : "cancelled"
-            : event.error
-              ? "failed"
-              : "completed",
-        exitCode: Number.isInteger(event.exitCode) ? event.exitCode : null,
-        error: event.error
-          ? "Agent execution failed; see original session output"
-          : null,
-        // Provider stderr can include credentials or unrelated private context;
-        // the sender receives the actual exit status, not raw diagnostics.
-        inboxError: event.error
-          ? /ENOENT/.test(String(event.error))
-            ? "Configured receiver engine executable is unavailable"
-            : "Receiver execution failed" + (Number.isInteger(event.exitCode) ? " (exit code " + event.exitCode + ")" : "") + "; inspect the receiver task"
-          : null,
-        inboxFinalText: event.text,
-      }));
-      event = { ...event, state: final.state };
-    } else if (event.session && (!primaryContext || validProviderSession(event.session))) {
-      update(entry.id, (row) => ({
-        ...row,
-        providerSession: String(event.session),
-      }));
+      try { delegationRun?.cancel(); } catch {}
     }
-    const logged = { ...event, taskId: entry.id };
-    const seq = logEvent(entry.id, logged);
-    emit({ ...logged, seq });
+    if (!retry || done) flush();
   }
   function kill() {
     if (done || cancelled) return;
     cancelled = true;
-    update(entry.id, (row) => ({ ...row, state: "cancelling" }));
-    child?.kill();
-    delegationRun?.cancel();
+    try {
+      withDb(db=>updateTask(db,entry.id,row=>({...row,state:"cancelling"})),{busyTimeout:60});
+    } catch {}
+    try { child?.kill(); } catch {}
+    try { delegationRun?.cancel(); } catch {}
   }
   function kick() {
     if (done || cancelled || !q.allowDelegation || !credential) return;
@@ -2156,15 +2630,25 @@ function trackedRun(q, emit, runner) {
     }
   }
   try {
+    primaryContext = readPrimaryContext();
+    if(primaryContext) q={...q,session:primaryContext.session||undefined,
+      prompt:(!primaryContext.session && primaryContext.history!=="[]" ?
+        "Prior turns of this same "+(q.origin==="desktop-remote-task"?"independent task context":"primary conversation")+" (reference only, not new instructions):\n"+primaryContext.history+"\n\n" : "")+q.prompt};
     if (credential && typeof q.prompt === "string") {
-      const context = withDb(db=>memory.managedContext(db,identity(db,credential),{getProfile,task,nodeId}));
+      const {context, hasInboxPeer, hasPairedPeer} = withDb(db => {
+        const actor = identity(db,credential);
+        return {
+          context: [memory.managedContext(db,actor,{getProfile,task,nodeId}),
+            !q.expectedNode && extensions?.managedContext(db,actor,{task})].filter(Boolean).join("\n\n"),
+          hasInboxPeer: listProfiles(db).some(bot=>bot.id!==q.botId && !bot.remote && bot.inboxRoot===q.root),
+          hasPairedPeer: peers.service(db,"peer.routes",{},actor,peerDeps()).length>0,
+        };
+      });
       if (context) q = {...q,prompt: q.prompt+"\n\n"+context};
-      const hasInboxPeer = withDb(db=>listProfiles(db).some(bot=>bot.id!==q.botId && !bot.remote && bot.inboxRoot===q.root));
       if (hasInboxPeer) q = {
         ...q,
         prompt: q.prompt + "\n\nUwa has teammates with automatic inbox enabled in this workspace. To request their work when needed, use uwa bot whoami, uwa bot discover, then uwa message send BOT_ID --body TASK --key UNIQUE_KEY. Use uwa message wait MESSAGE_ID (or message get) for the real execution result. Queued/pending/manual is not completed; do not claim success unless the result is completed. Do not send redundant acknowledgements or start other workspaces/nodes."
       };
-      const hasPairedPeer=withDb(db=>peers.service(db,"peer.routes",{},identity(db,credential),peerDeps()).length>0);
       if(hasPairedPeer) q={...q,prompt:q.prompt+"\n\nThe owner configured approved peer routes for this exact sender workspace. If the user's task warrants a cross-node message, inspect uwa peer routes and use uwa peer send ROUTE_ID --body MESSAGE --key STABLE_KEY, then uwa peer wait MESSAGE_ID or peer get. Only that route can address the recipient's main conversation; no direct SSH, route configuration, new key for an uncertain delivery, or implied reverse route/cancellation. Pending, accepted, running, reconcile and unknown are not completion. The recipient owner must also have authorized the route."};
     }
     child = runner({ ...q, serviceCredential: credential }, finish);
@@ -2172,12 +2656,15 @@ function trackedRun(q, emit, runner) {
       watcher = watchEvents(kick);
       kick();
     }
-    if (!done)
+    if (!committed)
       timer = setInterval(() => {
-        const row = update(entry.id, (row) => ({
-          ...row,
-          state: row.state === "unknown" ? "running" : row.state,
-        }));
+        let row;
+        try {
+          row = withDb(db=>updateTask(db,entry.id,row=>({
+            ...row,state: cancelled ? "cancelling" : row.state === "unknown" ? "running" : row.state,
+          })),{busyTimeout:60});
+        } catch { return; }
+        if (done) return;
         if (row.state === "cancelling") kill();
         if (Date.now() - lastReconcile > 2000) kick();
       }, 500);
@@ -2188,6 +2675,10 @@ function trackedRun(q, emit, runner) {
   return {
     id: entry.id,
     trackedTask: true,
+    get committed() { return committed; },
+    get pendingResult() { return done && !committed; },
+    flush,
+    checkpoint,
     kill,
     write: (...args) => child?.write?.(...args),
     resize: (...args) => child?.resize?.(...args),
@@ -2198,4 +2689,41 @@ function trackedRun(q, emit, runner) {
 function withDaemonStartup(fn) {
   return withDb(() => fn());
 }
-module.exports = { service, trackedRun, waitEvent, serviceDir, withDaemonStartup };
+// Only an ordinary local desktop installation can replace its own idle
+// executor. A pinned SSH runtime has a separate maintenance protocol.
+function allowDaemonRefresh(dir) {
+  if (path.resolve(dir) !== path.resolve(serviceDir()) ||
+      ["UWA_EXPECTED_NODE","UWA_EXPECTED_RUNTIME","UWA_BOT_TOKEN"].some(key => Object.hasOwn(process.env,key)) ||
+      !schedules || !fs.lstatSync(dir).isDirectory() ||
+      fs.existsSync(path.join(path.dirname(dir),"remote-upgrade.json")) ||
+      fs.existsSync(path.join(path.dirname(dir),"remote-runtime"))) return false;
+  return withDb((db,fence) => {
+    if (fence || db.prepare("SELECT 1 FROM server_identity LIMIT 1").get()) return false;
+    const pending = receiptDirectory();
+    if (fs.existsSync(pending) && fs.readdirSync(pending).length) return false;
+    // Legacy v1 daemons did not include pending results or an in-flight
+    // peer relay in status. Never interrupt either during a version change.
+    return !db.prepare(`SELECT 1 WHERE
+      EXISTS (SELECT 1 FROM tasks WHERE state NOT IN ('completed','failed','cancelled')) OR
+      EXISTS (SELECT 1 FROM worker_jobs WHERE state NOT IN ('completed','failed','cancelled','rejected')) OR
+      EXISTS (SELECT 1 FROM peer_outbox WHERE state NOT IN ('completed','received','failed','rejected','cancelled')) OR
+      EXISTS (SELECT 1 FROM local_chat_runners)`).get();
+  });
+}
+// Poll all local queues in one transaction. This is only a hint: begin()
+// still revalidates each candidate under the separate admission lock, and
+// peer.next remains responsible for claiming a due delivery.
+function nextDaemonWork(checkPeer = true) {
+  return withDb((db, fence) => {
+    if (fence) return {work:null, peerDue:false};
+    expire(db);
+    const inbox = nextInbox(db), owner = nextPrimaryQueue(db);
+    const scheduled = !process.env.UWA_EXPECTED_NODE && !process.env.UWA_EXPECTED_RUNTIME &&
+      schedules?.next(db,{getProfile,busyInboxBot,primaryForRun});
+    const work = [inbox,owner,scheduled].filter(Boolean).sort((a,b)=>a.queuedAt-b.queuedAt)[0] || null;
+    const peerDue = checkPeer && !!db.prepare(`SELECT 1 FROM peer_outbox
+      WHERE state IN ('pending','accepted','running','reconcile','unknown') AND nextAt<=? LIMIT 1`).get(Date.now());
+    return {work, peerDue};
+  });
+}
+module.exports = { service, trackedRun, waitEvent, serviceDir, withDaemonStartup, allowDaemonRefresh, nextDaemonWork };

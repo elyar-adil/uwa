@@ -1319,6 +1319,11 @@ test("primary sessions use immutable node/workspace/Bot scope and authoritative 
   assert.equal(service("task.get",{id:first.id}).sessionId,primary.id);
   assert.equal(service("task.get",{id:isolated.id}).sessionId,"independent-task");
   assert.equal(service("task.get",{id:second.id}).sessionId,primary.id);
+  const view=service("primary.read",{botId:a.id,root});
+  assert.equal(view.turns[0].result,"PRIMARY_RESULT");
+  const filtered=service("primary.read",{botId:a.id,root,omitTaskIds:[first.id,first.id,null,isolated.id]});
+  assert.deepEqual(filtered.turns,[view.turns[1]]);
+  assert.deepEqual(service("primary.read",{botId:a.id,root}),view);
   for (const agent of ["codex", "claude", "gemini", "opencode", "codex"]) {
     let received;
     trackedRun({...q,agent,session:"wrong-harness",primaryInput:"continue"},()=>{},(data,emit)=>{
@@ -1552,6 +1557,8 @@ test("explicit signed peer route binds sender task and remote primary; forged, c
     assert.throws(()=>service("peer.next",{},ctx),/cannot administer/);
   }finally{done({done:true,exitCode:0});}
   assert.equal(a.senderTaskId,sender.id);
+  assert.equal(require("../service.cjs").nextDaemonWork(false).peerDue,false);
+  assert.equal(require("../service.cjs").nextDaemonWork().peerDue,true);
   const work=service("peer.next"),next=service("peer.next");
   assert.equal(work.id,a.id);assert.equal(next.id,b.id);
   assert(!JSON.stringify(work.packet).includes("ONLY_CROSS")&&!JSON.stringify(work.packet).includes(repo)&&!work.packet.envelope);
@@ -1960,10 +1967,12 @@ test("remote primary owner rank CAS is durable, immutable, bounded and rechecks 
   assert.throws(()=>trackedRun(stale,()=>{},()=>{calls++;throw Error("stale provider launch")}),/changed/);assert.equal(calls,0);
   let finish,credential;const chosen=service("primary.queueNext");assert.equal(chosen.primaryQueueId,c.id);assert.equal(chosen.queuedAt,c.created);
   const inbound=service("inbox.next");assert.equal(inbound.queuedAt,incoming.created);assert(inbound.queuedAt<chosen.queuedAt);
+  assert.equal(require("../service.cjs").nextDaemonWork().work.inboxMessageId,incoming.id);
   // The daemon compares original admission timestamps, not the new rank slot;
   // a genuinely older inbound message wins rather than getting starved by priority.
   trackedRun(inbound,()=>{},(q,emit)=>{assert.equal(q.sessionId,primary.id);emit({session:"rank-provider"});emit({done:true,exitCode:0});return {kill(){}};});
   assert.equal(service("message.get",{id:incoming.id}).state,"completed");
+  assert.equal(require("../service.cjs").nextDaemonWork().work.primaryQueueId,c.id);
   trackedRun(chosen,()=>{},(q,emit)=>{calls++;finish=emit;credential=q.serviceCredential;return {kill(){}};});
   try{
     const overActive={...order,key:"ssh-order:active",expectedRevision:view().queueRevision,queueId:a.id,anchorId:c.id};

@@ -9,8 +9,25 @@ const botContext = Object.hasOwn(process.env, "UWA_BOT_TOKEN")
 const expectedNode=process.env.UWA_EXPECTED_NODE;
 const request = (method, data) => service(method, data, {...botContext,...(expectedNode?{expectedNode}:{})});
 const usage =
-  "uwa bot create --name NAME --engine ENGINE [--model MODEL] [--memory TEXT] [--role ROLE] [--inbox-root DIR|off] [--inbox-model MODEL]\nuwa node list [--probe] | info [--ssh HOST --node ID]\nuwa workspace list | inspect --root DIR | read --root DIR --base SHA --path REL | status --root DIR --base SHA [--ssh HOST --node ID]\nuwa bot bind REMOTE_BOT_ID --ssh HOST --name NAME --root REMOTE_GIT_ROOT --base SHA\nuwa bot list | get ID | discover | whoami | start ID --root DIR --prompt TEXT [--model MODEL] [--background --key UNIQUE_KEY] [--ssh HOST --port PORT] [--allow-delegation --verify-json JSON_ARGV] | stop TASK_ID\nuwa service start | status | stop [--ssh HOST --port PORT]\nuwa maintenance status | seal --node NODE --runtime SHA256 --key KEY | release EPOCH --node NODE --runtime SHA256 (local owner only; no upgrade)\nuwa server key [--ssh HOST --node NODE_ID] | trust --ssh HOST --node NODE_ID --fingerprint VERIFIED_SHA256 | pins | unpin --ssh HOST --node NODE_ID\nuwa server status | previous-status | call --method METHOD --data-json JSON | batch --requests-json READ_REQUESTS --ssh HOST --node NODE_ID\nuwa server candidate-status --epoch EPOCH | candidate-stage --epoch EPOCH --key KEY --candidate-file LOCAL_BUNDLE_JSON [--ssh HOST --node NODE_ID] (inactive validation only)\nuwa server transfer-enroll --node NODE --runtime SHA256 --fingerprint SHA256 --generation SHA256 --epoch EPOCH (explicit sealed local owner only)\nuwa server transfer --ssh HOST --node NODE --generation SHA256 --epoch EPOCH --method METHOD --candidate-file LOCAL_PAYLOAD_JSON (enrolled staging only)\nuwa bot update ID [--engine ENGINE] [--model MODEL] [--memory-policy manual|inject|off] [--inbox-root DIR|off] [--inbox-model MODEL]\nuwa memory list|search --scope personal|project|session|task [--bot ID --root DIR --task ID --query TEXT]\nuwa memory put --scope SCOPE --key KEY --body TEXT [--source LABEL --record ID --version N --bot ID --root DIR --task ID]\nuwa memory get|delete MEMORY_ID [--bot ID --version N]\nuwa worker get | cancel JOB_ID --ssh HOST --node NODE_ID\nuwa session list | primary BOT_ID --root DIR [--ssh HOST --node NODE_ID]\n  bot start ID --primary --root DIR --prompt TEXT uses the main conversation; default starts an isolated task\n  remote primary start also requires --primary-id SESSION_ID --background --key UNIQUE --ssh HOST --node NODE_ID\nuwa session task-create PRIMARY_ID --bot BOT_ID --binding-json JSON --key UNIQUE --ssh HOST --node NODE_ID\n  session catalog | view SESSION_ID | enqueue SESSION_ID | withdraw SESSION_ID | stop SESSION_ID | resume SESSION_ID use the pinned Git workspace binding\nuwa peer offer --route-json JSON | authorize --route-json DESCRIPTOR [--ssh HOST --node NODE_ID] | activate --route-json VERIFIED_APPROVAL --fingerprint INDEPENDENTLY_VERIFIED_SHA256 | routes | revoke ROUTE_ID [--ssh HOST --node NODE_ID]\nuwa peer send ROUTE_ID --body TEXT --key UNIQUE | get ID | wait ID (task-bound, same approved route)\nuwa message send BOT_ID --body TEXT --key UNIQUE_KEY | inbox | list | get ID | wait ID | ack ID | fail ID --reason TEXT | dismiss ID\nuwa delegate create BOT_ID --body TEXT --key KEY --check-json JSON | get ID | wait ID | events ID | waiters | cancel ID | retry ID --key KEY | list";
+  "uwa bot create --name NAME --engine ENGINE [--model MODEL] [--memory TEXT] [--role ROLE] [--inbox-root DIR|off] [--inbox-model MODEL]\nuwa node list [--probe] | info [--ssh HOST --node ID]\nuwa workspace list | inspect --root DIR | read --root DIR --base SHA --path REL | status --root DIR --base SHA [--ssh HOST --node ID]\nuwa bot bind REMOTE_BOT_ID --ssh HOST --name NAME --root REMOTE_GIT_ROOT --base SHA\nuwa bot list | get ID | discover | whoami | start ID --root DIR --prompt TEXT [--engine ENGINE] [--model MODEL] [--effort LEVEL] [--background --key UNIQUE_KEY] [--ssh HOST --port PORT] [--allow-delegation --verify-json JSON_ARGV] | stop TASK_ID\nuwa service start | status | stop [--ssh HOST --port PORT]\nuwa maintenance status | seal --node NODE --runtime SHA256 --key KEY | release EPOCH --node NODE --runtime SHA256 (local owner only; no upgrade)\nuwa server key [--ssh HOST --node NODE_ID] | trust --ssh HOST --node NODE_ID --fingerprint VERIFIED_SHA256 | pins | unpin --ssh HOST --node NODE_ID\nuwa server status | previous-status | call --method METHOD --data-json JSON | batch --requests-json READ_REQUESTS --ssh HOST --node NODE_ID\nuwa server candidate-status --epoch EPOCH | candidate-stage --epoch EPOCH --key KEY --candidate-file LOCAL_BUNDLE_JSON [--ssh HOST --node NODE_ID] (inactive validation only)\nuwa server transfer-enroll --node NODE --runtime SHA256 --fingerprint SHA256 --generation SHA256 --epoch EPOCH (explicit sealed local owner only)\nuwa server transfer --ssh HOST --node NODE --generation SHA256 --epoch EPOCH --method METHOD --candidate-file LOCAL_PAYLOAD_JSON (enrolled staging only)\nuwa bot update ID [--engine ENGINE] [--model MODEL] [--memory-policy manual|inject|off] [--inbox-root DIR|off] [--inbox-model MODEL]\nuwa memory list|search --scope personal|project|session|task [--bot ID --root DIR --task ID --query TEXT]\nuwa memory put --scope SCOPE --key KEY --body TEXT [--source LABEL --record ID --version N --bot ID --root DIR --task ID]\nuwa memory get|delete MEMORY_ID [--bot ID --version N]\nuwa worker get | cancel JOB_ID --ssh HOST --node NODE_ID\nuwa session list | primary BOT_ID --root DIR [--ssh HOST --node NODE_ID]\n  bot start ID --primary --root DIR --prompt TEXT uses the main conversation; default starts an isolated task\n  remote primary start also requires --primary-id SESSION_ID --background --key UNIQUE --ssh HOST --node NODE_ID\nuwa session task-create PRIMARY_ID --bot BOT_ID --binding-json JSON --key UNIQUE --ssh HOST --node NODE_ID\n  session catalog | view SESSION_ID | enqueue SESSION_ID | withdraw SESSION_ID | stop SESSION_ID | resume SESSION_ID use the pinned Git workspace binding\nuwa peer offer --route-json JSON | authorize --route-json DESCRIPTOR [--ssh HOST --node NODE_ID] | activate --route-json VERIFIED_APPROVAL --fingerprint INDEPENDENTLY_VERIFIED_SHA256 | routes | revoke ROUTE_ID [--ssh HOST --node NODE_ID]\nuwa peer send ROUTE_ID --body TEXT --key UNIQUE | get ID | wait ID (task-bound, same approved route)\nuwa message send BOT_ID --body TEXT --key UNIQUE_KEY | inbox | list | get ID | wait ID | ack ID | fail ID --reason TEXT | dismiss ID\nuwa delegate create BOT_ID --body TEXT --key KEY --check-json JSON | get ID | wait ID | events ID | waiters | cancel ID | retry ID --key KEY | list";
 const print = (value) => process.stdout.write(JSON.stringify(value) + "\n");
+const mcpUsage =
+  "uwa mcp list | tools SERVER_ID | call SERVER_ID --tool NAME --arguments-json JSON_OR_DASH (local task only, '-' reads UTF-8 stdin)";
+async function toolInput(value) {
+  if (value === "-") {
+    const chunks = [];
+    let length = 0;
+    for await (const chunk of process.stdin) {
+      length += chunk.length;
+      if (length > 65536) throw Error("MCP input exceeds 64 KiB");
+      chunks.push(chunk);
+    }
+    value = new TextDecoder("utf-8",{fatal:true}).decode(Buffer.concat(chunks));
+  }
+  if (!value || Buffer.byteLength(value) > 65536) throw Error("MCP arguments require a JSON object up to 64 KiB");
+  try { return JSON.parse(value); }
+  catch { throw Error("Invalid MCP JSON arguments"); }
+}
 async function main() {
   const argv =
     process.argv[2] === "--_stdin" && process.argv.length === 3
@@ -36,6 +53,8 @@ async function main() {
       version: { type: "string" },
       record: { type: "string" },
       task: { type: "string" },
+      tool: { type: "string" },
+      "arguments-json": { type: "string" },
       role: { type: "string" },
       body: { type: "string" },
       key: { type: "string" },
@@ -70,12 +89,13 @@ async function main() {
       "job-json": { type: "string" },
       prompt: { type: "string" },
       model: { type: "string" },
+      effort: { type: "string" },
       help: { type: "boolean" },
       json: { type: "boolean" },
     },
   });
   if (values.help || !noun) {
-    print({ usage });
+    print({ usage: noun === "mcp" ? mcpUsage : usage + "\n" + mcpUsage });
     return;
   }
   if (rest.length) throw Error(usage);
@@ -106,7 +126,9 @@ async function main() {
     "bot.start": [
       "root",
       "prompt",
+      "engine",
       "model",
+      "effort",
       "allow-delegation",
       "verify-json",
       "background",
@@ -166,6 +188,9 @@ async function main() {
     "message.ack": [],
     "message.fail": ["reason"],
     "message.dismiss": [],
+    "mcp.list": [],
+    "mcp.tools": [],
+    "mcp.call": ["tool", "arguments-json"],
     "delegate.create": ["body", "key", "check-json"],
     "delegate.get": [],
     "delegate.wait": [],
@@ -213,6 +238,8 @@ async function main() {
     "message.ack",
     "message.fail",
     "message.dismiss",
+    "mcp.tools",
+    "mcp.call",
     "delegate.create",
     "delegate.get",
     "delegate.wait",
@@ -226,6 +253,17 @@ async function main() {
   if (Object.hasOwn(values,"node") && !values.node)
     throw Error("--node requires a nonempty node identity");
   if (values.port && !values.ssh) throw Error("--port requires --ssh");
+  if (noun === "mcp") {
+    if (!Object.hasOwn(botContext,"credential") || expectedNode || process.env.UWA_EXPECTED_RUNTIME)
+      throw Error("MCP tools require a running local Bot task");
+    if (method === "mcp.list") return print(request("extension.available",{}));
+    if (method === "mcp.tools") return print(request("extension.tools",{id}));
+    if (!values.tool || !values["arguments-json"]) throw Error(mcpUsage);
+    const args = await toolInput(values["arguments-json"]);
+    const reply = await require("./extensions.cjs").call({id,tool:values.tool,args}, service, botContext);
+    if (reply.isError) process.exitCode = 1;
+    return print(reply);
+  }
   if(method.startsWith("maintenance.")){
     if(Object.hasOwn(botContext,"credential")||process.env.UWA_EXPECTED_NODE||process.env.UWA_EXPECTED_RUNTIME)
       throw Error("Explicit local owner maintenance command required");
@@ -630,6 +668,9 @@ async function main() {
   if (method === "bot.stop") return print(request("task.stop", { id }));
   if (method !== "bot.start") return print(request(method, { id }));
   const bot = request("bot.get", { id });
+  const agent=values.engine ?? bot.agent;
+  if(!["codex","opencode","claude","gemini"].includes(agent))throw Error("未知 Bot 引擎");
+  const model=values.model ?? (agent===bot.agent ? bot.model : undefined);
   if (!values.root || !values.prompt?.trim())
     throw Error("--root and --prompt are required");
   const root = fs.realpathSync(path.resolve(values.root));
@@ -665,10 +706,11 @@ async function main() {
   if (values.background) {
     const result = await require("./daemon-client.cjs").start({
       botId: bot.id,
-      agent: bot.agent,
+      agent,
       root,
       prompt,
-      model: values.model ?? bot.model,
+      model,
+      effort: values.effort,
       origin: "cli",
       ...(primary?{sessionId:primary.id,primary:true,primaryInput:values.prompt}:{}),
       ...(expectedNode?{expectedNode}:{}),
@@ -684,10 +726,11 @@ async function main() {
     const handle = trackedRun(
       {
         botId: bot.id,
-        agent: bot.agent,
+        agent,
         root,
         prompt,
-        model: values.model ?? bot.model,
+        model,
+        effort: values.effort,
         origin: "cli",
         ...(primary?{sessionId:primary.id,primary:true,primaryInput:values.prompt}:{}),
         ...(expectedNode?{expectedNode}:{}),
@@ -720,7 +763,9 @@ main().catch((error) => {
     ...(error.uncertain
       ? {
           state: "unknown",
-          note: "Check task list before retrying an unconfirmed start",
+          note: error.mcp
+            ? "The tool may have run. Check its result before attempting another call."
+            : "Check task list before retrying an unconfirmed start",
         }
       : {}),
   });

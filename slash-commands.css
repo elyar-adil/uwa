@@ -1,0 +1,79 @@
+#compose .slash-menu {
+  position:absolute;
+  bottom:calc(100% + 9px);
+  left:0;
+  z-index:12;
+  display:flex;
+  flex-direction:column;
+  box-sizing:border-box;
+  width:min(410px,100%);
+  max-height:min(380px,var(--slash-room,45vh));
+  border:1px solid color-mix(in srgb,var(--ink) 13%,transparent);
+  border-radius:16px;
+  background:var(--menu);
+  color:var(--ink);
+  overflow:hidden;
+  box-shadow:0 16px 48px -14px #04091038,0 3px 9px #04091012;
+  -webkit-app-region:no-drag;
+  user-select:none;
+  container-type:inline-size;
+}
+.slash-head,.slash-keys,.slash-option {display:flex;align-items:center}
+.slash-head {
+  padding:12px 15px 8px;
+  justify-content:space-between;
+  flex:none;
+  font-size:12px;
+  color:var(--muted);
+}
+.slash-keys {gap:5px;font-size:11px}
+.slash-keys kbd {
+  border:1px solid var(--line);
+  border-radius:4px;
+  padding:1px 4px;
+  margin-left:4px;
+  font:500 11px/14px "Segoe UI",system-ui,sans-serif;
+  white-space:pre;
+}
+.slash-list {
+  overflow:auto;
+  min-height:0;
+  padding:2px 6px 6px;
+  overscroll-behavior:contain;
+  scrollbar-width:thin;
+  scrollbar-color:var(--edge) transparent;
+  scroll-padding-block:4px;
+}
+.slash-list .slash-option {
+  width:100%;
+  padding:8px 10px;
+  gap:12px;
+  border-radius:10px;
+  background:transparent;
+  color:var(--subtle);
+  text-align:left;
+  cursor:pointer;
+}
+.slash-option > svg {width:18px;height:18px;stroke-width:1.75}
+.slash-list .slash-option[aria-selected=true] {
+  background:color-mix(in srgb,var(--ink) 6%,transparent);
+  color:var(--link);
+}
+.slash-copy {min-width:0;flex:1}
+.slash-label,.slash-description {display:block;text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
+.slash-label {font-weight:520;font-size:14px;line-height:21px;color:var(--ink)}
+.slash-description {font-size:12px;line-height:18px;color:var(--muted)}
+.slash-option .slash-key {font:12px/18px "Cascadia Mono",Consolas,monospace;color:var(--muted)}
+.slash-option[aria-selected=true] .slash-key {color:var(--link)}
+.slash-wait {font-size:13px;padding:10px;color:var(--muted)}
+@container (width < 320px){
+  .slash-keys {display:none}
+  .slash-list .slash-option {padding-inline:7px;gap:7px}
+}
+@container (width < 222px){
+  .slash-key {display:none}
+}
+@media (prefers-reduced-motion:no-preference) {
+  .slash-menu:not([hidden]) {animation:slash-open .11s ease-out}
+  @keyframes slash-open {from{opacity:.2;transform:translateY(4px)}}
+}

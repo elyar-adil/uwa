@@ -2,6 +2,7 @@
 import os
 import platform
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -14,9 +15,7 @@ if dest.exists():
 dest.mkdir()
 node = "node.exe" if sys.platform == "win32" else "node"
 shutil.copy2(shutil.which(node), dest / node)
-for name in ["sidecar.cjs", "ssh.cjs", "local.cjs", "backend.cjs", "projects.cjs", "bots.cjs", "service.cjs", "memory.cjs", "peers.cjs", "server-identity.cjs", "remote-channel.cjs", "delegations.cjs", "daemon.cjs", "daemon-client.cjs", "remote-daemon.cjs", "remote-bootstrap.py", "nodes.cjs", "cli.cjs", "worker.py"]:
-    shutil.copy2(name, dest)
-shutil.copytree("skills", dest / "skills")
+subprocess.run([sys.executable, "checks/stage-backend.py", target, dest], check=True)
 pty = dest / module
 pty.mkdir(parents=True)
 shutil.copytree(module / "lib", pty / "lib")

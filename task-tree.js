@@ -4,7 +4,7 @@ const labels = {
   queued: "排队中", running: "运行中", cancelling: "取消中", completed: "已完成",
   failed: "失败", cancelled: "已取消", rejected: "已拒绝", unknown: "待核对",
 };
-const origins = { delegation: "委派执行", "bot-inbox": "Bot 来信", desktop: "桌面", cli: "CLI" };
+const origins = { delegation: "委派执行", "bot-inbox": "Bot 来信", desktop: "桌面", cli: "CLI",schedule:"定时任务" };
 const stateLabel = state => labels[state] || state || "未确认";
 export function executionTree(tasks, delegations, names, query = "") {
   const byId = new Map(tasks.map(task => [task.id, task]));
@@ -166,7 +166,7 @@ function preserveFocus(host, render) {
       controls.find(node => node.dataset.executionFocus === fallback && usable(node)))?.focus({preventScroll: true});
   }
 }
-export function renderExecutionTree(host, roots, names, open, { stop, cancel, readHistory, historyPages = new Map() }) {
+export function renderExecutionTree(host, roots, names, open, { stop, cancel, readHistory, historyPages = new Map(), locate }) {
   preserveFocus(host, () => {
     host.replaceChildren();
     const name = id => names.get(id) || id;
@@ -188,7 +188,18 @@ export function renderExecutionTree(host, roots, names, open, { stop, cancel, re
         task ? name(task.botId) || task.agent : "父任务记录不可用", { defaultOpen });
       details.dataset.taskId = parent.id;
       const workspace = workspaceName(task?.root);
-      if (workspace) el(summary, "span", workspace, "execution-preview");
+      const location = task && [workspace,origins[task.origin]].filter(Boolean).join(" · ");
+      if (location) el(summary, "span", location, "execution-preview").title=task.root || location;
+      if(task?.started) {
+        const start=new Date(task.started);
+        if(!Number.isNaN(start.getTime())){
+          const time=el(summary,"time",start.toLocaleString("zh-CN",{
+            month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit",
+          }),"execution-time");
+          time.dateTime=start.toISOString();
+          time.title=start.toLocaleString();
+        }
+      }
       if (parent.children.length) el(summary, "span", `${parent.children.length} 次委派${pending ? ` · ${pending} 排队` : ""}`, "execution-count");
       status(summary, task?.state);
       if (parent.children.length) {
@@ -246,6 +257,13 @@ export function renderExecutionTree(host, roots, names, open, { stop, cancel, re
         field(info, "退出码", task.exitCode);
         field(info, "错误", task.error);
         stateHistory(info,task,open,readHistory,historyPages);
+        const jump=locate?.(task);
+        if(jump) {
+          const node=el(controls,"button","定位会话","history-jump");
+          node.type="button";
+          node.dataset.executionFocus=id+":locate";
+          node.onclick=jump;
+        }
         if (task.state === "running") action(controls, id, "停止任务", () => stop(task));
       }
     }

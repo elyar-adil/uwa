@@ -2,7 +2,7 @@
 <html lang="zh">
   <meta
     http-equiv="Content-Security-Policy"
-    content="default-src 'self'; script-src 'self' blob: 'sha256-FRK1+AKF0aoXHPr4+yEBGTgJXn91aQrN7WDzIFKyJQw='; frame-src 'none'; font-src 'self' data:; object-src 'none'; base-uri 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ipc: http://ipc.localhost https://api.github.com"
+    content="default-src 'self'; script-src 'self' blob: 'sha256-FRK1+AKF0aoXHPr4+yEBGTgJXn91aQrN7WDzIFKyJQw='; frame-src 'none'; font-src 'self' data:; object-src 'none'; base-uri 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data: uwa-media:; media-src uwa-media:; connect-src ipc: http://ipc.localhost https://api.github.com"
   />
   <meta charset="utf-8" /><meta
     name="viewport"
@@ -56,6 +56,7 @@
             <button id="ssh" data-icon="monitor">SSH 远程连接</button>
           </div>
         </details>
+        <button id="schedules" title="定时任务" aria-label="定时任务" data-icon="calendar-clock"></button>
         <button
           id="inbox"
           title="任务收件箱"
@@ -77,6 +78,7 @@
         <span hidden id="title">欢迎</span>
         <nav id="openTabs" aria-label="打开的标签"></nav>
         <div id="chatTools" class="row"></div>
+        <button id="quickOpen" title="快速打开 (Ctrl + P)" aria-label="快速打开" data-icon="search"></button>
         <b></b
         ><button
           hidden
@@ -84,6 +86,7 @@
           title="SSH 端口转发"
           data-icon="network"
         ></button
+        ><button id="openBrowser" hidden title="内置浏览器" aria-label="内置浏览器" data-icon="globe"></button
         ><button
           id="shell"
           title="打开终端"
@@ -120,9 +123,14 @@
       <div id="panes">
         <section id="start" hidden>
           <div class="landing">
+            <div class="welcome-emblem" aria-hidden="true"></div>
             <h1>从哪里开始？</h1>
             <div class="hint">
-              选择本地或远程项目。编辑文件和使用终端无需 AI 账号。
+              先和 Bot 聊聊，或打开项目开始工作。
+            </div>
+            <div class="welcome-actions">
+              <button class="primary" data-action="createBot" data-icon="plus">新建 Bot</button>
+              <button id="welcomeEngines" data-icon="cpu">安装与管理引擎</button>
             </div>
             <div id="choices">
               <button data-action="openLocal" data-icon="folder-open">
@@ -139,9 +147,10 @@
               </button>
             </div>
             <div id="recent"></div>
-            <button id="scratch" data-icon="square-terminal">
-              打开本地终端
-            </button>
+            <div class="welcome-tools">
+              <button id="scratch" data-icon="square-terminal">本地终端</button>
+              <button data-action="quickOpen" data-icon="search">快速打开<kbd id="welcomeKey">Ctrl P</kbd></button>
+            </div>
           </div>
         </section>
         <section id="team" hidden>

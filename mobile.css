@@ -1,0 +1,133 @@
+body > aside .phone-indicator {
+  flex:none;justify-content:flex-start;gap:7px;min-height:31px;
+  margin:0 4px 6px;padding:5px 9px;color:var(--link);background:var(--highlight);
+  border-radius:9px;font-size:12px;font-weight:560;
+}
+body > aside .phone-indicator:hover {box-shadow:inset 0 0 0 1px var(--link)}
+body > aside .phone-indicator svg {width:14px;height:14px}
+.preferences [aria-controls=mobile-settings][data-connected=true]::after {
+  content:"";
+  width:6px;
+  height:6px;
+  flex:none;
+  border-radius:50%;
+  background:var(--success);
+  margin-left:auto;
+}
+.preferences #mobile-settings {
+  font-size:14px;
+  line-height:1.55;
+  scrollbar-gutter:stable;
+  padding-block:18px;
+}
+#mobile-settings section + section {margin-top:13px;padding-top:14px}
+#mobile-settings .phone-row,
+#mobile-settings .phone-actions,
+#mobile-settings .phone-mode,
+#mobile-settings .phone-device,
+#mobile-settings .phone-foot,
+#mobile-settings .phone-pair-body {
+  display:flex;
+  align-items:center;
+  gap:8px;
+}
+#mobile-settings .phone-row {justify-content:space-between}
+#mobile-settings h3 {margin:0 0 5px}
+#mobile-settings .phone-state {
+  font:550 12px/1.5 system-ui;
+  border-radius:6px;
+  background:var(--hover);
+  padding:2px 8px;
+  color:var(--subtle);
+}
+#mobile-settings .phone-state[data-active=true] {background:var(--highlight);color:var(--link)}
+#mobile-settings p,
+#mobile-settings small:not(.phone-state) {
+  color:var(--muted);
+  font-size:12px;
+  white-space:normal;
+  line-height:1.6;
+  margin:0;
+  overflow-wrap:anywhere;
+}
+#mobile-settings .phone-row + p {margin:3px 0 10px;color:var(--subtle);font-size:13px}
+#mobile-settings .phone-address {font:12px/1.55 ui-monospace,Consolas,monospace;user-select:all;overflow-wrap:anywhere;color:var(--link);margin:-5px 0 10px}
+#mobile-settings .phone-mode {
+  display:inline-flex;
+  gap:2px;
+  margin:4px 0 10px;
+  padding:3px;
+  background:var(--panel);
+  border-radius:10px;
+  border:1px solid var(--line);
+}
+#mobile-settings button {padding:6px 11px;gap:6px;border-radius:7px;color:var(--subtle);font-size:13px}
+#mobile-settings button[aria-pressed=true] {background:var(--base);box-shadow:var(--shadow);color:var(--ink)}
+#mobile-settings button.primary {background:var(--ink);color:var(--base)}
+#mobile-settings button.primary:hover {opacity:.85}
+#mobile-settings button.danger {color:var(--danger)}
+#mobile-settings button:disabled {opacity:.52;cursor:default}
+#mobile-settings :is(button,input):focus-visible {outline:2px solid var(--focus-ring);outline-offset:2px}
+#mobile-settings .phone-actions {flex-wrap:wrap;margin:9px 0 0}
+#mobile-settings .phone-actions button:not(.primary) {border:1px solid var(--edge)}
+#mobile-settings .phone-error:not(:empty) {margin:0 0 8px;overflow-wrap:anywhere}
+#mobile-settings .phone-perm {
+  margin:10px 0 4px;
+  align-items:flex-start;
+  justify-content:flex-start;
+  gap:8px;
+  font-size:13px;
+  color:var(--ink);
+}
+#mobile-settings input[type=checkbox] {
+  width:15px;
+  height:15px;
+  min-height:0;
+  margin:3px 1px;
+  accent-color:var(--link);
+}
+#mobile-settings input:not([type=checkbox]) {
+  height:32px;
+  padding:5px 9px;
+  background:var(--panel);
+  border:1px solid var(--line);
+  border-radius:7px;
+  font-size:13px;
+  min-width:0;
+  color:var(--ink);
+  width:65%;
+  margin:0;
+}
+#mobile-settings .phone-fixed {margin:0 0 8px}
+#mobile-settings .phone-fixed label {padding:4px 0;font-size:13px}
+#mobile-settings .phone-pair-body {align-items:center;gap:16px}
+#mobile-settings .phone-pair canvas {
+  width:154px;
+  height:154px;
+  flex:none;
+  background:white;
+  border-radius:10px;
+  border:1px solid var(--line);
+}
+#mobile-settings .phone-code {
+  font:600 20px/1.5 ui-monospace,Consolas,monospace;
+  letter-spacing:.025em;
+  user-select:text;
+}
+#mobile-settings .phone-countdown {color:var(--link);font-size:12px;font-variant-numeric:tabular-nums}
+#mobile-settings .phone-instructions {min-width:0}
+#mobile-settings .phone-instructions .phone-actions {margin:5px 0 7px}
+#mobile-settings .phone-instructions button {padding:4px 8px;font-size:12px}
+#mobile-settings .phone-instructions .phone-url {width:100%;margin-bottom:6px}
+#mobile-settings .phone-device {padding:8px 0}
+#mobile-settings .phone-device > div {flex:1;min-width:0;font-size:13px;overflow-wrap:anywhere}
+#mobile-settings .phone-device svg,
+#mobile-settings .phone-foot svg {flex:none;color:var(--muted)}
+#mobile-settings .phone-foot {align-items:flex-start;flex-direction:row}
+#mobile-settings .phone-foot svg {margin-top:2px}
+#mobile-settings [hidden] {display:none}
+@media (max-width:580px) {
+  #mobile-settings .phone-pair-body {flex-direction:column;align-items:flex-start}
+  #mobile-settings .phone-perm {flex-direction:row}
+  #mobile-settings input:not([type=checkbox]) {width:100%}
+}

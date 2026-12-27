@@ -44,8 +44,8 @@ export function imeGuard(input, delay = 80) {
   };
 }
 
-// Existing conversation drafts survive renderer restart; new untitled tabs
-// remain transient until sent, and are protected by the close/unload warning.
+// Stable conversation slots and draft:<id> tabs can be restored. Older
+// throwaway tab IDs have no owner metadata, so they remain in memory.
 export function createDraftStore(storage,onError=()=>{}) {
   const prefix = "uwa.chat.draft:";
   const drafts = new Map();
@@ -67,7 +67,7 @@ export function createDraftStore(storage,onError=()=>{}) {
       if (!key) return;
       if (value) drafts.set(key, value);
       else drafts.delete(key);
-      if (!key.includes(":")) return; // New draft tab IDs are not restored.
+      if (!key.includes(":")) return;
       try {
         if (value) storage.setItem(prefix + key, value);
         else storage.removeItem(prefix + key);

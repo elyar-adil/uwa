@@ -1,4 +1,4 @@
-const { spawn } = require("node:child_process");
+const { spawn, execFile } = require("node:child_process");
 const { createInterface } = require("node:readline");
 const { command } = require("./backend.cjs");
 const path=require("node:path");
@@ -56,12 +56,31 @@ function agentCli(env) {
   env[key] = folder + (env[key] ? path.delimiter + env[key] : "");
 }
 
-function invocation(q) {
-  const { agent, model, session, prompt } = q;
+const efforts = {
+  codex: ["low","medium","high","xhigh"],
+  claude: ["low","medium","high","xhigh","max"],
+  opencode: ["low","medium","high","xhigh"],
+};
+function validateEffort({agent,model,effort}) {
+  if (effort === undefined || effort === "") return;
+  if(agent==="codex" && typeof model==="string" && ["max","ultra"].includes(effort) &&
+     (/^gpt-6(?:(?:\.2|\.3)?-astra|(?:\.1|\.2)?-sol)$/.test(model) ||
+      (model==="gpt-6-luna" && effort==="max")))return;
+  if (!Object.hasOwn(efforts,agent) || !efforts[agent].includes(effort))
+    throw Error("此引擎不支持所选推理强度");
+  if (agent==="opencode" && (typeof model!=="string" || !/^[\w.-]+\/[^\s#\0]+$/.test(model)))
+    throw Error("请先选择未指定变体的 OpenCode 模型（提供商/模型）");
+}
+function invocation(q, openCodeMajor=2) {
+  const { agent, model, session } = q;
+  validateEffort(q);
+  const {prompt,args:files} = q.attachments?.length ? require("./attachments.cjs").providerInput(q) : {prompt:q.prompt,args:[]};
   if (!prompt?.trim() || prompt.length > 100000)
     throw Error("任务不能为空且最多 100000 字符");
   if (session && !/^[\w-]{1,160}$/.test(session)) throw Error("会话 ID 无效");
-  const m = model ? ["--model", model] : [];
+  const variant = q.effort && agent==="opencode" && openCodeMajor>=2;
+  const m = model ? ["--model", variant ? model+"#"+q.effort : model] : [];
+  if (q.effort && !variant) m.push(agent==="opencode" ? "--variant" : "--effort",q.effort);
   let args,
     input = prompt;
   switch (agent) {
@@ -74,6 +93,7 @@ function invocation(q) {
         "--json",
         ...m,
         ...(session ? ["resume", session] : []),
+        ...files,
         "-",
       ];
       break;
@@ -104,6 +124,7 @@ function invocation(q) {
         "json",
         ...m,
         ...(session ? ["--session", session] : []),
+        ...files,
       ];
       break;
     default:
@@ -123,7 +144,7 @@ function invocation(q) {
     argv[argv.length - 1] = Buffer.from(code, "utf16le").toString("base64");
     return [bin, argv, input];
   }
-  return [agent, args, input];
+  return [agent==="opencode" ? require("./local.cjs").managedOpenCode()||agent : agent, args, input];
 }
 function parseEvent(e, emit) {
   const session = e.thread_id || e.session_id || e.sessionID;
@@ -197,7 +218,16 @@ function parseEvent(e, emit) {
   if (e.item) {
     const a = e.item;
     const done = e.type === "item.completed";
-    if (a.type === "agent_message" && done) text(a.text + "\n");
+    if (a.type === "agent_message" && done && typeof a.text==="string") {
+      const status=/^【进度】[ \t]*([^\r\n]{1,180})(?:\r?\n|$)/.exec(a.text.trimStart());
+      if (status && status[1].trim()) {
+        emit({progress:status[1].trim()});
+        const rest=a.text.trimStart().slice(status[0].length).trimStart();
+        if(rest)text(rest+"\n");
+      } else if (a.phase==="commentary" && a.text.trim() && a.text.length<=180) {
+        emit({progress:a.text.trim()});
+      } else text(a.text + "\n");
+    }
     if (
       [
         "command_execution",
@@ -271,14 +301,112 @@ function parseEvent(e, emit) {
       e.status === "error" ? "failed" : "completed",
     );
   if (e.type === "result" && e.result) emit({ summary: e.result });
-  if (e.usage?.output_tokens) emit({ tokens: e.usage.output_tokens });
+  // Only counters actually reported by the provider are meaningful. Keep
+  // the historical output-only field for existing subscribers. Do not add
+  // Claude's nested assistant snapshots to its final turn totals.
+  function counter(n) { return Number.isSafeInteger(n) && n>=0 ? n : undefined; }
+  const step = e.type==="step_finish" ? e.part?.tokens : null;
+  const reported = e.usage || (e.type==="result" ? e.stats : null);
+  const input=counter(step ? step.input : reported?.input_tokens);
+  const output=counter(step ? step.output : reported?.output_tokens);
+  if (input!==undefined || output!==undefined) {
+    const usage={mode:step?"step":"total"};
+    if (step && typeof e.part?.id==="string" && e.part.id.length<=160) usage.step=e.part.id;
+    if (input!==undefined) usage.input=input;
+    if (output!==undefined) usage.output=output;
+    emit(output===undefined ? {usage} : {tokens:output,usage});
+  }
+}
+// Providers often repeat the same session on every JSON line. Batch adjacent
+// text from the same stdout burst before it reaches the durable event log.
+// Bound the combined payload well below the event size limit even after JSON
+// escaping. Forward tool, session change and terminal boundaries in order.
+function providerStream(output) {
+  let session, pending = "", scheduled = false;
+  function flush() {
+    if (!pending) return;
+    const text = pending;
+    pending = "";
+    output({ text });
+  }
+  return event => {
+    if (event.session && Object.keys(event).length === 1) {
+      if (session === event.session) return;
+      session = event.session;
+    }
+    if (typeof event.text === "string" && event.text && Object.keys(event).length === 1) {
+      if (pending.length + event.text.length > 65536) flush();
+      // A CLI can emit a complete response on a single JSON line. Bound
+      // individual chunks too, without splitting a UTF-16 surrogate pair.
+      let start = 0;
+      while (event.text.length - start > 65536) {
+        let end = start + 65536;
+        if (/[\uD800-\uDBFF]/.test(event.text[end - 1])) end--;
+        output({ text: event.text.slice(start, end) });
+        start = end;
+      }
+      pending += event.text.slice(start);
+      if (!scheduled) {
+        scheduled = true;
+        queueMicrotask(() => {
+          scheduled = false;
+          flush();
+        });
+      }
+      return;
+    }
+    flush();
+    output(event);
+  };
+}
+// OpenCode 1.x takes --variant. In 2.x the variant is part of the model ID.
+// Probe only for explicit variants. Never retry the user's actual prompt.
+function openCodeVersion(q, callback) {
+  const [bin,args]=command(q,true,["opencode","--version"]);
+  if (q.target) args[args.indexOf("-tt")]="-T";
+  const probe=execFile(bin,args,{
+    cwd:os.homedir(),windowsHide:true,timeout:q.target?15000:8000,maxBuffer:32768,
+    env:{...process.env,NO_COLOR:"1",OPENCODE_DISABLE_AUTOUPDATE:"true",UWA_BOT_TOKEN:"unbound"},
+  },(error,stdout)=>{
+    const version=!error && /^\s*(?:opencode\s+)?v?([12])\.\d+\.\d+(?:[-+][\w.-]+)?\s*$/im.exec(stdout);
+    callback(version ? Number(version[1]) : null);
+  });
+  probe.stdin?.end();
+  return probe;
 }
 function runBot(q, output) {
+  validateEffort(q);
+  if (q.agent!=="opencode" || !q.effort) return launchBot(q,output);
+  let stopped=false, child;
+  const probe=openCodeVersion(q,major=>{
+    if (stopped) return;
+    if (!major) return output({done:true,error:"无法确认 OpenCode 版本，请检查引擎或使用默认推理强度"});
+    try { child=launchBot(q,output,major); }
+    catch(error) { output({done:true,error:error.message}); }
+  });
+  return {kill(){
+    if (child) return child.kill();
+    if (stopped) return;
+    stopped=true;
+    probe.kill();
+    output({done:true,signal:"SIGTERM",error:"已取消"});
+  }};
+}
+function launchBot(q, output, openCodeMajor) {
+  if (q.primary && q.origin==="cli" && !q.target) {
+    const guide="在 Uwa 主会话中，执行实质性工作后请在正常回复末尾另起一行附上活动报告。每个目标用简明标题、实际结果或阻碍、真实状态。done 仅用于确已完成，仍需工作用 open，需用户决定用 waiting。普通问答无需报告。格式如下\n```uwa-activities\n[{\"title\":\"目标\",\"state\":\"open\",\"note\":\"进展\"}]\n```";
+    if(q.prompt?.trim() && q.prompt.length+guide.length<99998)q={...q,prompt:guide+"\n\n"+q.prompt};
+  }
+  if(q.agent==="codex" && !q.target && ["desktop","cli"].includes(q.origin||"desktop")) {
+    const guide="较长任务需要调用工具时，请在开始和每次重要进展时向用户发一条简短、具体的状态更新。内容由你根据当前实际工作决定。每条更新单独成行，以【进度】开头，限 90 字。只描述可公开的进展，不含内部推理、命令、密钥或敏感内容。最终回复和普通问答不加该标记。";
+    if(q.prompt?.trim() && q.prompt.length+guide.length<99998)q={...q,prompt:guide+"\n\n"+q.prompt};
+  }
   if(q.allowDelegation && q.serviceCredential && !q.target) {
     const guide=fs.readFileSync(path.join(__dirname,"skills","uwa-cli","SKILL.md"),"utf8");
     q={...q,prompt:q.prompt+"\n\n"+guide};
   }
-  const [bin, args, input] = invocation(q);
+  const delivery=q.returnFiles===true&&!q.target?require("./attachments.cjs").delivery(q):null;
+  const [bin, args, input] = invocation(delivery?{...q,prompt:delivery.prompt}:q,openCodeMajor);
   const env = { ...process.env, NO_COLOR: "1" };
   for (const key of Object.keys(env)) {
     const name = process.platform === "win32" ? key.toUpperCase() : key;
@@ -296,15 +424,17 @@ function runBot(q, output) {
     detached: process.platform !== "win32",
     env,
   });
+  const forward = providerStream(delivery ? delivery.observe(output) : output);
   let diag = "",
     error = "",
-    text = "",
+    reconnecting = false,
+    hasText = false,
     closed = false, killTimer;
   function send(e) {
     if (e.error) error = String(e.error);
-    if (e.text) text += e.text;
-    if (e.summary && !text) send({ text: e.summary });
-    output(e);
+    if (e.text) hasText = true;
+    if (e.summary && !hasText) send({ text: e.summary });
+    forward(e);
   }
   child.stdin.on("error", () => {});
   child.stdin.end(input);
@@ -313,7 +443,20 @@ function runBot(q, output) {
     .on("data", (s) => (diag = (diag + s).slice(-3000)));
   createInterface({ input: child.stdout }).on("line", (line) => {
     try {
-      parseEvent(JSON.parse(line), send);
+      const event=JSON.parse(line);
+      // Codex reports automatic retries as errors, even for turns that later
+      // complete normally. Never clear an actual provider or terminal error.
+      if(q.agent==="codex" && event.type==="error" && !event.is_error && !event.error &&
+         typeof event.message==="string" && /^Reconnecting(?:\.{3}|…)\s*/i.test(event.message)){
+        if(!reconnecting)send({connection:"retrying"});
+        reconnecting=true;
+        return;
+      }
+      if(reconnecting && event.type==="turn.completed"){
+        reconnecting=false;
+        send({connection:"restored"});
+      }
+      parseEvent(event, send);
     } catch {
       if (line.trim()) send({ tool: line.slice(0, 500) });
     }
@@ -322,13 +465,13 @@ function runBot(q, output) {
   child.on("close", (code, signal) => {
     closed = true;
     clearTimeout(killTimer);
-    output({
+    forward({
       done: true,
       exitCode: code,
       signal,
       error:
-        error ||
-        (code !== 0 || !text ? diag || "未收到 Bot 回复，退出码 " + code : ""),
+        error || (reconnecting ? "Codex 连接中断，未收到本轮完成确认" : "") ||
+        (code !== 0 || !hasText ? diag || "未收到 Bot 回复，退出码 " + code : ""),
     });
   });
   return {
@@ -347,4 +490,4 @@ function runBot(q, output) {
     },
   };
 }
-module.exports = { invocation, runBot, parseEvent };
+module.exports = { invocation, runBot, parseEvent, providerStream, validateEffort };

@@ -1,0 +1,139 @@
+dialog.schedules {
+  --pad: 24px;
+  padding: 0;
+  width: min(628px,calc(100vw - 28px));
+  height: min(616px,calc(100dvh - 56px));
+  max-height: calc(100dvh - 32px);
+  border-radius: 18px;
+  border: 1px solid color-mix(in srgb,var(--ink) 12%,transparent);
+  box-shadow: 0 20px 64px -16px #03091438,0 6px 18px -6px #0309141f;
+  color: var(--ink);
+  background: var(--menu);
+  overflow: hidden;
+  text-align: left;
+  -webkit-app-region: no-drag;
+}
+dialog.schedules[open] {display:flex;flex-direction:column}
+dialog.schedules::backdrop {background:color-mix(in srgb,var(--scrim) 76%,transparent);backdrop-filter:blur(2px)}
+.schedules :is(.sch-head,.sch-toolbar,.sch-actions,.sch-open,.sch-controls,.sch-name,.sch-row,.sch-summary,summary,.sch-search,.sch-path,.sch-enable,.sch-foot),
+.schedule-card {display:flex;align-items:center;gap:8px;min-width:0}
+.schedules .sch-head {padding:20px var(--pad) 18px;flex:none;gap:12px}
+.schedules .sch-titles,.schedules .sch-foot small,.schedules .sch-search,.schedules .sch-summary strong,.sch-info {flex:1;min-width:0}
+.schedules :is(h2,h3,p,summary,small,.sch-name strong),.schedule-card :is(strong,small) {margin:0;line-height:1.55}
+.schedules h2 {font-size:19px;font-weight:650;letter-spacing:-.03em}
+.schedules h3 {font-size:15px;font-weight:600}
+.schedules strong {font-size:inherit;letter-spacing:normal}
+.schedules input {margin:0}
+.schedules .sch-field {align-items:stretch;text-align:left}
+.schedules small {color:var(--muted);font-size:12px}
+.schedules .sch-titles :is(h2,small),.sch-path small,.sch-info :is(strong,small) {display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.schedules .sch-icon,.schedules .sch-row .sch-controls button {width:30px;height:30px;padding:0;justify-content:center;border-radius:8px;color:var(--muted)}
+.schedules button:not(.primary):hover {color:var(--ink);background:var(--hover)}
+.schedules button:disabled {opacity:.46;cursor:default}
+.schedules button {min-height:32px;border-radius:8px;gap:6px;padding:6px 12px;font-size:13px}
+.schedules button.primary {color:var(--base);background:var(--ink);font-weight:550}
+.schedules button.primary:hover {background:color-mix(in srgb,var(--ink) 86%,var(--base))}
+.schedules button:focus-visible,.schedule-card button:focus-visible {outline:2px solid var(--focus-ring);outline-offset:2px}
+.schedules :is(input,textarea,select) {width:100%;border-radius:9px;background:transparent;padding:0 10px;font:inherit;color:var(--ink);min-width:0;min-height:36px;border:1px solid var(--edge);box-shadow:none}
+.schedules select {padding-right:10px;color-scheme:dark}
+.light .schedules select {color-scheme:light}
+.schedules :is(input,textarea,select):focus-visible,.schedules .sch-search:focus-within {
+  outline:0;border-color:var(--focus-ring);box-shadow:0 0 0 3px color-mix(in srgb,var(--focus-ring) 11%,transparent)
+}
+.schedules .sch-toolbar {padding:0 var(--pad) 16px;border-bottom:1px solid var(--line);flex:none}
+.schedules .sch-toolbar:empty,.schedules .sch-warning:empty {display:none}
+.schedules .sch-toolbar select {width:clamp(106px,27%,180px);font-size:13px}
+.schedules .sch-search {padding:0 10px;border:1px solid var(--edge);border-radius:9px;color:var(--muted)}
+.schedules .sch-search input:is(:focus-visible,:not(:focus-visible)) {border:0;padding:0;min-height:34px;box-shadow:none;outline:0}
+.schedules .sch-content {min-height:0;flex:1;overflow:auto;overscroll-behavior:contain;padding:4px var(--pad) 14px;scrollbar-width:thin;scrollbar-color:var(--edge) transparent}
+.schedules .sch-empty,.schedules .sch-loading {
+  display:flex;align-items:center;justify-content:center;flex-direction:column;text-align:center;gap:8px;min-height:100%;padding:26px 0
+}
+.schedules .sch-empty-mark,.schedules .sch-mark {display:grid;place-items:center;border-radius:11px;color:var(--link);background:var(--highlight);flex:none}
+.schedules .sch-empty-mark {margin-bottom:10px;width:56px;height:56px;border-radius:18px}
+.schedules .sch-empty-mark svg {width:27px;height:27px;stroke-width:1.6}
+.schedules .sch-empty h3 {font-size:18px;letter-spacing:-.02em}
+.schedules .sch-empty p {max-width:306px;line-height:1.75;color:var(--muted);margin:0 auto 12px}
+.schedules .sch-empty .primary {padding:9px 14px}
+.schedules .sch-mark {width:36px;height:36px;background:var(--panel);color:var(--subtle);border:1px solid var(--line)}
+.schedules .sch-mark svg {width:19px;height:19px;stroke-width:1.7}
+.schedules .sch-row {padding:11px 0;gap:10px}
+.schedules .sch-row+.sch-row {border-top:1px solid var(--line)}
+.schedules .sch-open {padding:5px;gap:14px;text-align:left;flex:1;font-size:14px}
+.schedules .sch-open:hover {background:transparent!important}
+.schedules .sch-open:hover .sch-mark {color:var(--link);background:var(--highlight)}
+.schedules .sch-name strong {font-size:14px;font-weight:600;color:var(--ink)}
+.schedules .sch-meta {margin:3px 0 1px}
+.schedules .sch-state {flex:none;border-radius:5px;color:var(--muted);font-size:11px;padding:1px 6px;background:var(--panel)}
+.schedules .sch-state[data-active=true] {color:var(--link);background:var(--highlight)}
+.schedules .sch-controls {gap:2px}
+.schedules .sch-run[data-state=completed] .sch-run-state {color:var(--success)}
+.schedules :is(.sch-error,.sch-overview .sch-error,.sch-warning,.sch-delete),
+.schedules [data-state=unknown] :is(.sch-run-state,.sch-state),
+.schedules [data-state=failed] :is(.sch-run-state,.sch-state[data-active=false],.sch-next) {color:var(--danger)}
+.schedules .sch-warning {overflow-wrap:anywhere;padding:0 var(--pad) 12px;max-height:92px;overflow:auto;flex:none;font-size:13px;line-height:1.6}
+.schedules .sch-foot {padding:13px var(--pad);border-top:1px solid var(--line);min-height:50px;flex:none;color:var(--muted);background:color-mix(in srgb,var(--ink) 2%,transparent)}
+.schedules .sch-foot svg,.schedules .sch-path svg {width:14px;height:14px}
+.schedules[data-page=edit] {height:auto}
+.schedules[data-page=edit] .sch-content {min-height:0;flex:0 1 auto}
+.schedules[data-page=edit] .sch-foot {justify-content:flex-end}
+.schedules[data-page=edit] .sch-foot button {min-height:35px;padding:6px 16px}
+.schedules .sch-form {display:flex;flex-direction:column;gap:16px;min-width:0;padding:3px}
+.schedules :is(.sch-pattern,.sch-identity) {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.schedules .sch-pattern.has-day {grid-template-columns:1fr minmax(142px,1.25fr) 1fr}
+.schedules .sch-identity {grid-template-columns:minmax(0,1.3fr) minmax(0,1fr)}
+.schedules .sch-field {display:flex;flex-direction:column;min-width:0;gap:7px;margin:0;font-size:13px;font-weight:500;color:var(--subtle)}
+.schedules .sch-field :is(input,select,textarea) {font-size:14px;font-weight:400;line-height:1.6}
+.schedules .sch-field textarea {padding:9px 11px;resize:vertical;min-height:86px;max-height:32vh}
+.schedules .sch-field :disabled {background:var(--panel);opacity:.76}
+.schedules .sch-enable {margin:0;font-size:13px;cursor:pointer;color:var(--subtle)}
+.schedules .sch-enable input {width:16px;height:16px;min-height:0;accent-color:var(--link);margin:0}
+.schedules .sch-summary {color:var(--subtle);font-size:13px}
+.schedules .sch-summary strong {font-weight:550;overflow-wrap:anywhere}
+.schedules .sch-summary svg {width:16px;height:16px}
+.schedules .sch-upcoming {color:var(--link);margin-top:-4px}
+.schedules .sch-upcoming.sch-error {color:var(--danger)}
+.schedules .sch-note {line-height:1.65;border-top:1px solid var(--line);padding-top:13px}
+.schedules .sch-path {margin-top:-10px;color:var(--muted)}
+.schedules .sch-overview {border:1px solid var(--line);padding:15px 16px;border-radius:12px;background:var(--panel)}
+.schedules .sch-overview p,.schedules .sch-run p {margin-top:9px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65;max-height:172px;overflow:auto;scrollbar-width:thin}
+.schedules .sch-overview + .sch-controls {margin:9px 0 21px;gap:4px;flex-wrap:wrap}
+.schedules .sch-overview + .sch-controls button {padding:6px 9px}
+.schedules .sch-delete {margin-left:auto}
+.schedules .sch-history-title {padding-bottom:9px}
+.schedules .sch-history-empty {margin:16px 0;color:var(--muted)}
+.schedules .sch-run {padding:10px 0;border-top:1px solid var(--line)}
+.schedules .sch-run summary {cursor:pointer;padding:3px 0}
+.schedules .sch-run[open] summary svg {transform:rotate(90deg)}
+.schedules .sch-run .sch-run-state {margin-left:auto}
+.schedules .sch-run p {padding:0 23px;max-height:none}
+.schedules .sch-run button {margin:6px 0 0 14px;color:var(--link)}
+.schedules .sch-run summary strong {font-size:13px;font-weight:560}
+.log .schedule-card {width:min(100%,482px);border:1px solid var(--line);border-radius:14px;padding:14px;margin-block:12px;gap:12px;background:var(--menu);box-shadow:0 2px 5px #10141c08}
+.log .schedule-card > svg {width:20px;height:20px;color:var(--link)}
+.log .schedule-card div {flex:1;min-width:0;overflow-wrap:anywhere}
+.log .schedule-card :is(strong,small) {display:block}
+.log .schedule-card small {font-size:12px;color:var(--muted)}
+.log .schedule-card button {color:var(--link);background:var(--highlight);padding:8px 10px;border-radius:8px;font-size:13px;flex:none}
+.log .schedule-card button:hover {background:color-mix(in srgb,var(--link) 16%,var(--menu))}
+#board .lane .log .msg.schedule-input {background:none;border:0;border-radius:0;color:var(--subtle);margin:26px 0 6px;padding:0}
+.log .schedule-input > div {display:flex;align-items:center;gap:7px;font-size:13px;font-weight:560}
+.log .schedule-input small {color:var(--muted);font-weight:400;font-size:12px}
+.log .schedule-input[data-state=failed] small,.log .schedule-input[data-state=unknown] small {color:var(--danger)}
+.log .schedule-input p {margin:5px 0;overflow-wrap:anywhere;white-space:pre-wrap}
+#schedules.needs-attention::after {content:"";position:absolute;top:3px;right:4px;width:7px;height:7px;background:var(--danger);border-radius:50%;outline:2px solid var(--sidebar-bg)}
+@media(max-width:540px) {
+  dialog.schedules {--pad:16px}
+  .schedules .sch-mark {display:none}
+  .schedules .sch-row {flex-wrap:wrap;gap:4px}
+  .schedules .sch-open {min-width:156px;padding:4px 0}
+  .schedules .sch-row .sch-controls {margin-left:auto}
+  .schedules .sch-identity,.schedules .sch-pattern.has-day {grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+  .schedules .sch-identity label:first-child,.schedules .sch-pattern.has-day label:first-child {grid-column:1 / -1}
+  .schedules .sch-identity label:last-child {grid-column:1 / -1}
+  .schedules .sch-head {gap:7px}
+  .schedules .sch-head h2 {font-size:17px}
+  .schedules .sch-delete {margin-left:0}
+}
+@media(prefers-reduced-motion:no-preference) {dialog.schedules[open] {animation:sch-in .15s ease-out}
+  @keyframes sch-in {from{opacity:.2;transform:translateY(-4px)}}}

@@ -56,6 +56,10 @@ export function preferences(tasks) {
   themes.setAttribute("role","group");
   themes.setAttribute("aria-label","外观");
   function apply() {
+    // Apply the palette atomically. Interpolating only button colors makes
+    // labels briefly invisible against the new window background.
+    document.body.classList.add("applying-theme");
+    requestAnimationFrame(()=>requestAnimationFrame(()=>document.body.classList.remove("applying-theme")));
     document.body.classList.toggle("light", light());
     for (const button of themes.children)
       button.setAttribute("aria-pressed", String(button.value === theme.value));
@@ -193,6 +197,7 @@ export function preferences(tasks) {
 
 // Keep form state and keyboard navigation on native selects.
 function openMenu(s) {
+  if (s.openEngineMenu) return s.openEngineMenu();
   const menu = document.createElement("dialog");
   menu.className = "choices";
   if (s.closest(".harness")) {

@@ -38,6 +38,7 @@ if (!window.uwa && window.__TAURI_INTERNALS__) {
     hosts: () => backend("hosts"),
     saveHost: (data) => backend("saveHost", data),
     request: (data) => backend("request", data),
+    mobile: (method, data) => backend("mobile", { method, data }),
     pick: () => invoke("select_path", { purpose: "folder" }),
     keyPath: () => invoke("select_path", { purpose: "key" }),
     workspace: () => invoke("workspace"),

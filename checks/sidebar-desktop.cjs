@@ -6,6 +6,16 @@ const fs = require("node:fs"), path = require("node:path"), os = require("node:o
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "uwa-sidebar-fixture-"));
+for (const key of ["HOME","USERPROFILE","APPDATA","LOCALAPPDATA","XDG_CONFIG_HOME","XDG_CACHE_HOME"])
+  process.env[key]=root;
+for (const key of ["UWA_BOT_TOKEN","UWA_EXPECTED_NODE","UWA_EXPECTED_RUNTIME"])
+  delete process.env[key];
+app.setPath("home",root);
+app.setPath("appData",root);
+app.commandLine.appendSwitch("disable-backgrounding-occluded-windows");
+app.commandLine.appendSwitch("disable-renderer-backgrounding");
+app.commandLine.appendSwitch("disable-features","CalculateNativeWinOcclusion");
+app.disableHardwareAcceleration();
 const repo = path.join(root, "atlas");
 fs.mkdirSync(repo);
 fs.mkdirSync(path.join(repo, "src"));
@@ -28,11 +38,22 @@ const adapter = [
   "  console.log(JSON.stringify({type:'text',part:{text}}));process.exit(r.status||0);",
   "});",
 ].join("\n");
-fs.writeFileSync(path.join(root, "opencode"), adapter, { mode: 0o755 });
-process.env.PATH = root + path.delimiter + process.env.PATH;
+if(process.platform==="win32"){
+  const gitBin=execFileSync("where.exe",["git.exe"],{encoding:"utf8",windowsHide:true}).trim().split(/\r?\n/)[0];
+  const node=execFileSync("where.exe",["node.exe"],{encoding:"utf8",windowsHide:true}).trim().split(/\r?\n/)[0];
+  assert(fs.existsSync(gitBin)&&fs.existsSync(node));
+  fs.writeFileSync(path.join(root,"adapter.cjs"),adapter);
+  fs.writeFileSync(path.join(root,"opencode.cmd"),'@echo off\r\n"'+node+'" "%~dp0adapter.cjs" %*\r\n');
+  process.env.PATH=[root,path.dirname(gitBin),process.env.SystemRoot,path.join(process.env.SystemRoot,"System32")].join(path.delimiter);
+  assert.equal(execFileSync("where.exe",["opencode"],{encoding:"utf8",windowsHide:true}).trim().toLowerCase(),path.join(root,"opencode.cmd").toLowerCase());
+} else {
+  fs.writeFileSync(path.join(root, "opencode"), adapter, { mode: 0o755 });
+  process.env.PATH = root + path.delimiter + process.env.PATH;
+}
 process.env.UWA_STATE_DIR = path.join(root, "state");
 app.setPath("userData", path.join(root, "ui"));
 dialog.showOpenDialog = async () => ({ filePaths: [repo], canceled: false });
+dialog.showErrorBox = (title, details) => { console.error(title, details); app.exit(1); };
 const cli = (...args) => JSON.parse(execFileSync(process.execPath, [path.join(__dirname, "../cli.cjs"), ...args], {
   encoding: "utf8", env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" }, timeout: 7000,
 }));
@@ -41,12 +62,18 @@ function cleanup() {
     for (const item of cli("task", "list").filter(t => ["running", "queued", "cancelling"].includes(t.state))) {
       try { cli("bot", "stop", item.id); } catch {}
     }
-    cli("service", "stop");
+    for (let i=0;i<10;i++) {
+      try { cli("service", "stop"); break; }
+      catch { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,150); }
+    }
   } catch {}
 }
 const timeout = setTimeout(() => { console.error("Sidebar fixture timeout"); cleanup(); app.exit(2); }, 90000);
 app.on("browser-window-created", (_, w) => {
+  w.setPosition(-16000,-16000);
   const c = w.webContents, js = (code) => c.executeJavaScript(code);
+  c.setBackgroundThrottling(false);
+  c.session.webRequest.onBeforeRequest({urls:["https://*/*"]},(_,done)=>done({cancel:true}));
   c.on("console-message", (_,event) => {if(event.level>=2) console.log("RENDERER",event.message)});
   async function wait(code) {
     const deadline = Date.now() + 10000;
@@ -56,6 +83,22 @@ app.on("browser-window-created", (_, w) => {
     }
   }
   const frame = () => js("new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))");
+  async function resize(width,height) {
+    // On Windows the frameless window still has a resize border. Electron's
+    // setContentSize adds it on top of the requested viewport at some DPI.
+    const min=w.getMinimumSize();
+    w.setMinimumSize(Math.min(min[0],width-32),Math.min(min[1],height-32));
+    let outerWidth=width,outerHeight=height;
+    for(let attempt=0;attempt<4;attempt++){
+      w.setSize(outerWidth,outerHeight);
+      await frame();
+      const [iw,ih]=await js("[innerWidth,innerHeight]");
+      console.log("RESIZE",w.getBounds(),w.getContentBounds(),[iw,ih]);
+      if(Math.abs(iw-width)<=1 && Math.abs(ih-height)<=1)break;
+      outerWidth+=width-iw;outerHeight+=height-ih;
+    }
+    await wait(`Math.abs(innerWidth-${width})<=1 && Math.abs(innerHeight-${height})<=1`);
+  }
   const card = name => `[...document.querySelectorAll('#records .bot-card')].find(x=>x.querySelector('.botName u,.groupName u')?.textContent===${JSON.stringify(name)})`;
   const selectThread = async (name, title) => {
     await wait(`${card(name)}.querySelectorAll('.thread').length>0`);
@@ -77,6 +120,7 @@ app.on("browser-window-created", (_, w) => {
     await js(`{const s=document.querySelector('select[aria-label=外观]');s.value=${JSON.stringify(value)};s.dispatchEvent(new Event('change',{bubbles:true}))}`);
     await js("document.querySelector('.preferences').close()");
     await frame();
+    await js("Promise.all(document.getAnimations().filter(a=>a instanceof CSSTransition).map(a=>a.finished.catch(()=>{}))).then(()=>true)");
     assert.equal(await js("document.body.classList.contains('light')"), value === "light");
   };
   async function screenshot(name) {
@@ -110,7 +154,7 @@ app.on("browser-window-created", (_, w) => {
       await wait("document.body.classList.contains('starting')");
       assert.equal(await js("document.querySelector('.sidebar-heading strong').textContent"), "Bots");
       await js("document.querySelector('#openLocal').click()");
-      await wait("document.querySelector('#projectName').title.endsWith('/atlas')");
+      await wait("document.querySelector('#projectName').textContent==='atlas'");
       await createBot("Luna","缓存实现");
       await wait(`${card("Luna")}.querySelector('.primary-thread.selected-thread')!==null`);
       await send("检查缓存模块"); await completed();
@@ -129,7 +173,7 @@ app.on("browser-window-created", (_, w) => {
       await wait("!document.querySelector('.group-card .running')");
       assert.equal(await js("document.querySelectorAll('#records .botName').length"),3);
       assert.equal(await js("document.querySelectorAll('#records .groupName').length"),1);
-      assert.equal(await js("document.querySelector('.sidebar-section-heading strong').textContent"),"Groups");
+      assert.equal(await js("document.querySelector('.sidebar-section-heading strong').textContent"),"工作群");
       assert.equal(await js(`${card("Luna")}.querySelectorAll('.thread').length`),2);
       // Identity headings are static, all histories are visible, and only
       // the trailing plus creates a conversation. Empty cards remain compact.
@@ -174,8 +218,7 @@ app.on("browser-window-created", (_, w) => {
       assert.equal(await js(`${card("Luna")}.querySelectorAll('.thread').length`),2);
       assert(await js(`${card("Luna")}.querySelector('.thread-queue')?.textContent.trim()==='3 排队'`));
       // Actual screenshots at native Electron size in both themes; no photos or personal data.
-      w.setContentSize(1360,880);
-      await wait("innerWidth>=1300");
+      await resize(1360,880);
       await js("if(!document.body.classList.contains('rightOff'))document.querySelector('#side').click()");
       await theme("light"); await verifyLayout("light desktop"); await js("{const q=document.querySelector('#sendQueue .queueList');q.scrollTop=q.scrollHeight;const log=document.querySelector('.lane.focused .log');if(log)log.scrollTop=0}"); await screenshot("uwa-sidebar-light");
       await theme("dark"); await verifyLayout("dark desktop"); await js("{const q=document.querySelector('#sendQueue .queueList');q.scrollTop=q.scrollHeight;const log=document.querySelector('.lane.focused .log');if(log)log.scrollTop=0}"); await screenshot("uwa-sidebar-dark");
@@ -184,8 +227,7 @@ app.on("browser-window-created", (_, w) => {
       await wait("!document.body.classList.contains('rightOff')");
       await verifyLayout("wide inspector"); await js("{const q=document.querySelector('#sendQueue .queueList');q.scrollTop=q.scrollHeight;const log=document.querySelector('.lane.focused .log');if(log)log.scrollTop=0}"); await screenshot("uwa-sidebar-dark-inspector");
       await js("document.querySelector('#side').click()");
-      w.setContentSize(920,600);
-      await wait("innerWidth===920 && innerHeight===600");
+      await resize(920,600);
       await theme("light"); await verifyLayout("light 920x600"); await js("{const q=document.querySelector('#sendQueue .queueList');q.scrollTop=q.scrollHeight}"); await screenshot("uwa-sidebar-narrow");
       // The same single hit target, focus, branding and layout survive
       // collapse/expand on the actual desktop at both widths; then assert
@@ -196,6 +238,8 @@ app.on("browser-window-created", (_, w) => {
         const first=await toggleState();
         assert.equal(first.count,1);assert.equal(first.aria,"true");assert(!first.hidden);assert(first.hit);
         assert.equal(first.drag,"drag");assert.equal(first.noDrag,"no-drag");
+        assert.equal(first.headLeft,first.chrome[2]);
+        assert.equal(await js("getComputedStyle(document.querySelector('.wordmark')).webkitAppRegion"),"drag");
         if(mac)assert(first.button[0]>=92 && first.mark[0]>=first.button[0]+40);
         assert.equal(first.button[1]+first.button[3]/2,26);
         assert.equal(first.mark[1]+first.mark[3]/2,26);
@@ -205,6 +249,7 @@ app.on("browser-window-created", (_, w) => {
         const second=await toggleState();
         assert.deepEqual(second.button,first.button);assert.deepEqual(second.mark,first.mark);
         assert(second.same && second.focus && second.hit && second.hidden);assert.equal(second.aria,"false");
+        assert.equal(second.headLeft,second.chrome[2]);
         assert(second.headLeft+second.headPadding>=second.chrome[2]+11,label+": collapsed tabs overlap chrome");
         await screenshot(label+"-collapsed");
         c.sendInputEvent({type:"keyDown",keyCode:"Space"});c.sendInputEvent({type:"char",keyCode:" "});c.sendInputEvent({type:"keyUp",keyCode:"Space"});
@@ -214,7 +259,23 @@ app.on("browser-window-created", (_, w) => {
         console.log("FIXED TITLEBAR",label,JSON.stringify({first,second,third}));
       }
       await fixedToggle("uwa-titlebar-narrow");
-      w.setContentSize(1360,880);await wait("innerWidth===1360");
+      const {screen}=require("electron");
+      const getPoint=screen.getCursorScreenPoint, isFocused=w.isFocused;
+      const rect=w.getContentBounds();
+      const mark=await js("document.querySelector('.wordmark svg').getBoundingClientRect().toJSON()");
+      try {
+        w.isFocused=()=>true;
+        screen.getCursorScreenPoint=()=>({x:rect.x+mark.x+6,y:rect.y+mark.y+6});
+        w.emit("focus");
+        await wait("!!document.querySelector('.wordmark.illuminated')");
+        await new Promise(r=>setTimeout(r,200));
+        await screenshot("uwa-light-effect");
+        const after=await js("document.querySelector('.wordmark svg').getBoundingClientRect().toJSON()");
+        assert.deepEqual(after,mark);
+        screen.getCursorScreenPoint=()=>({x:rect.x+420,y:rect.y+300});
+        await wait("!document.querySelector('.wordmark.illuminated')");
+      } finally {screen.getCursorScreenPoint=getPoint;w.isFocused=isFocused;}
+      await resize(1360,880);
       await theme("dark");await fixedToggle("uwa-titlebar-wide");
       await js("document.body.classList.remove('overlay');document.body.classList.add('mac')");
       await frame();await screenshot("uwa-titlebar-mac-css-expanded");

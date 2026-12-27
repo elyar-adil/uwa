@@ -3,6 +3,19 @@
 // in sync with the real window state reported by the main process.
 export function wireWindowControls(uwa) {
   const controls = uwa?.windowControls;
+  // A native draggable caption swallows pointer events in Electron. Only the
+  // hit state is supplied by the window, no screen coordinates leave main.
+  const mark=document.querySelector(".window-chrome .wordmark");
+  if (mark && controls?.setBrandBounds) {
+    const report=()=>{
+      const {x,y,width,height}=mark.getBoundingClientRect();
+      controls.setBrandBounds({x,y,width,height});
+    };
+    new ResizeObserver(report).observe(mark);
+    window.addEventListener("resize",report);
+    controls.onBrandHover(active=>mark.classList.toggle("illuminated",active));
+    report();
+  }
   if (!controls || uwa.mac) return;
   const min = document.querySelector("#winMin"),
     max = document.querySelector("#winMax"),

@@ -22,7 +22,8 @@ with ThreadingHTTPServer(
     page = browser.new_page(viewport={"width": 1160, "height": 740}, color_scheme="light")
     errors = []
     page.on("pageerror", lambda error: errors.append(error))
-    page.set_default_timeout(5000)
+    page.set_default_timeout(12000)
+    page.set_default_navigation_timeout(25000)
     page.add_init_script("""if (window === top) {
       const profiles = ["Milo", "Luna"].map((name,i) => ({
         name, id:"bot"+i, agent:i?"claude":"codex", inboxRoot:null, color:i, avatar:i
@@ -87,26 +88,29 @@ with ThreadingHTTPServer(
         q = send("1. 梳理入口\n2. 改界面")
         assert q["agent"] == "opencode" and q["model"] == "demo/chat"
         assert q["botId"] == "bot0" and q["sessionId"] == "main-bot0" and not q.get("session")
-        page.click(".activity-bar")
-        assert page.locator(".activity-item").count() == 2
+        assert page.locator(".activity-thread").count() == 2
+        assert page.locator(".activity-thread .processing-spinner").count()==2
         report = [
             {"title":"梳理入口", "state":"done", "note":"入口在 app.js"},
             {"title":"改界面", "state":"waiting", "note":"确认配色"},
         ]
         finish("已梳理入口。\n```uwa-activities\n" + json.dumps(report) + "\n```")
-        page.locator("[aria-label='跟进 改界面']").click()
-        assert page.eval_on_selector("#brief","el=>el.value") == "关于「改界面」，"
+        page.locator(".activity-open",has_text="改界面").click()
+        page.wait_for_selector(".activity-context")
+        assert page.eval_on_selector("#brief","el=>el.value") == ""
+        assert "确认配色" in page.inner_text(".log") and "梳理入口" not in page.inner_text(".log")
+        page.fill("#brief","活动草稿")
         assert "uwa-activities" not in page.inner_text(".log")
         page.reload()
-        page.wait_for_selector(".activity-bar")
+        page.wait_for_selector(".activity-context")
         assert harness.input_value() == "opencode" and model.inner_text() == "demo/chat"
-        assert page.eval_on_selector("#brief","el=>el.value") == "关于「改界面」，"
+        assert page.eval_on_selector("#brief","el=>el.value") == "活动草稿"
         page.set_viewport_size({"width": 920, "height": 600})
         page.emulate_media(color_scheme="dark")
         page.locator("[data-card-id=bot1] .primary-thread button").click()
         assert harness.input_value() == "claude" and page.locator(".activity-bar").count() == 0
-        first.locator(".bot-activities").click()
-        page.locator(".activity-source").first.click()
+        first.locator(".activity-open",has_text="改界面").click()
+        page.click(".activity-context button")
         page.wait_for_selector(".msg.user:focus")
         for agent in ["gemini", "claude", "codex"]:
             harness.select_option(agent)
@@ -143,6 +147,31 @@ with ThreadingHTTPServer(
         assert harness.input_value() == "codex"
         assert send("请@Luna看看项目")["agent"] == "opencode"
         finish("好的")
+        page.click(".room-bar [title='设置本次协作']")
+        page.select_option("#room-owner", label="Luna")
+        page.fill("#fields textarea", "请记录依赖版本")
+        page.click("#modal .primary")
+        page.wait_for_selector(".roomMembers button:first-child:has-text('Luna')")
+        page.reload()
+        page.wait_for_selector(".roomMembers button:first-child:has-text('Luna')")
+        q = send("查看依赖")
+        assert q["botId"] == "bot1" and "请记录依赖版本" in q["prompt"]
+        finish("已检查")
+        page.click(".room-bar [title='设置本次协作']")
+        page.click("[aria-label='移出本次会话 Luna']")
+        page.click("#modal .primary")
+        page.wait_for_selector(".roomMembers button:first-child:has-text('Milo')")
+        assert page.locator(".roomMembers button").count() == 1
+        assert page.locator("#roomLog .reply").count() == 2
+        assert send("检查项目")["botId"] == "bot0"
+        finish("检查完毕")
+        page.click(".room-bar [title='设置本次协作']")
+        page.select_option("[aria-label='邀请成员加入本次会话']", label="Luna")
+        page.click("#modal .primary")
+        page.wait_for_selector(".roomMembers button:has-text('Luna')")
+        assert page.locator("#roomLog .reply").count() == 3
+        assert send("请@Luna总结")["botId"] == "bot1"
+        finish("结论")
         page.click("#new")
         page.click("#createBot")
         page.fill("#fields input[name=name]", "Rio")

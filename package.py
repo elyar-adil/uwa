@@ -1,5 +1,5 @@
 """Build portable releases using official Electron archives."""
-import sys,subprocess,shutil,os,hashlib,plistlib,tempfile,json
+import sys,subprocess,shutil,os,hashlib,plistlib,tempfile,json,zipfile
 from pathlib import Path
 meta=json.load(open('package.json'))
 ver=meta['devDependencies']['electron']
@@ -15,14 +15,22 @@ def get(name):
         subprocess.run(['curl','-fsSL',f'https://github.com/electron/electron/releases/download/v{ver}/{name}','-o',file],check=True)
     return file
 runtime=get(f'electron-v{ver}-{target}.zip')
-digest=hashlib.sha256(runtime.read_bytes()).hexdigest()
-if not any(line.split()[0]==digest and line.split()[-1].lstrip('*')==runtime.name for line in get('SHASUMS256.txt').read_text().splitlines()):
+with runtime.open('rb') as binary:
+    h=hashlib.sha256()
+    for chunk in iter(lambda: binary.read(1024*1024), b''):
+        h.update(chunk)
+expected=json.loads(Path('node_modules/electron/checksums.json').read_text('utf-8'))
+if expected.get(runtime.name) != h.hexdigest():
     raise ValueError('Checksum mismatch')
 release=Path('release').absolute()
 release.mkdir(exist_ok=True)
 with tempfile.TemporaryDirectory() as d:
     base=Path(d)/'Uwa'
-    subprocess.run(['unzip','-q',runtime,'-d',base],check=True)
+    if target=='win32-x64':
+        with zipfile.ZipFile(runtime) as archive:
+            archive.extractall(base)
+    else:
+        subprocess.run(['unzip','-q',runtime,'-d',base],check=True)
     if mac:
         if sys.platform!='darwin':
             raise SystemExit('Build macOS releases on a Mac with Xcode Command Line Tools')
@@ -50,11 +58,9 @@ with tempfile.TemporaryDirectory() as d:
     (resources/'default_app.asar').unlink(missing_ok=True)
     app=resources/'app'
     app.mkdir()
-    for name in ['package.json','main.cjs','preload.cjs','ssh.cjs','local.cjs','backend.cjs','projects.cjs','bots.cjs','service.cjs','memory.cjs','peers.cjs','server-identity.cjs','remote-channel.cjs','delegations.cjs','daemon.cjs','daemon-client.cjs','remote-daemon.cjs','remote-bootstrap.py','nodes.cjs','cli.cjs','worker.py']:
-        shutil.copy(name,app)
+    subprocess.run([sys.executable,'checks/stage-backend.py',target,app,'--electron'],check=True)
     shutil.copytree('dist',app/'dist')
     shutil.copy('src-tauri/icons/icon.png',app/'tray.png')
-    shutil.copytree('skills',app/'skills')
     src=Path('node_modules/node-pty')
     dest=app/src
     shutil.copytree(src/'lib',dest/'lib')
@@ -68,7 +74,7 @@ with tempfile.TemporaryDirectory() as d:
         shutil.copytree(src/folder,dest/folder,ignore=shutil.ignore_patterns('*.pdb'))
         if mac:(dest/folder/'spawn-helper').chmod(0o755)
     for file in app.rglob('*'):
-        file.chmod(0o755 if file.is_dir() or file.name=='spawn-helper' else 0o644)
+        file.chmod(0o755 if file.is_dir() or file.name in {'spawn-helper','cloudflared'} else 0o644)
     out=release/f'Uwa-{target}.zip'
     if mac:
         def sign(f):
@@ -89,6 +95,11 @@ with tempfile.TemporaryDirectory() as d:
         sign(bundle)
         subprocess.run(['codesign','--verify','--deep','--strict','--verbose=2',bundle],check=True)
         subprocess.run(['ditto','-c','-k','--keepParent',base,Path(d)/'out.zip'],check=True)
+    elif target=='win32-x64':
+        with zipfile.ZipFile(Path(d)/'out.zip','w',compression=zipfile.ZIP_DEFLATED,compresslevel=3) as archive:
+            for file in sorted(base.rglob('*')):
+                if file.is_file():
+                    archive.write(file,file.relative_to(d))
     else:
         subprocess.run(['zip','-qy1r',Path(d)/'out.zip','Uwa'],cwd=d,check=True)
     shutil.move(str(Path(d)/'out.zip'),out)

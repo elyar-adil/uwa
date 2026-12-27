@@ -80,6 +80,38 @@ body > aside {
   overflow: visible;
 }
 body.light > aside {background: var(--sidebar-bg)}
+body.applying-theme * {transition:none!important}
+#start .landing {width:min(552px,calc(100% - 48px))}
+#start .landing h1 {margin:18px 0 8px;font-weight:620;letter-spacing:-.03em;line-height:1.32}
+#start .landing .hint {font-size:14px;color:var(--muted)}
+.welcome-emblem {position:relative;isolation:isolate;display:grid;place-items:center;height:62px}
+.welcome-emblem::before {content:"";position:absolute;z-index:-1;width:178px;height:132px;
+  background:radial-gradient(ellipse closest-side,color-mix(in srgb,var(--link) 11%,transparent),transparent)}
+.welcome-emblem svg {width:52px;height:57px;stroke:none;color:var(--link)}
+.welcome-actions,.welcome-tools {display:flex;gap:9px;justify-content:center;align-items:center;flex-wrap:wrap}
+.welcome-actions {margin:23px 0 34px}
+.welcome-actions button {height:38px;gap:7px;padding-inline:16px;border-radius:11px;font-weight:560}
+.welcome-actions button.primary {background:var(--ink);color:var(--base)}
+.welcome-actions button.primary:hover {background:var(--subtle)}
+.welcome-actions button:not(.primary) {border:1px solid var(--edge)}
+#start #choices {gap:10px;margin:0}
+#start #choices button {padding:17px 14px;gap:4px 10px;grid-template-columns:32px minmax(0,1fr);font-size:14px;line-height:1.45;font-weight:560;
+  white-space:normal;border-radius:14px;background:var(--base);border-color:var(--line)}
+#start #choices button:hover {background:var(--panel);border-color:var(--edge)}
+#start #choices button svg {width:20px;height:20px;stroke-width:1.8;color:var(--link)}
+#start #choices button small {font-size:12px;color:var(--muted);font-weight:400}
+#start #recent:not(:empty) {margin:23px 0 10px}
+#start #recent > small {display:block;padding:3px 10px 6px}
+#start #recent button u {overflow:hidden;text-overflow:ellipsis}
+#start #recent button {width:100%}
+#start #scratch {margin:0}
+.welcome-tools {margin:15px 0}
+.welcome-tools button {color:var(--muted);font-size:12px;gap:6px}
+.welcome-tools button:hover {color:var(--ink)}
+.welcome-tools svg {width:14px;height:14px}
+#welcomeKey {border:1px solid var(--edge);font:11px system-ui;color:inherit;padding:1px 5px;border-radius:4px}
+#start button:focus-visible {outline:2px solid var(--focus-ring);outline-offset:2px}
+@media (max-width:720px) {#start #choices {grid-template-columns:1fr}}
 body.leftOff > aside {display: none}
 /* Persistent native-chrome accessory strip. It is positioned relative to the
  * window, rather than whichever pane happens to occupy the left edge.
@@ -102,6 +134,15 @@ body > header.window-chrome {
   user-select: none;
   -webkit-app-region: drag;
 }
+body:not(.leftOff) > header.window-chrome {width: var(--shell-side)}
+body > .window-chrome::after, main > header::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 1px;
+  background: var(--line);
+  pointer-events: none;
+}
 body > .window-chrome .wordmark {
   display: flex;
   flex: none;
@@ -110,11 +151,41 @@ body > .window-chrome .wordmark {
   gap: 5px;
   color: var(--ink);
   line-height: 1;
-  pointer-events: none;
+  position: relative;
+  height: 32px;
+  pointer-events: auto;
+  -webkit-app-region: drag;
+  isolation: isolate;
+}
+body > .window-chrome .wordmark::before {
+  content: ""; pointer-events: none;
+  position: absolute; inset: -4px -12px;
+  background: radial-gradient(ellipse closest-side at 30% 52%,color-mix(in srgb,var(--focus-ring) 26%, transparent), transparent);
+  opacity: 0; z-index: -1; transition: opacity .36s ease;
+}
+body > .window-chrome .wordmark:is(:hover,.illuminated)::before {opacity:1}
+body > .window-chrome .wordmark:is(:hover,.illuminated) svg {color:var(--link);filter: drop-shadow(0 0 4px color-mix(in srgb,var(--focus-ring) 55%,transparent))}
+body > .window-chrome .wordmark svg {transition:color .25s ease,filter .36s ease}
+@media (prefers-reduced-motion:no-preference) {
+  body > .window-chrome .wordmark:is(:hover,.illuminated) strong {
+    color:transparent;
+    background:linear-gradient(110deg,var(--ink) 34%,var(--link) 44%,var(--focus-ring) 49%,#ccfff1 51%,var(--link) 55%,var(--ink) 66%);
+    background-size:340% 100%;
+    background-clip:text;
+    animation:brand-light .8s cubic-bezier(.22,.64,.39,1) .05s both;
+  }
+  body > .window-chrome .wordmark:is(:hover,.illuminated) svg {animation:brand-pulse .8s ease-out}
+  @keyframes brand-light {from{background-position:100% 0}to{background-position:0 0}}
+  @keyframes brand-pulse {0%{color:var(--ink);filter:none}24%{color:var(--focus-ring);filter:drop-shadow(0 0 6px var(--focus-ring))}}
+}
+@media (forced-colors:active) {
+  body > .window-chrome .wordmark:is(:hover,.illuminated) strong {color:CanvasText;background:none}
 }
 body > .window-chrome .wordmark svg {width: 18px;height: 20px;display: block;stroke: none;flex-shrink: 0}
 body > .window-chrome .wordmark strong {font-size: 16px;font-weight: 650;letter-spacing: -.45px;line-height: 20px;white-space: nowrap}
 body > .window-chrome #collapse,
+main > header > #quickOpen,
+main > header > #openBrowser,
 main > header > #forward,
 main > header > #shell,
 main > header > #side {
@@ -129,6 +200,8 @@ main > header > #side {
   -webkit-app-region: no-drag;
 }
 body > .window-chrome #collapse:hover,
+main > header > #quickOpen:hover,
+main > header > #openBrowser:hover,
 main > header > #forward:hover,
 main > header > #shell:hover,
 main > header > #side:hover {background: var(--hover);color: var(--ink)}
@@ -295,9 +368,17 @@ body > aside #records {
   background: transparent;
 }
 #records .bot-card .contact .groupTile {color: var(--sidebar-action);background: var(--sidebar-action-bg)}
+#records .bot-card .contact .botAvatar {border-radius: 50%}
 #records .bot-card .contact .groupTile svg {width: 17px;height: 17px;stroke-width: 1.75;opacity: 1}
 #records .bot-card .contact .botAvatar .avatar {height: 32px;width: 32px;border-radius: 50%;flex: none}
-#records .bot-card .contact button.botAvatar:is(:hover,:focus-visible) {outline: 2px solid var(--focus-ring);outline-offset: 2px}
+#records .bot-card .contact button.botAvatar:is(:hover,:focus-visible) {
+  border-radius: 50%;
+  outline: none;
+  box-shadow: 0 0 0 2px var(--sidebar-bg), 0 0 0 4px var(--focus-ring);
+}
+@media (forced-colors: active) {
+  #records .bot-card .contact button.botAvatar:focus-visible {outline: 2px solid Highlight;outline-offset: 2px}
+}
 #records .bot-card .contact .card-identity {
   min-width: 0;
   display: flex;
@@ -461,13 +542,18 @@ body > aside #project-menu summary:hover {background: var(--sidebar-action-bg)}
 body > aside #project-menu summary svg {width: 15px;height: 15px;flex: 0 0 15px;color: var(--sidebar-action)}
 body > aside #project-menu summary svg:last-child {width: 12px;height: 12px;flex: 0 0 12px;margin-left: auto}
 body > aside #projectName {min-width: 0;overflow: hidden;text-overflow: ellipsis;white-space: nowrap}
-body > aside :is(#inbox,#settings) {width: 32px;height: 32px;flex: 0 0 32px;display: grid;place-items: center;position: relative;padding: 0;gap: 0;border-radius: 7px;color: var(--sidebar-action)}
-body > aside :is(#inbox,#settings):hover {background: var(--sidebar-action-bg);color: var(--ink)}
-body > aside :is(#inbox,#settings) svg {width: 17px;height: 17px;stroke-width: 1.85}
+body > aside :is(#inbox,#settings,#schedules) {width: 32px;height: 32px;flex: 0 0 32px;display: grid;place-items: center;position: relative;padding: 0;gap: 0;border-radius: 7px;color: var(--sidebar-action)}
+body > aside :is(#inbox,#settings,#schedules):hover {background: var(--sidebar-action-bg);color: var(--ink)}
+body > aside :is(#inbox,#settings,#schedules) svg {width: 17px;height: 17px;stroke-width: 1.85}
+body > aside #schedules:focus-visible {outline: 2px solid var(--focus-ring);outline-offset: 1px}
 body > aside #attention:not(:empty) {display: grid;place-items: center;position: absolute;top: 0;right: 0;min-width: 15px;height: 15px;padding: 0 3px;background: var(--sidebar-thread-selected);color: var(--sidebar-accent);border: 1px solid var(--sidebar-bg);border-radius: 5px;font: 650 9px/1 system-ui,sans-serif;font-variant-numeric: tabular-nums}
 body > aside #attention:empty {display: none}
+body > aside #attention:not(:empty) {font-size:11px;top:-2px;right:-3px;min-width:18px;height:18px;border-radius:10px;background:var(--highlight);color:var(--link)}
+@media (hover:hover) {
+  #records .card-threads .threadLine:not(:hover,:focus-within,.selected-thread) button.removeThread {opacity:.18}
+}
 /* Same titlebar baseline and button footprint on both sides of the window. */
-main > header {height: var(--shell-header);min-height: var(--shell-header);flex: 0 0 var(--shell-header);gap: 8px;padding-inline: 16px;border-bottom: 1px solid var(--line);background: var(--base)}
+main > header {position:relative;height: var(--shell-header);min-height: var(--shell-header);flex: 0 0 var(--shell-header);gap: 8px;padding-inline: 16px;border-bottom: 0;background: var(--base)}
 /* Keep the native draggable rectangle completely outside the sidebar
    button. Padding leaves it underneath the button on frameless Windows. */
 body.leftOff main > header {margin-left: var(--chrome-width);padding-left: 12px}
@@ -482,6 +568,8 @@ body.starting.leftOff main::before {display: block;flex: 0 0 var(--shell-header)
 body.overlay:not(.tauri).starting main::before {display: none}
 body.overlay:not(.tauri).starting main > header {display: flex;background: transparent;border: 0;padding: 0}
 body.overlay:not(.tauri).starting main > header > :is(#title,#location,#chatTools,button,b) {display: none}
+body.starting:not(.overlay) main::before {flex-basis:var(--shell-header);box-shadow:inset 0 -1px var(--line)}
+@media (min-width:981px) {body.overlay:not(.tauri) > article {margin-top:var(--shell-header)}}
 main > header > :is(#title,#location) {font-size: 13px;font-weight: 600;color: var(--subtle);gap: 5px;min-width: 0}
 main > header #chatTools button {padding: 5px 7px;gap: 5px;border-radius: 6px;color: var(--sidebar-action)}
 main > header #chatTools button:hover {color: var(--ink);background: var(--hover)}
@@ -489,6 +577,7 @@ main > header #chatTools button:hover {color: var(--ink);background: var(--hover
 main > header > #openTabs {min-height: 36px;gap: 4px;padding: 1px 0;align-items: center;flex: 0 1 auto;border: 0;background: transparent;scrollbar-width: none;min-width: 0;max-width: 100%}
 #openTabs .tabItem {height: 32px;border-radius: 7px;display: flex;align-items: center;min-width: 0;flex: 0 0 auto;max-width: 192px;gap: 1px;border: 1px solid transparent;padding: 0 3px 0 0;background: transparent}
 #openTabs .tabItem:hover {background: var(--hover)}
+#openTabs .tabItem {max-width:clamp(192px,19vw,295px)}
 #openTabs .tabItem.current {background: var(--tab-active);border-color: transparent}
 #openTabs .tabItem button.tab-open {flex: 1;min-width: 0;display: flex;align-items: center;gap: 8px;height: 30px;padding: 0 6px 0 9px;color: var(--tab-text);font-size: 13px;font-weight: 510;background: none}
 #openTabs .tabItem button.tab-open svg {width: 15px;height: 15px;flex: 0 0 15px;stroke-width: 1.75}
@@ -528,7 +617,11 @@ body > article > header button svg {width: 15px;height: 15px;stroke-width: 1.75}
 #board .lane .log .replyActions button:hover {background: var(--hover);color: var(--ink)}
 /* Keep the message surface and model/composer visual language coordinated;
    composer-specific layout and queue controls belong to their own module. */
-@media (max-width: 1100px) {body {--shell-side: 248px}}
+@media (max-width: 1100px) {
+  body {--shell-side: 248px}
+  body > aside .sidebar-footer {gap:2px;margin-inline:-3px}
+  body > aside #project-menu summary {gap:5px;padding-inline:7px}
+}
 @media (max-width: 680px) {body {--shell-side: min(258px, 86vw)}body > aside{width:var(--shell-side)}}
 @media (prefers-reduced-motion: reduce) {#records *,#openTabs *,body > .window-chrome *,.window-controls * {transition: none !important;animation: none !important}}
 
@@ -686,3 +779,17 @@ body > article > header button svg {width: 15px;height: 15px;stroke-width: 1.75}
 #openTabs .tabItem:is(.drop-before,.drop-after)::after {content:"";position:absolute;width:2px;inset-block:4px;background:var(--focus-ring);border-radius:2px;pointer-events:none;}
 #openTabs .tabItem.drop-before::after {left:-3px;}
 #openTabs .tabItem.drop-after::after {right:-3px;}
+#openTabs.closing-tabs::after {content:"";flex:0 0 100%;height:1px}
+#tab-menu {
+  position:fixed; inset:auto; margin:0; padding:5px; width:206px;
+  border:1px solid var(--line); border-radius:12px;
+  color:var(--ink); background:var(--menu); box-shadow:var(--popup-shadow);
+  -webkit-app-region:no-drag;
+}
+#tab-menu button {display:flex; width:100%; font-size:13px; font-weight:500; line-height:20px; gap:10px; padding:7px 10px; border-radius:7px}
+#tab-menu button svg {width:16px; height:16px; color:var(--subtle)}
+#tab-menu button small {margin-left:auto; color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums}
+#tab-menu button:enabled:is(:hover,:focus-visible) {background:var(--hover);outline:none}
+#tab-menu button:disabled {opacity:.45;cursor:default}
+#tab-menu button:last-child {margin-top:5px; position:relative}
+#tab-menu button:last-child::before {content:"";position:absolute;inset:-3px 5px auto;height:1px;background:var(--line)}

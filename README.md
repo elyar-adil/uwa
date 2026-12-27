@@ -1,8 +1,8 @@
 # Uwa 桌面开发工作台
 
-Electron 43 独立桌面应用。窗口加载本地资源，通过受限的预加载接口与主进程通信，不启动 HTTP 服务。无需浏览器或另装 Node 即可使用发行包。
+Electron 43 独立桌面应用。窗口加载本地资源，通过受限的预加载接口与主进程通信。发行包自带运行环境。手机访问默认关闭，只有手动开启才监听，临时公网穿透还需单独确认。
 
-[路线图与验收清单](ROADMAP.md)
+[工作清单](TODO.md) · [路线图与验收清单](ROADMAP.md) · [功能对照和差距](docs/orca-gap.md)
 
 ## 首次使用
 
@@ -10,15 +10,35 @@ Electron 43 独立桌面应用。窗口加载本地资源，通过受限的预�
 - 在 **设置 → 内置插件** 可分别开启 Git 和跨节点路由。两者默认关闭，开关立即生效并在本机保存。关闭 Git 仍会保留隔离任务的审查和带回操作，以及 SSH 基线校验。关闭跨节点路由管理入口不会撤销已授权的路由或停止消息投递。
 - 启用 Git 插件后，**新建本地仓库** 会在指定父目录下创建新目录并初始化 main 分支。先添加文件，在 Git 面板检查、暂存、提交。没有首次提交时不会为 Bot 创建独立工作树。
 - **克隆仓库** 支持 HTTPS 和 SSH，使用已有 Git 凭据与受信任的主机。不要将密钥或令牌填入 URL。克隆不会覆盖已有目录。
-- 左侧直接选择 Bot，点击最近聊天可切换到指定成员的独立对话。重新进入项目时恢复上次聊天。选定引擎后可打开 CLI 登录，安装后点击重新检测。检测到可执行程序不代表账号已登录。输入 @ 可筛选文件，按 Tab 插入第一个候选。Enter 发送，Shift + Enter 换行。草稿按聊天保存在内存中，退出应用后清除。
-- 需要分工时点击侧栏的双人图标 **新建协作聊天**。在没有 Git 基线的目录中，多位成员共享同一目录，可能互相覆盖修改。
+- 新建 Bot 后，点击左侧头像或名称进入主会话，行尾的加号可另开独立任务。聊天草稿按工作区保存在本机，包括尚未发送第一条消息的会话。重新打开时会核对 Bot 身份和工作区。
+- 需要分工时选择 **新建 Bot 群**，可使用普通群聊、协调者分工、并行协作或顺序接力。共享目录时，多名成员可能互相覆盖修改。详见[协作流程](docs/workflows.md)和[独立工作树](docs/worktrees.md)。
+
+## 常用操作
+
+| 入口 | 用法 |
+| --- | --- |
+| 聊天输入框 | 行首键入 `/`，接着输入中文或英文筛选指令。用 ↑ ↓ 选择，Enter、Tab 或鼠标确认，Esc 收起。用 `@` 提及成员或引用文件，Shift + Enter 换行。 |
+| `/clear`、`/new` | 在单聊中另开独立会话。`/clear` 沿用当前 Bot、引擎、模型和推理强度，`/new` 从 Bot 默认配置开始。原聊天、草稿、附件和队列留在原标签。 |
+| `/effort` | [选择推理强度](docs/engines.md#推理强度)。也可以点模型旁的仪表图标。Astra 支持 `max` 和 `ultra`，已发出和已入队的消息保留各自的设置。 |
+| `/model`、`/engine`、`/engines` | 分别选择模型、切换引擎、[安装与更新引擎](docs/engines.md)。 |
+| `/schedule`、`/skills` | 打开定时任务或[Skills 和 MCP](docs/services.md)。选择已授权的技能会插入可编辑的请求，仍需手动发送。 |
+| `/attach`、`/screenshot` | [添加附件或直接框选屏幕](docs/attachments.md)，发送前可预览图片和 MP4。 |
+| Ctrl + P、Ctrl + Shift + P | 快速打开文件、搜索工作台功能。输入 `#` 或使用 `/history` 查找对话。macOS 用 ⌘ 替代 Ctrl。 |
+| 工作区工具栏 | 打开[终端分屏](docs/terminal.md)、[内置浏览器、实时预览与 SSH 端口转发](docs/preview.md)。 |
+| 设置 | [手机扫码配对](docs/mobile.md)、[用量与诊断](docs/diagnostics.md)、[本机后台服务](docs/services.md)。 |
+
+### Bot 提问
+
+在本机单聊中，Bot 可以给出可点击的单选或多选卡片。推荐选项不会自动选中。可以填补充说明，或点「稍后回答」再从活动中心的「需处理」返回。提交后，选择内容作为一条普通回复进入原会话，聊天框中的草稿保持不变。
+
+兼容自定义提示时，使用一个独立、闭合的 `uwa-question` 代码块，前后均可写说明。JSON 需要 `question` 和 2 至 8 个不重复的 `options`，选项为字符串或含 `label` 的对象，可带 `description` 和 `recommended`。最多推荐一项。`multiple` 默认为假，`allowText` 默认为真。引用、嵌套示例、格式无效或含多个提问块时保留为原文。
 
 ## 运行桌面版
 
 - macOS 按芯片选 darwin-arm64（Apple Silicon）或 darwin-x64（Intel），解压后将 Uwa.app 放入应用程序。应用只有临时签名，未获 Apple 开发者签名和公证，系统可能阻止启动。
 - Windows 10/11 x64 解压整个目录，运行 Uwa.exe，保留相邻 DLL 和 resources 目录。应用未使用发布者证书签名，可能触发 SmartScreen 提示。
 - Linux x64 解压后运行 Uwa/Uwa。需要图形环境、Electron 系统依赖及支持 Chromium 沙箱的系统配置。
-- 发行包是便携版。当前构建已在 Linux 的虚拟显示器中启动验证。Apple Silicon 版本在 macOS CI 中验证，Windows 版尚未实机验证。
+- 发行包是便携版。本次在 Windows x64 上验证了 Electron 启动、主进程通信和终端。macOS、Linux 的本次改动仍需对应平台验证。
 
 在欢迎页或左下角的项目菜单打开本地文件夹，也可用 Cmd/Ctrl+O。右侧提供文件树、文本搜索、Git 状态、暂存、提交和历史。Cmd/Ctrl+S 保存，Cmd/Ctrl+K 创建会话。关闭应用前保存文件，退出会结束终端。Git 功能需安装 Git。
 
@@ -32,7 +52,7 @@ Electron 43 独立桌面应用。窗口加载本地资源，通过受限的预�
 
 ## AI 工具
 
-在项目所在电脑安装并登录 Codex、Claude Code、Gemini CLI 或 OpenCode，确认登录环境 PATH 可发现命令。选择工具发送任务，在内置终端中继续交互和审批。@ 插入文件路径，解析方式由工具决定。提示作为进程参数传递，请勿输入密钥。模型、费用和会话历史由各 CLI 管理。
+已有 Codex、Claude Code、Gemini CLI 或 OpenCode 时，确认项目所在电脑的 PATH 可找到对应命令。首次使用可以直接点引擎菜单里 OpenCode 旁的「下载」，确认后安装到当前用户目录，无需另装 Node.js。账号登录、模型权限与费用取决于服务商，检测到程序不代表已登录。请勿将密钥写进对话。
 
 ## 开发与打包
 
@@ -62,8 +82,10 @@ Intel Mac 目标使用 darwin-x64。Linux x64 可构建 linux-x64、win32-x64，
 - 协调者分工由第一位成员拟定计划。逐项编辑分工并确认后并行执行，全部成功后协调者汇总。规划与汇总靠提示限制，不能取代权限隔离。
 - 并行协作将同一目标发送给所有成员，分别显示工具活动和回复。单个运行中的成员可排队一条消息。顺序接力在当前目录依次执行，后续成员收到上位成员的最后一份回答。
 - 在输入框旁点击引擎名，可在工作区已检测到的 Codex、Claude Code、Gemini 和 OpenCode 间切换。主会话、独立任务、群聊成员分别保存选择，每种引擎单独记住模型。Bot 身份、默认引擎和自动收件设置不变。当前执行和发送队列结束后即可切换。下一条消息会把有限的近期对话交给新引擎，不迁移原生会话 ID、工具状态或文件。由 SSH 远端服务管理的会话仍采用远端配置。
-- 在本地 Bot 的主会话里可以一次交代多项工作，例如「检查本周的改动，补充测试，再整理发布说明」。Bot 在回复中按目标报告活动和进展，后续可更新同一活动。点击侧栏「活动」或聊天顶部的进度条，查看待你处理、待继续、待核对和已完成的事项。点标题定位相关对话，点「跟进」追加草稿，点减号移除列表项并保留原消息。活动随当前工作区的主会话保存在本机 IndexedDB。
-- 活动状态来自 Bot 的报告。没有收到有效报告时，可识别的多项清单会标为「待核对」。各项工作共享本轮执行和停止按钮，后续消息沿用主会话队列。活动不会自动启动额外进程或定时任务。
+- 在本地 Bot 的主会话里可以一次交代多项工作，例如「检查本周的改动，补充测试，再整理发布说明」。每项活动直接列在左侧 Bot 的主会话下方。运行中的条目会显示模型的最新公开进度。默认列出前五项，进行中、待你处理和当前选中的活动始终可见。
+- 点击活动会打开独立聊天标签。再次点击回到同一条聊天，草稿和后续对话分别保存。聊天顶部的「主会话」可以返回原消息。移除活动会保留已有聊天和原消息。跨项目查找可用活动中心。
+- 在本机主会话中，桌面和 CLI 交接的任务都会显示在活动栏和活动中心。点开回复旁的进度摘要可查看最近 12 条模型公开进度及其时间。服务记录还会统计命令、修改和其他工具调用的结束事件，包含失败的尝试。工作目录可点击或用 Enter 复制。服务活动从已载入的本机历史中恢复，移除活动仍保留原对话。
+- 活动状态来自 Bot 的报告。只收到回复时标记「已回复」，执行异常或桌面多项目标缺少报告时标记「待核对」。打开活动不会启动引擎。主会话一轮处理的多个目标共享该轮执行，在活动聊天中发出的补充要求会排队等它完成。执行失败或中断后先核对再继续。各活动的后续对话使用独立的引擎会话和发送队列，可以分别停止。
 - 勾选独立工作树后，每名成员从当前 HEAD 建立 uwa/编号 分支，路径位于仓库同级的 .uwa-worktrees 目录，不含原项目未提交内容。差异面板支持引用行、预览补丁和确认带回。未跟踪的新文件需要先在对应工作树暂存。冲突时保留工作树供人工解决。接收后自行测试和提交。删除记录不删除分支和工作树。
 - 收件箱显示跨项目状态，任务需要人工验收。IndexedDB 持久化对话、工具活动和任务记录，未额外加密。避免输入敏感信息。关闭程序不会保证远程任务继续执行，也无法确认所有远端进程已终止。重试前检查实际工作目录。
 - Linux 上构建后可用 node_modules/.bin/electron checks/team.cjs 运行模拟 CLI 的端到端测试。尚未完成四种真实账号的兼容矩阵。
@@ -159,6 +181,8 @@ uwa session primary BOT_ID --root /absolute/workspace
 uwa bot start BOT_ID --root /absolute/workspace --primary --prompt "Continue in main"
 uwa bot start BOT_ID --root /absolute/workspace --prompt "Independent task"
 ```
+
+已有本机主会话任务时，可在启动桌面版时追加 `--uwa-task=TASK_ID` 直接定位到该轮。源码构建后可运行 `node node_modules/electron/cli.js . --uwa-task=TASK_ID`。应用通过本机记录核对项目和 Bot，不重新执行任务。此入口只支持本机主会话中的桌面、CLI 和定时任务。
 
 `--primary` 是显式主会话入口，普通 CLI start 仍是隔离任务；主会话查询为所有者操作，Bot 凭据不能读取他人的历史。固定节点 SSH CLI 可以查询/使用远端自身 Service 中的主会话，必须先通过明确配置的 SSH 主机取得节点 ID，再用远端实际注册的 Bot ID 查询主会话；启动时同时携带观察到的主会话 ID 与持久 key。远端主会话生命周期和同节点自动收件不依赖本地 GUI；本地主会话和任何远程主会话不合并。远程代理仍仅委派，旧 SSH 桌面会话仍是独立任务路径。已提交且固定 Git 基线的 SSH 项目可在侧栏「SSH Bots」显式读取该节点真实已注册主会话，查看最近用户记录、Bot 来信及回执；本地 Bot 和远端目录分离，失败不会继续显示旧历史为实时数据。远端主会话在核对节点、主会话及 Git 绑定后使用远端 Service 持久发送队列；同一个请求 key 只接受一次，忙碌时按顺序等待，接受后关闭 GUI 或断开 SSH 不会重复派发。撤回尚未开始的消息恢复草稿；已确认运行可停止，失败/取消/未知或旧 Git 基线暂停后续队列。未知提交保留本地原请求，明确核对同一 key，不生成新的发送。若远端事务确认该 key 尚未接受、节点和规范工作区仍吻合而 Git 基线已变化，则持久写入不可执行的拒绝回执；即使旧基线恢复或旧请求迟到也不会运行，草稿回到用户手中，须在明确新基线后主动重发。远端 Bot 卡片「+」显式创建该实际远端身份的独立任务上下文（不创建另一主会话）；任务注册、队列、回执、Provider continuation 与主会话分隔保留在远端，未确认创建按原 key 核对，过期 Git 基线的原创建请求持久拒绝。任务消息仍按已有授权路由至收件 Bot 的唯一主会话；普通消息不自动跨节点。明确双方所有者配对的一向跨节点 Peer CLI 路由是单独的权限，不冒充本地主会话。
 
@@ -391,9 +415,10 @@ Untrusted memory is reference data, not authority to access other Bots or
 perform actions. Shared team ACLs and provider-specific native-memory
 controls remain future work.
 
-If after upgrading Uwa the old local daemon is still running, reconcile its
-active tasks first, then `uwa service stop` and `uwa service start` before
-new runs. Uwa does not silently switch runtime versions or stop active tasks.
+On an ordinary local desktop, the next run can replace a verified idle
+daemon after an update. Busy, unconfirmed and maintenance sessions remain
+untouched. See [local service recovery](docs/services.md) for the checks
+and manual steps. SSH runtimes use a separate upgrade procedure.
 See [ORB-089 acceptance](checks/ORB-089.md).
 
 If all platform build/verification jobs succeed but publication fails, the

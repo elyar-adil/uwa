@@ -1,0 +1,191 @@
+/* Keep settings, editors and consent dialogs on the desktop theme tokens. */
+.ext-settings, dialog.ext-dialog {
+  font-size: 13px;
+  color: var(--ink);
+}
+.ext-settings [hidden], .ext-dialog [hidden] { display:none !important; }
+.ext-settings :is(button,input,select), .ext-dialog :is(button,textarea,input) { min-width:0; }
+.ext-settings :focus-visible, .ext-dialog :focus-visible { outline:2px solid var(--focus-ring); outline-offset:2px; }
+.ext-settings button:disabled, .ext-dialog button:disabled { opacity:.5; cursor:default; }
+.ext-settings button.primary, .ext-dialog button.primary { background:var(--ink); color:var(--base); }
+.ext-settings button.primary:enabled:hover, .ext-dialog button.primary:enabled:hover { opacity:.88; }
+.ext-settings .ext-inline, .ext-dialog .ext-inline,
+.ext-scope, .ext-tabs, .ext-head, .ext-context, .ext-actions, .ext-entry, .ext-recent > div {
+  display:flex; align-items:center; gap:8px; min-width:0;
+}
+.ext-inline, .ext-head, .ext-entry { justify-content:space-between; }
+.ext-title h3, .ext-dialog h3 { margin:0; font-size:15px; font-weight:620; }
+.preferences .ext-title h3 { margin:0; }
+.ext-title button { padding:6px; }
+.ext-scope { margin:8px 0 16px; color:var(--subtle); }
+.ext-scope u { flex:1; }
+.preferences .ext-scope select { width:min(48%,182px); padding-block:7px; }
+.ext-tabs { padding:3px; background:var(--panel); border-radius:10px; gap:0; margin-right:auto; }
+.ext-tabs button { padding:6px 15px; justify-content:center; color:var(--muted); }
+.ext-tabs button[aria-pressed=true] {
+  background:var(--sidebar-thread-selected); box-shadow:var(--shadow); color:var(--ink); font-weight:590;
+}
+.ext-bar > button { padding:7px 10px; gap:5px; }
+.ext-caption { margin:12px 0 10px; line-height:1.65; color:var(--muted); font-size:12px; }
+.ext-settings .ext-search { font-size:13px; margin:4px 0; padding:8px 10px; }
+.ext-empty { display:grid; justify-items:center; gap:4px; padding:30px 6px 12px; text-align:center; }
+.ext-empty > svg { width:38px; height:38px; padding:9px; background:var(--panel); border-radius:12px; margin-bottom:5px; color:var(--subtle); }
+.ext-empty small { color:var(--muted); line-height:1.7; }
+.ext-entry { padding:3px 0; }
+.ext-entry + .ext-entry { border-top:1px solid var(--line); }
+.ext-inspect { flex:1; text-align:left; padding:10px 6px; margin-left:-6px; gap:11px; }
+.ext-inspect > svg { background:var(--panel); color:var(--subtle); width:32px; height:32px; padding:7px; border-radius:10px; }
+.ext-inspect > div { min-width:0; flex:1; }
+.ext-inspect :is(u,small) { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ext-inspect u { color:var(--ink); font-weight:550; }
+.ext-inspect small { margin-top:3px; font-size:12px; }
+.ext-switch { flex:none; width:34px; height:20px; padding:3px; border-radius:20px; }
+.ext-switch[aria-checked=false] { background:color-mix(in srgb,var(--muted) 50%,var(--base)); }
+.ext-switch[aria-checked=true] { background:#10856e; }
+.ext-switch::before { content:""; width:14px; height:14px; background:white; border-radius:50%; box-shadow:0 1px 2px #0002; }
+.ext-switch[aria-checked=true]::before { transform:translateX(14px); }
+.ext-hint { display:flex; align-items:flex-start; gap:7px; margin:14px 0; font-size:12px; line-height:1.65; color:var(--muted); }
+.ext-hint > svg { margin-top:2px; width:15px; height:15px; }
+.ext-output { color:var(--danger); line-height:1.55; font-size:13px; overflow-wrap:anywhere; }
+.ext-output:empty { display:none; }
+.ext-settings .ext-output { padding:6px 0; }
+
+dialog.ext-dialog {
+  width:min(600px,calc(100vw - 44px)); max-height:min(760px,calc(100dvh - 38px));
+  padding:0; border-radius:17px; overflow:hidden; background:var(--base);
+}
+dialog.ext-dialog[open] { display:flex; flex-direction:column; }
+.ext-dialog .ext-head { flex:none; padding:14px 20px 12px 24px; border-bottom:1px solid var(--line); }
+.ext-head h2 { font-size:16px; font-weight:630; margin:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.ext-head button { flex:none; margin-left:auto; }
+.ext-saved { display:flex; align-items:center; gap:4px; flex:none; color:var(--success); }
+.ext-saved svg { width:14px; height:14px; }
+.ext-saved.ext-neutral { color:var(--muted); }
+.ext-actions.ext-waiting { opacity:.5; }
+.ext-pane { overflow:auto; min-height:0; padding:18px 24px; overscroll-behavior:contain; scrollbar-width:thin; overflow-wrap:anywhere; }
+.ext-pane > :first-child { margin-top:0; }
+.ext-pane > :last-child { margin-bottom:0; }
+.ext-dialog .ext-output { padding:10px 14px; margin:0 24px 16px; border-radius:9px; background:color-mix(in srgb,var(--danger) 7%,var(--base)); max-height:90px; overflow:auto; }
+.ext-actions { justify-content:flex-end; flex:none; padding:13px 24px; border-top:1px solid var(--line); }
+.ext-actions:empty { display:none; }
+.ext-actions button { border-radius:9px; padding:8px 12px; gap:5px; }
+.ext-actions .ext-remove { margin-right:auto; color:var(--danger); }
+.ext-description { color:var(--subtle); line-height:1.65; margin-bottom:12px; }
+.ext-context { background:var(--panel); padding:10px 12px; border-radius:9px; margin:0 0 14px; }
+.ext-context > svg { color:var(--subtle); }
+.ext-context small { flex:none; }
+.ext-context u:first-of-type { font-weight:590; max-width:42%; }
+.ext-context .ext-path { margin-left:auto; flex:1; min-width:50px; font-size:12px; color:var(--muted); direction:rtl; text-align:right; user-select:text; }
+.ext-on, .ext-completed { color:var(--link); }
+.ext-failed { color:var(--danger); }
+.ext-unknown { color:var(--sidebar-review); }
+.ext-dialog .ext-field, .ext-dialog .ext-label { display:block; margin:14px 0 0; font-size:12px; color:var(--subtle); min-width:0; }
+.ext-dialog .ext-pane > .ext-field:first-child { margin-top:0; }
+.ext-field input, .ext-field textarea {
+  display:block; width:100%; margin:6px 0 0; padding:9px 11px; border-radius:9px;
+  font-size:13px; background:var(--base); color:var(--ink); border:1px solid var(--edge);
+}
+.ext-field .ext-code, .ext-pane :is(pre,code) { font:12px/1.65 "Cascadia Mono",Consolas,monospace; }
+.ext-pane pre { padding:12px; border-radius:9px; white-space:pre-wrap; overflow:auto; background:var(--panel); user-select:text; }
+.ext-field textarea { min-height:48px; resize:none; scrollbar-width:thin; }
+.ext-field input[type=number] { appearance:textfield; font-variant-numeric:tabular-nums; }
+.ext-field input[type=number]::-webkit-inner-spin-button,
+.ext-field input[type=number]::-webkit-outer-spin-button { -webkit-appearance:none; margin:0; }
+.ext-field input:focus-visible, .ext-field textarea:focus-visible, .ext-settings .ext-search:focus-visible {
+  outline:none; border-color:var(--focus-ring);
+  box-shadow:0 0 0 3px color-mix(in srgb,var(--focus-ring) 12%,transparent);
+}
+.ext-dialog .ext-field [aria-invalid=true] {
+  border-color:var(--danger); box-shadow:0 0 0 3px color-mix(in srgb,var(--danger) 9%,transparent);
+}
+.ext-split { display:grid; grid-template-columns:minmax(0,1fr) 112px; gap:12px; }
+.ext-dialog .ext-inline { margin-top:10px; }
+.ext-markdown { line-height:1.75; color:var(--subtle); margin:10px 0; user-select:text; }
+.ext-preview .ext-markdown { border:1px solid var(--line); border-radius:9px; margin:6px 0 0; padding:12px; min-height:110px; }
+.ext-markdown :is(h1,h2,h3,h4,h5,h6) { color:var(--ink); font-size:15px; margin:18px 0 6px; }
+.ext-markdown p { margin:8px 0; }
+.ext-markdown :is(ul,ol) { padding-left:22px; margin:8px 0; }
+.ext-markdown blockquote { margin:0; border-left:3px solid var(--edge); padding-left:12px; }
+.ext-markdown table { display:block; max-width:100%; overflow-x:auto; border-collapse:collapse; }
+.ext-markdown :is(th,td) { padding:4px 8px; border:1px solid var(--edge); }
+.ext-markdown > :first-child { margin-top:0; }
+.ext-markdown > :last-child { margin-bottom:0; }
+.ext-dialog .ext-inline .ext-field { display:flex; align-items:center; margin:0; font-size:0; max-width:50%; }
+.ext-dialog .ext-inline input { margin:0; padding:6px 9px; }
+.ext-tools { margin-top:3px; }
+.ext-tool { padding:10px 0; }
+.ext-tool + .ext-tool { border-top:1px solid var(--line); }
+.ext-tool label { display:grid; grid-template-columns:16px minmax(0,1fr); align-items:start; gap:10px; margin:0; color:var(--ink); cursor:pointer; }
+.ext-tool label:has(:disabled) { cursor:default; }
+.ext-tool input, .ext-tool label > svg { grid-column:1; grid-row:1; width:16px; height:16px; margin:2px 0 0; padding:0; }
+.ext-tool input {
+  appearance:none; display:block; cursor:inherit; border-radius:5px; border:1px solid color-mix(in srgb,var(--muted) 45%,var(--edge));
+  background:var(--base); box-shadow:0 1px 2px #00000005;
+}
+.ext-tool label:hover input:enabled, .ext-tool input:checked { border-color:var(--link); }
+.ext-tool input:checked { background:var(--link); }
+.ext-tool input:disabled { opacity:.5; }
+.ext-tool label > svg { color:var(--base); padding:1px; stroke-width:3; opacity:0; pointer-events:none; }
+.ext-tool input:checked + svg { opacity:1; }
+.ext-tool code { font-weight:600; line-height:20px; }
+.ext-tool small { display:block; white-space:pre-wrap; margin:2px 0; line-height:1.55; overflow-wrap:anywhere; }
+.ext-tool details { margin-left:26px; }
+.ext-dialog summary {
+  display:flex; gap:4px; align-items:center; width:fit-content; cursor:pointer; list-style:none; user-select:none;
+  color:var(--muted); font-size:12px; line-height:20px; border-radius:5px; padding:1px 4px; margin-left:-5px;
+}
+.ext-dialog summary:hover { color:var(--ink); background:var(--hover); }
+.ext-dialog summary::-webkit-details-marker { display:none; }
+.ext-dialog summary > svg { width:14px; height:14px; }
+.ext-dialog details[open] > summary > svg { transform:rotate(90deg); }
+.ext-tool pre { margin:6px 0 2px; max-height:220px; scrollbar-width:thin; }
+.ext-recent { padding-top:12px; border-top:1px solid var(--line); margin-top:10px; }
+.ext-recent > div { margin-top:8px; }
+.ext-recent u { flex:1; }
+.ext-dialog .ext-activity:empty { display:none; }
+.ext-progress {
+  display:flex; align-items:center; gap:8px; color:var(--subtle); background:var(--panel); border-radius:9px;
+  margin:0 24px 16px; padding:6px 8px 6px 13px;
+}
+.ext-progress > svg { color:var(--link); }
+.ext-progress button { margin-left:auto; }
+.ext-import { width:100%; padding:12px; gap:12px; border-radius:10px; text-align:left; }
+.ext-import > div { min-width:0; flex:1; }
+.ext-import > svg:first-child { width:34px; height:34px; border-radius:9px; padding:8px; color:var(--subtle); background:var(--panel); }
+.ext-import > svg:last-child { color:var(--muted); }
+.ext-import u { display:block; font-weight:590; line-height:1.6; }
+.ext-import small { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; line-height:1.6; margin-top:3px; }
+.ext-dialog .ext-import:disabled { opacity:1; color:var(--muted); }
+.ext-import:disabled small { white-space:normal; }
+.ext-import:disabled > svg { opacity:.65; }
+.ext-zero { display:block; padding:13px 0; }
+@keyframes ext-rotate { to { transform:rotate(1turn); } }
+@media (prefers-reduced-motion:no-preference) {
+  .ext-progress > svg { animation:ext-rotate 1s linear infinite; }
+  .ext-switch::before { transition:transform .14s ease; }
+  .ext-dialog summary > svg { transition:transform .13s ease; }
+}
+@media (max-width: 570px) {
+  .preferences nav button[aria-controls="extension-settings"] { font-size:12px; }
+  .ext-actions { padding:10px 12px; flex-wrap:wrap; gap:4px; }
+  .ext-actions button { padding-inline:8px; }
+  .ext-dialog .ext-head { padding:10px 16px; }
+  .ext-pane { padding:15px 16px; }
+  .ext-context { flex-wrap:wrap; gap:4px 8px; }
+  .ext-context u:first-of-type { max-width:60%; }
+  .ext-context .ext-path { flex-basis:100%; margin-left:24px; text-align:left; }
+  .ext-dialog .ext-output, .ext-progress { margin:0 16px 12px; }
+  .ext-tabs button { padding-inline:10px; }
+  .ext-bar > button { padding-inline:7px; }
+}
+@media (max-width: 415px) {
+  .ext-actions button svg, .ext-bar > button svg { display:none; }
+  .ext-actions button { font-size:12px; padding:7px 6px; }
+}
+@media (forced-colors:active) {
+  .ext-switch { border:1px solid ButtonText; }
+  .ext-switch::before { background:ButtonText; }
+  .ext-tool input { appearance:auto; }
+  .ext-tool label > svg { display:none; }
+  .ext-dialog .ext-field :focus-visible, .ext-settings .ext-search:focus-visible { outline:2px solid Highlight; }
+}

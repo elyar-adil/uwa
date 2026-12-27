@@ -77,6 +77,16 @@ def build(output, release_data=None, *, require_public=False):
     for asset in ('styles.css', 'site.js', 'orbit.js', 'flight.webp', 'stage.webp'):
         shutil.copyfile(ROOT / asset, output / asset)
     shutil.copyfile(ROOT.parent / 'app-icon.svg', output / 'app-icon.svg')
+    # Pages is a scanner only. The phone client and authenticated API are
+    # served from the user's own HTTPS origin. Never copy private settings,
+    # connector executables, desktop code or build helpers to the public site.
+    source = ROOT.parent / 'mobile'
+    launcher = output / 'mobile'
+    (launcher / 'vendor').mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source / 'launch.html', launcher / 'index.html')
+    for asset in ('phone.css', 'connect.js', 'manifest.webmanifest', 'icon-180.png',
+                  'icon-192.png', 'icon-512.png', 'vendor/jsQR.js', 'vendor/jsQR-LICENSE.txt'):
+        shutil.copyfile(source / asset, launcher / asset)
     (output / '.nojekyll').touch()
     print(f'Built Uwa Pages with {selected["release_tag"]}')
 

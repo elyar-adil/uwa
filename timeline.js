@@ -1,4 +1,5 @@
 import "./timeline.css";
+import {trackReadingBottom} from "./reading-position.js";
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const reduced = matchMedia("(prefers-reduced-motion: reduce)");
 function part(parent, name) {
@@ -97,8 +98,18 @@ function timeline(host) {
       height < 20 ||
       bounds.right > pane.right + 1 ||
       bounds.right < pane.left + 40;
+    // A lane can be outside the horizontal viewport while its reply grows.
+    // Only the navigation rail is hidden. Preserve that lane's own reading
+    // position and follow output only when it was already at the bottom.
+    if (
+      keepBottom &&
+      pinned &&
+      !drag &&
+      (oldTotal !== total || oldView !== viewport)
+    )
+      chat.scrollTop = maxScroll();
     if (rail.hidden) {
-      pinned = !maxScroll();
+      pinned = trackReadingBottom(chat,chat.scrollTop,maxScroll());
       if (hover || drag) {
         drag = false;
         leave();
@@ -114,13 +125,6 @@ function timeline(host) {
       Math.min(500, Math.max(0, bounds.right - parent.left - 65)) + "px";
     const h = Math.min(300, height - 10);
     preview.style.height = h + "px";
-    if (
-      keepBottom &&
-      pinned &&
-      !drag &&
-      (oldTotal !== total || oldView !== viewport)
-    )
-      chat.scrollTop = maxScroll();
     let turns = [...chat.querySelectorAll(":scope > .msg.user")];
     if (!turns.length) turns = [...chat.querySelectorAll(":scope > .msg")];
     if (!turns.length) turns = [chat];
@@ -169,7 +173,7 @@ function timeline(host) {
   function sync() {
     if (!total) return;
     const a = clamp(chat.scrollTop, 0, maxScroll());
-    pinned = maxScroll() - a < 55;
+    pinned = trackReadingBottom(chat,a,maxScroll());
     thumb.style.transform = "translateY(" + (a * height) / total + "px)";
     rail.setAttribute(
       "aria-valuenow",
@@ -364,7 +368,7 @@ function timeline(host) {
     chat?.closest(".lanes")?.removeEventListener("scroll", reposition);
   }
   function reposition() {
-    measure(false);
+    measure(true);
   }
   return {
     attach(log) {

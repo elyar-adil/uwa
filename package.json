@@ -3,10 +3,10 @@
   "version": "1.5.3",
   "description": "",
   "scripts": {
-    "test": "node --test test.js checks/service.test.cjs checks/daemon-recovery.test.cjs checks/remote-daemon.test.cjs checks/memory.test.cjs checks/server-channel.test.cjs checks/server-matching-client.test.js checks/inactive-transfer-storage.test.cjs checks/enrolled-transfer-local.test.cjs",
+    "test": "node --test --test-concurrency=4 test.js \"checks/*.test.js\" \"checks/*.test.cjs\"",
     "build": "vite build --base=./",
     "start": "npm run build && electron .",
-    "package": "python3 package.py",
+    "package": "python package.py",
     "package:tauri": "python checks/stage-tauri.py && tauri build"
   },
   "keywords": [],
@@ -17,6 +17,7 @@
     "@tauri-apps/api": "^2.13.0",
     "@vscode/markdown-it-katex": "^1.1.2",
     "@xterm/addon-fit": "^0.11.0",
+    "@xterm/addon-search": "^0.16.0",
     "@xterm/xterm": "^6.0.0",
     "ace-builds": "^1.45.2",
     "highlight.js": "^11.13.0",
@@ -25,7 +26,9 @@
     "markdown-it": "^14.3.4",
     "node-pty": "^1.1.0",
     "prettier": "^3.10.3",
-    "vite": "^8.4.4"
+    "qrcode": "^1.5.4",
+    "vite": "^8.4.4",
+    "yaml": "^2.9.1"
   },
   "main": "main.cjs",
   "productName": "Uwa",

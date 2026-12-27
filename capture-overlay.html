@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'; frame-src 'none'">
+  <title>Uwa · 截取屏幕</title>
+  <link rel="stylesheet" href="capture-overlay.css">
+  <script src="capture-overlay.js" defer></script>
+</head>
+<body>
+  <main id="stage" tabindex="-1" aria-label="拖动框选，方向键移动选区，Enter 确认，Esc 取消">
+    <canvas id="screen" aria-hidden="true"></canvas>
+    <div id="shade"></div>
+    <div id="selection" hidden>
+      <i data-handle="n"></i><i data-handle="e"></i><i data-handle="s"></i><i data-handle="w"></i>
+      <i data-handle="nw"></i><i data-handle="ne"></i><i data-handle="sw"></i><i data-handle="se"></i>
+    </div>
+    <output id="dimensions" hidden></output>
+    <div id="hint">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4H5a1 1 0 0 0-1 1v3m12-4h3a1 1 0 0 1 1 1v3m0 8v3a1 1 0 0 1-1 1h-3m-8 0H5a1 1 0 0 1-1-1v-3M9 12h6m-3-3v6"/></svg>
+      <strong>拖动框选</strong><span></span>
+      <kbd id="all-key">Ctrl A</kbd>全屏
+      <kbd>Esc</kbd>取消
+    </div>
+  </main>
+  <div id="loupe" hidden aria-hidden="true">
+    <canvas id="zoom" width="135" height="81"></canvas>
+    <div id="color-line"><i id="color"></i><code id="hex"></code><small id="coords"></small></div>
+  </div>
+  <div id="tools" hidden role="toolbar" aria-label="截图操作">
+    <button id="all" type="button" title="选择整个屏幕" aria-label="选择整个屏幕">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3m0 8v3a2 2 0 0 1-2 2h-3m-8 0H5a2 2 0 0 1-2-2v-3"/><rect x="7" y="7" width="10" height="10" rx="1.5"/></svg>
+    </button>
+    <button id="reset" type="button" title="重新框选" aria-label="重新框选">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2.3 7M3 4v7h7"/></svg>
+    </button>
+    <span></span>
+    <button id="cancel" type="button" title="取消截图 (Esc)" aria-label="取消截图">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+    </button>
+    <button id="confirm" type="button" title="添加到当前草稿 (Enter)" aria-label="添加截图">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 12 5 5L20 6"/></svg>完成
+    </button>
+  </div>
+</body>
+</html>

@@ -1,4 +1,9 @@
 /* Chat controls share one keyboard and pointer path in every conversation. */
+#records .more-threads,.log button.history-earlier {color:var(--muted);font-size:12px;gap:6px}
+#records .more-threads {margin-left:34px;padding:6px 9px}
+#records .more-threads svg,.log button.history-earlier svg {width:14px;height:14px}
+.log button.history-earlier {margin:4px auto 14px;flex:none;border:1px solid var(--line);border-radius:20px;padding:7px 13px}
+#records .more-threads:hover,.log button.history-earlier:hover {color:var(--ink)}
 #team:has(.focused, .soloArea) {padding-bottom: 18px}
 #team:has(.focused, .soloArea) #compose {
   padding: 14px 14px 12px;
@@ -72,7 +77,7 @@ dialog.harness-menu {padding: 8px; width: max-content; min-width: 245px}
 .harness-menu button {font-size: 13px}
 .harness-menu button[aria-pressed=true] {background: var(--tab-active); color: var(--link)}
 .harness-menu button:disabled {opacity: .6; cursor: default}
-#modelBar select:focus-visible,.activity-panel button:focus-visible,#board button:focus-visible,.harness-menu button:focus-visible {
+#modelBar select:focus-visible,#records .bot-activities button:focus-visible,#board button:focus-visible,.harness-menu button:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
 }
@@ -94,11 +99,38 @@ dialog.harness-menu {padding: 8px; width: max-content; min-width: 245px}
 .chat-intro .row {justify-content: center; flex-wrap: wrap}
 #board .chat-intro button {padding: 9px 15px; box-shadow: var(--shadow); border-radius: 12px; font-size: 13px}
 .chat-intro button svg {color: var(--link)}
-#records .card-threads button.bot-activities {width: 100%; padding: 7px 10px; gap: 6px; font-size: 13px}
-#records .card-threads button.bot-activities :is(u,small) {color: var(--subtle); font-size: 13px; margin: 0}
-#records .card-threads button.bot-activities small {font-size: 11px;color: var(--muted)}
-#records .card-threads button.bot-activities svg {width: 13px; height: 13px}
-#records .card-threads button.bot-activities.waiting small,.activity-bar .needs-input {color: var(--sidebar-review)}
+.activity-bar .needs-input {color: var(--sidebar-review)}
+#records .bot-activities {display: grid; grid-template-columns: minmax(0,1fr); gap: 2px; margin: 2px 0 5px}
+#records .activity-label {gap: 6px; padding: 4px 10px 1px; color: var(--sidebar-dim); font-size: 11px; font-weight: 570}
+#records .activity-label small {margin: 0; color: inherit; font-size: 11px; font-variant-numeric: tabular-nums}
+#records .activity-thread {position: relative; min-width: 0; border-radius: 7px; gap: 0; color: var(--subtle)}
+#records .activity-thread:is(:hover,:focus-within) {background: var(--sidebar-action-bg)}
+#records .activity-thread.selected-thread {color: var(--ink); background: var(--sidebar-thread-selected); box-shadow: var(--shadow)}
+#records .bot-activities button.activity-open {
+  display: grid; grid-template-columns: 13px minmax(0,1fr) auto; align-items: center;
+  gap: 1px 7px; width: 100%; min-width: 0; min-height: 32px; text-align: left;
+  background: transparent; padding: 7px 9px 7px 10px; margin: 0; color: inherit; border-radius: inherit;
+}
+#records .activity-open :is(u,small) {min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: inherit; margin: 0}
+#records .activity-open u {font-size: 13px; line-height: 18px; font-weight: 490}
+#records .selected-thread .activity-open u {font-weight: 600}
+#records .activity-open svg {width: 13px; height: 13px; color: var(--sidebar-dim)}
+#records .activity-open small {font-size: 11px; line-height: 16px; color: var(--sidebar-dim)}
+#records .activity-open .activity-preview {grid-column: 2/-1; font-size: 11.5px}
+#records .activity-thread[data-state=running] .activity-state {color: var(--sidebar-run)}
+#records .activity-thread[data-state=done] svg {color: var(--success)}
+#records .activity-thread:is([data-state=waiting],[data-state=review]) :is(.activity-state,.activity-open svg) {color: var(--sidebar-review)}
+#records .bot-activities .activity-action {
+  position: absolute; right: 4px; top: 4px; width: 24px; height: 24px; display: grid; place-items: center;
+  margin: 0; padding: 0; opacity: 0; color: var(--sidebar-action); border-radius: 5px; pointer-events: none;
+}
+#records .bot-activities .activity-action u {display: none}
+#records .bot-activities .activity-action svg {width: 13px; height: 13px; color: inherit}
+#records .activity-thread:is(:hover,:focus-within) .activity-action {opacity: 1; pointer-events: auto}
+#records .activity-thread:has(.activity-action):is(:hover,:focus-within) .activity-state {opacity: 0}
+#records .bot-activities .activity-action:is(:hover,:focus-visible) {color: var(--danger); background: var(--sidebar-action-bg)}
+#records .bot-activities .more-activities {margin: 0; padding: 5px 10px; gap: 7px; color: var(--muted); font-size: 12px}
+#records .more-activities svg {width: 13px; height: 13px}
 #board .activity-bar {
   width: min(780px, calc(100% - 2 * var(--chat-inset)));
   flex: none;
@@ -116,32 +148,91 @@ dialog.harness-menu {padding: 8px; width: max-content; min-width: 245px}
   background: conic-gradient(var(--link) var(--progress), var(--edge) 0);
   mask: radial-gradient(closest-side, transparent 65%, black 72%);
 }
-.activity-bar span {display: block; overflow: hidden; text-overflow: ellipsis; color: var(--muted); margin-left: 6px}
+.activity-bar .activity-current {display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); margin-left: 6px}
+.activity-bar .processing-spinner {flex-basis: 15px; height: 15px}
+.activity-bar :is(u,small) {flex: none; white-space: nowrap}
+.activity-bar > b {min-width: 0}
+.activity-bar:has(.processing-spinner) .activity-current {color: var(--ink)}
 .activity-bar u {font-weight: 620}
-dialog.activity-panel {width: min(520px, 92vw); padding: 0; border-radius: 18px; background: var(--base); border: 1px solid var(--edge)}
-.activity-panel::backdrop {background: var(--scrim)}
-.activity-panel > .row {padding: 18px 20px; border-bottom: 1px solid var(--line); gap: 12px}
-.activity-panel h2 {font-size: 17px; overflow-wrap: anywhere}
-.activity-list {padding: 4px 22px 20px; max-height: 64vh; overflow: auto; overscroll-behavior: contain}
-.activity-list > small {display: block; padding: 18px 0}
-.activity-heading {margin: 18px 0 6px; color: var(--link)}
-.activity-heading strong {font-size: 13px; letter-spacing: 0}
-.activity-heading small {color: inherit}
-.activity-list [data-state=done] .activity-heading {color: var(--success)}
-.activity-list :is([data-state=waiting],[data-state=review]) .activity-heading {color: var(--sidebar-review)}
-.activity-item {padding-block: 12px; gap: 4px; border-bottom: 1px solid var(--line)}
-.activity-item:last-child {border: none}
-.activity-item > div {flex: 1; min-width: 0; overflow-wrap: anywhere; line-height: 1.55; font-weight: 560}
-.activity-item small {display: block; margin-top: 4px; font-size: 13px; font-weight: 400; color: var(--muted)}
-.activity-item button {font-size: 12px; gap: 5px; padding: 7px}
-.activity-item > button:first-of-type {color: var(--link); background: var(--tab-active)}
-.activity-item button.activity-source {text-align: left; white-space: normal; font: inherit; color: inherit; padding: 0}
-.activity-source u {white-space: normal; overflow-wrap: anywhere}
-.activity-source svg {color: var(--muted); width: 13px; height: 13px}
-.activity-item button.activity-source:hover {background: none; color: var(--link)}
-.activity-list .processing-status {margin-top: 14px}
+#board .activity-context {
+  width: min(780px,calc(100% - 2 * var(--chat-inset))); margin: 0 auto; padding: 3px 0 10px;
+  border-bottom: 1px solid var(--line); flex: none; min-width: 0; gap: 6px; font-size: 13px;
+}
+#board .activity-context button {gap: 6px; padding: 5px 7px; border-radius: 7px; flex: none; color: var(--muted)}
+#board .activity-context button:hover {color: var(--link); background: var(--hover)}
+#board .activity-context svg {width: 14px; height: 14px; color: var(--muted); flex: none}
+#board .activity-context strong {font-size: 14px; line-height: 20px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis}
+#board .activity-context small {white-space: nowrap; color: var(--muted); padding-right: 6px}
+#board .activity-context small:is([data-state=waiting],[data-state=review]) {color: var(--sidebar-review)}
+#board .activity-context small:is([data-state=done],[data-state=running]) {color: var(--success)}
+#board .activity-origin .reply-author small {font-weight: 400; font-size: 11px; color: var(--muted)}
+.progress-trail {
+  margin: 6px 0 10px; color: var(--muted); font-size: 12px; font-weight: 450; line-height: 1.6;
+  white-space: normal; overflow-wrap: anywhere; min-width: 0;
+}
+.progress-trail .trail-heading,.progress-trail .trail-warning {
+  display: flex; align-items: center; width: fit-content; gap: 7px; padding: 3px 0; color: inherit;
+  font-size: 12px; line-height: 1.55; font-weight: 500;
+}
+.progress-trail .trail-warning {color: var(--sidebar-review)}
+.progress-trail svg {flex: none; width: 14px; height: 14px}
+.progress-trail summary {cursor: pointer; list-style: none; border-radius: 3px}
+.progress-trail summary:hover {color: var(--link)}
+.progress-trail summary:focus-visible {outline: 2px solid var(--focus-ring); outline-offset: 2px}
+.progress-trail details[open] summary svg:last-child {transform: rotate(180deg)}
+.progress-trail ol {list-style: none; padding: 0; margin: 7px 0 2px 4px}
+.progress-trail ol li {
+  margin: 0; padding: 0 0 12px 16px; display: grid; grid-template-columns: auto 1fr;
+  align-items: baseline; column-gap: 10px; position: relative; color: var(--ink); font-size: 13px;
+}
+.progress-trail li:not(:last-child)::before {
+  content: ""; position: absolute; left: 2px; top: 10px; bottom: -10px; width: 1px; background: var(--edge)
+}
+.progress-trail li::after {
+  content: ""; position: absolute; left: 0; top: 8px; width: 5px; height: 5px;
+  border-radius: 50%; background: var(--muted); box-shadow: 0 0 0 3px var(--base)
+}
+.progress-trail li:last-child {padding-bottom: 2px}
+.progress-trail li:last-child::after {background: var(--link)}
+.progress-trail li time {color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums}
+
+.run-progress .progress-trail {margin: 4px 0 0 23px}
+.run-progress {
+  display: block;
+  position: static;
+  flex: none;
+  margin: 8px 0 16px;
+  min-width: 0;
+  white-space: normal;
+  line-height: 1.55;
+  font-size: 12px;
+  color: var(--muted);
+}
+.run-progress .processing-status {margin: 0; gap: 9px; flex-wrap: wrap; align-items: baseline}
+.run-progress .processing-spinner {align-self: center; width: 14px; height: 14px; flex-basis: 14px}
+.run-progress .processing-status small {font-size: 14px; color: var(--ink); max-width: 100%; overflow-wrap: anywhere}
+.run-clock {font-variant-numeric: tabular-nums; letter-spacing: .02em}
+.run-meta {color: var(--subtle); flex-wrap: wrap; gap: 4px 14px; margin: 3px 0 0 23px}
+.run-meta > :is(span,button) {
+  max-width: 100%; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  font-size: 12px; user-select: text;
+}
+.run-meta .run-location {
+  display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%;
+  padding: 0; border: 0; background: none; color: inherit; text-align: left; cursor: pointer;
+  direction: ltr; unicode-bidi: isolate;
+}
+.run-meta .run-location:hover {color: var(--link)}
+.run-meta .run-location:focus-visible {outline: 2px solid var(--focus-ring); outline-offset: 2px; border-radius: 4px}
+.run-meta .run-location-path {direction: ltr; unicode-bidi: isolate; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap}
+.run-meta .run-location svg:last-child {flex: none; width: 12px; height: 12px; opacity: .7; margin-right: 0}
+.run-meta .run-location.copied {color: var(--success)}
+.run-meta .run-location.copy-failed {color: var(--danger)}
+.run-meta .run-location[data-copy-state=copied] svg:last-child {color: var(--success)}
+.run-meta .run-location[data-copy-state=failed] svg:last-child {color: var(--danger)}
+.run-meta svg {width: 13px; height: 13px; vertical-align: -2px; margin-right: 5px}
+.run-meta .run-location svg:first-child {margin-top: 3px}
 #board .msg.user:focus {outline: 2px solid var(--focus-ring); outline-offset: 2px}
-.activity-item button:hover {background: var(--hover)}
 
 #compose .interrupted-task {
   flex-wrap: wrap;
@@ -190,3 +281,21 @@ dialog.activity-panel {width: min(520px, 92vw); padding: 0; border-radius: 18px;
 #board .bot-proposal .primary:disabled {color: var(--link);background: var(--highlight);opacity: 1}
 #board .bot-proposal .proposal-model {color: var(--sidebar-accent);font-size: 13px}
 #board .bot-proposal .primary {justify-self: stretch; justify-content: center; border-radius: 10px; padding: 9px 14px; margin-top: 4px}
+#board .room-bar {flex:none;min-width:0;justify-content:space-between;gap:10px;padding:2px 4px 8px}
+#board .room-bar > button {flex:none;color:var(--muted);padding:7px}
+#board .room-bar .roomMembers {flex:1;min-width:0;scrollbar-width:thin}
+#board .roomMembers button {padding:5px 9px 5px 6px;border-radius:18px;background:transparent;max-width:220px}
+#board .roomMembers button:hover {background:var(--hover)}
+#board .roomMembers button u {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+#board .roomMembers button small {color:var(--link);font-size:11px;flex:none}
+#board .roomMembers .avatar {border-radius:50%;flex:none}
+#roomLog .room-faces {gap:0;margin:0 auto 24px;justify-content:center}
+#roomLog .room-faces .avatar {width:56px;height:56px;border-radius:50%;margin:0 -5px;box-shadow:0 0 0 3px var(--base)}
+.room-intro h2 {max-width:420px;margin-inline:auto}
+#modelBar .member-config {display:flex;align-items:center;gap:3px;color:var(--muted);font-size:12px;flex:none;max-width:min(180px,44%)}
+#modelBar .member-config select {min-width:0;max-width:128px;font-size:13px;color:var(--subtle);text-overflow:ellipsis}
+#fields .room-config {display:grid;gap:10px;min-width:0}
+#fields .room-config label {margin-top:6px}
+#fields .room-config .chosenBots {gap:6px}
+#fields .room-config .chosenBots button {max-width:100%}
+#fields .room-config .chosenBots u {overflow:hidden;text-overflow:ellipsis}

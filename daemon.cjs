@@ -3,7 +3,7 @@ const net = require("node:net");
 const fs = require("node:fs");
 const path = require("node:path");
 const { randomBytes, timingSafeEqual } = require("node:crypto");
-const { service, trackedRun, serviceDir, withDaemonStartup } = require("./service.cjs");
+const { service, trackedRun, serviceDir, withDaemonStartup, allowDaemonRefresh, nextDaemonWork } = require("./service.cjs");
 const { runBot } = require("./bots.cjs");
 const dir = serviceDir(),
   descriptor = path.join(dir, "daemon.json"),
@@ -19,11 +19,15 @@ let peerRelaying = false;
 const maintenance=()=>fs.existsSync(path.join(path.dirname(dir),"remote-upgrade.json"));
 let ownsLock = false,
   stopping = false,
+  pendingDescriptor,
   inboxTimer;
 const privateWrite = (p, data, flag = "w") =>
   fs.writeFileSync(p, JSON.stringify(data), { mode: 0o600, flag });
 function cleanup() {
   if (!ownsLock) return;
+  if (pendingDescriptor) {
+    try { fs.unlinkSync(pendingDescriptor); } catch {}
+  }
   try {
     if (JSON.parse(fs.readFileSync(descriptor, "utf8")).token === token)
       fs.unlinkSync(descriptor);
@@ -75,21 +79,25 @@ async function kickPeer(){
 }
 function kickInbox() {
   if (stopping||maintenance()) return;
+  let peerDue = false;
   try {
     // Bound dispatch work per tick, independent recipients can run concurrently.
     for (let i = 0; i < 4; i++) {
-      const inbox=service("inbox.next"),owner=service("primary.queueNext");
-      const q=!inbox?owner:!owner?inbox:inbox.queuedAt<=owner.queuedAt?inbox:owner;
+      const {work:q, peerDue:due} = nextDaemonWork(i===0 && !peerRelaying);
+      peerDue ||= due;
       if (!q) return;
       const handle = trackedRun(q, event => {
         if (event.done) handles.delete(event.taskId);
       }, runBot);
-      if (!handle.reused) handles.set(handle.id, handle);
+      if (!handle.reused && !handle.committed) handles.set(handle.id, handle);
     }
   } catch (error) {
     // A concurrent user run or config edit may win the claim. No task was
     // inserted in that case; a later tick re-reads authoritative state.
     console.error("Inbox dispatch reconciliation:", error.message);
+    peerDue = true;
+  } finally {
+    if (peerDue) void kickPeer();
   }
 }
 function action(method, data) {
@@ -98,11 +106,18 @@ function action(method, data) {
       pid: process.pid,
       version: 1,
       active: handles.size + workerJobs.size,
+      pendingResults: [...handles.values()].filter(run=>run.pendingResult).length,
       runtime,
     };
   if (method === "stop") {
     if (data?.runtime && data.runtime !== runtime)
       throw Error("Daemon runtime version mismatch");
+    if (data?.refresh && (data.runtime !== runtime || data.pid !== process.pid ||
+        peerRelaying || handles.size || workerJobs.size || !allowDaemonRefresh(dir)))
+      throw Error("后台服务仍有待完成的工作或处于维护中，已保留原进程。");
+    for (const run of handles.values()) if (run.pendingResult) run.flush();
+    if (handles.size && [...handles.values()].every(run=>run.pendingResult) && !workerJobs.size)
+      throw Error("Daemon is saving pending task results. Retry stop after persistence completes.");
     if (handles.size || workerJobs.size)
       throw Error("Daemon has active tasks; stop those explicitly first");
     stopping = true;
@@ -189,7 +204,7 @@ function action(method, data) {
       },
       runBot,
     );
-    if (!handle.reused) handles.set(handle.id, handle);
+    if (!handle.reused && !handle.committed) handles.set(handle.id, handle);
     return { id: handle.id, reused: handle.reused === true };
   }
   throw Error("Unknown daemon method");
@@ -224,6 +239,25 @@ function claimLock() {
   }
   ownsLock = true;
 }
+// On Windows a concurrent status read can briefly prevent replacing the old
+// descriptor. Keep the lock, the socket and the original descriptor intact
+// until a single atomic rename succeeds. No task runs before publication.
+async function publishDescriptor(port) {
+  const tmp = descriptor + "." + process.pid + "." + randomBytes(8).toString("hex");
+  privateWrite(tmp, { pid: process.pid, port, token, version: 1 }, "wx");
+  pendingDescriptor = tmp;
+  for (let attempt = 0; !stopping; attempt++) {
+    try {
+      fs.renameSync(tmp, descriptor);
+      pendingDescriptor = undefined;
+      return true;
+    } catch (error) {
+      if (attempt >= 8 || !["EPERM", "EACCES", "EBUSY"].includes(error.code)) throw error;
+      await new Promise(resolve => setTimeout(resolve, Math.min(10 * 2 ** attempt, 200)));
+    }
+  }
+  return false;
+}
 async function main() {
   service("bot.list"); // Creates/validates the private state directory.
   withDaemonStartup(claimLock);
@@ -252,7 +286,7 @@ async function main() {
         if(error.localQueueAdmissionDenied)result.localQueueAdmissionDenied=error.localQueueAdmissionDenied;
       }
       socket.end(JSON.stringify(result) + "\n");
-      if (stopping)
+      if (result.value?.stopped === true)
         server.close(() => {
           cleanup();
           process.exit(0);
@@ -264,31 +298,44 @@ async function main() {
     cleanup();
     process.exit(1);
   });
-  server.listen(0, "127.0.0.1", () => {
-    const tmp = descriptor + "." + process.pid;
-    privateWrite(
-      tmp,
-      { pid: process.pid, port: server.address().port, token, version: 1 },
-      "wx",
-    );
-    fs.renameSync(tmp, descriptor);
-    inboxTimer = setInterval(()=>{kickInbox();void kickPeer();}, 500);
-    kickInbox();void kickPeer();
+  server.listen(0, "127.0.0.1", async () => {
+    try {
+      if (!await publishDescriptor(server.address().port) || stopping) return;
+      inboxTimer = setInterval(kickInbox, 500);
+      kickInbox();
+    } catch (error) {
+      console.error("Daemon descriptor publication failed:", error.message);
+      process.exit(1);
+    }
   });
   // Unsolicited signals stop accepting new work; existing operations become unknown
   // if this process exits before confirmation. Never silently re-run them.
-  for (const signal of ["SIGINT", "SIGTERM"])
-    process.once(signal, () => {
+  function shutdown() {
+      if (stopping) return;
       stopping = true;
       clearInterval(inboxTimer);
-      for (const handle of handles.values()) handle.kill();
-      for (const job of workerJobs.values()) job.cancel();
-      server.close();
-      setTimeout(() => {
+      for (const handle of handles.values()) {
+        try { handle.kill(); } catch {}
+      }
+      for (const job of workerJobs.values()) {
+        try { job.cancel(); } catch {}
+      }
+      const deadline = Date.now()+7000;
+      let closed = false;
+      server.close(()=>{closed=true;});
+      const drain = setInterval(() => {
+        if (Date.now()<deadline && (!closed || handles.size || workerJobs.size || peerRelaying)) return;
+        clearInterval(drain);
+        for (const handle of handles.values()) {
+          if (!handle.pendingResult) continue;
+          handle.flush();
+          handle.checkpoint();
+        }
         cleanup();
         process.exit(0);
-      }, 7000);
-    });
+      }, 100);
+  }
+  for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal,shutdown);
   process.on("exit", cleanup);
 }
 main().catch((error) => {

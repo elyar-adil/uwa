@@ -7,12 +7,27 @@ import { createReadingPositions, captureReading, restoreReading, readingId, loca
 import { recordTool, activity } from "./activity.js";
 import { contacts, addContact } from "./contacts.js";
 import { showChatMenu } from "./chat-menu.js";
-import { botMentions, canMentionAfter, mentionQuery, roomRecipients } from "./room.js";
+import { botMentions, canMentionAfter, fileMention, memberAddress, mentionQuery, roomRoute } from "./room.js";
 import { proposalGuide, readProposal } from "./bot-proposals.js";
+import { questionGuide, attachQuestion, recoverQuestion, registerLatestQuestion, projectedReply,
+  choiceText, questionState, unanswered, renderQuestion } from "./bot-questions.js";
+import "./bot-questions.css";
 import { installMentionEditor } from "./mention-editor.js";
+import { installSlashCommands } from "./slash-commands.js";
 import { imeGuard, createDraftStore } from "./composer-input.js";
-import { queue, queueOwners, queueRows, recoverQueues, finishQueuedRun, queueRequestKey, waitingForBot, pendingRange, movePending } from "./chat-queue.js";
-import { orderedTabs, moveTab, savedChatTabs } from "./tab-order.js";
+import { queue, queueModels, queueEfforts, queuedEffort, queueOwners, queueRows, recoverQueues, finishQueuedRun, queueRequestKey, waitingForBot, waitingOnActivity, pendingRange, movePending } from "./chat-queue.js";
+import { effortLabel, effortMap, memberEffort } from "./effort.js";
+import { effortControl } from "./effort-ui.js";
+import { orderedTabs, moveTab, savedChatTabs, stickyTabs } from "./tab-order.js";
+import { describeDraft, draftRestorer, discardBotDrafts, removeDraftMember } from "./draft-tabs.js";
+import { activeStep, approvePlan, beginStep, changeDependency, createWorkflow, currentStep, finishStep, hasWorkflow, readySteps,
+  recoverWorkflow, retryWorkflowStep, stepFor, stepMember, stepPrompt, stepRequestId, verifyStepReceipt } from "./workflow-state.js";
+import { workflowPanel, dependencyChoices } from "./workflow-ui.js";
+import "./workflow.css";
+import { tabMenu } from "./tab-menu.js";
+import { installPalette } from "./command-palette.js";
+import { installAttachments, stripReport } from "./attachments.js";
+import "./command-palette.css";
 import "./composer-queue.css";
 import {
   preferences,
@@ -25,33 +40,32 @@ import "./desktop-bridge.js";
 import { wireWindowControls } from "./window-controls.js";
 import { renderReply, richGuide } from "./rich.js";
 import { modelControl } from "./model-catalog.js";
+import {primaryHistory} from "./primary-history.js";
+import {engineControls} from "./engine-ui.js";
 import { workspaceKey as key, remoteLabel, revisionChanged } from "./workspace-identity.js";
 import "./style.css";
 import "./desktop-shell.css";
 import "./conversation.css";
-import { activityGuide, beginActivities, finishActivities, activityText, activityStates } from "./bot-activities.js";
+import { activityGuide, runningActivities, finishActivities, activityText, activityStates,
+  activityTaskGuide, createActivityChat, recordActivityResult, activityView, serviceActivityItems,
+  executionSummary, executionIssue } from "./bot-activities.js";
 import { registerPlugin } from "./plugins.js";
+import { installExtensionSettings, openExtensions } from "./extensions.js";
+import { installDiagnosticsSettings, openDiagnostics } from "./diagnostics.js";
+import { installMobile } from "./mobile.js";
+import { installPreview } from "./preview.js";
+import {openWorktrees,ensureWorktree} from "./worktree-ui.js";
+import { readSchedule, scheduleGuide, scheduleCard, executionLabels, scheduledActivity } from "./schedule-proposals.js";
 import "./plugins.css";
 import {openMaintenanceUI} from "./maintenance-ui.js";
 import "./maintenance-ui.css";
-import { executionTree, renderExecutionTree } from "./task-tree.js";
 import "./task-tree.css";
+import { activityRows, mountActivityCenter, mountServiceHistory } from "./activity-center.js";
+import "./activity-center.css";
+import "./schedule-ui.css";
 import { sky } from "./art.js";
-import { createIcons, icons } from "lucide";
-import { Terminal } from "@xterm/xterm";
-import { FitAddon } from "@xterm/addon-fit";
-import "@xterm/xterm/css/xterm.css";
-import ace from "ace-builds/src-noconflict/ace";
-import "ace-builds/src-noconflict/theme-tomorrow";
-import "ace-builds/src-noconflict/theme-tomorrow_night";
-import "ace-builds/src-noconflict/mode-javascript";
-import "ace-builds/src-noconflict/mode-typescript";
-import "ace-builds/src-noconflict/mode-python";
-import "ace-builds/src-noconflict/mode-html";
-import "ace-builds/src-noconflict/mode-css";
-import "ace-builds/src-noconflict/mode-json";
-import "ace-builds/src-noconflict/mode-markdown";
-import "ace-builds/src-noconflict/mode-sh";
+import { createElement as createSvg } from "lucide";
+import * as icons from "./icons.js";
 const $ = (s) => document.querySelector(s),
   el = (tag, parent, txt = "") => {
     let e = document.createElement(tag);
@@ -59,13 +73,21 @@ const $ = (s) => document.querySelector(s),
     parent.append(e);
     return e;
   };
+// Instantiate new glyphs once. Replacing existing SVGs on every refresh used
+// to disturb focus and selection across otherwise unrelated panels.
+const glyphs = new Map();
 function icon(name) {
-  let i = document.createElement("i");
-  i.dataset.lucide = name;
-  return i;
+  if (!glyphs.has(name)) {
+    const key = name.replace(/(^|-)(\w)/g, (_, __, c) => c.toUpperCase());
+    glyphs.set(name, createSvg(icons[key] || icons.CircleHelp, {
+      "aria-hidden": "true", "data-lucide": name, class: "lucide lucide-" + name,
+    }));
+  }
+  return glyphs.get(name).cloneNode(true);
 }
 function paint() {
-  createIcons({ icons });
+  for (const node of document.querySelectorAll("i[data-lucide]"))
+    node.replaceWith(icon(node.dataset.lucide));
 }
 function btn(parent, name, text, fn) {
   const b = el("button", parent);
@@ -272,6 +294,9 @@ document
   .querySelectorAll("[data-action]")
   .forEach((b) => (b.onclick = () => $("#" + b.dataset.action).click()));
 $("#scratch").onclick = () => launch();
+$(".welcome-emblem").append($(".wordmark svg").cloneNode(true));
+$("#welcomeEngines").onclick=()=>engineUI.manage();
+if(window.uwa.mac)$("#welcomeKey").textContent="⌘ P";
 function welcome() {
   document.body.classList.add("starting");
   $("#start").hidden = false;
@@ -295,6 +320,7 @@ window.uwa.onAction((action) => {
   else if (action === "folder") pick();
   else if (action === "ssh") sshList();
   else if (action === "shell") launch();
+  else if (action === "palette" || action === "commands") palette.open(action === "commands" ? ">" : "");
   else if (action === "new") { setSidebar(true); $("#new").click(); }
 });
 
@@ -438,7 +464,8 @@ async function connect(config,options={}) {
     }
     assertActive();
     attempt?.stage("打开项目","已确认工作区，更新 Bot 和文件面板");
-    show(p);panel();
+    palette.invalidate();
+    show(p);panel(view, true);
     if(p.target){
       if(serverResult)updateServer(p,serverEndpointKey(p),serverResult);
       else void checkRemoteServer(p);
@@ -490,9 +517,11 @@ function show(p, t) {
   // Capture the outgoing DOM scope before changing pane visibility or selection.
   readingPositions.rememberBoard(board);
   document.body.classList.remove("starting");
-  $("#forward").hidden = !p.target;
   current = p;
   active = t;
+  if (window.uwa.preview) preview.sync(p);
+  else $("#forward").hidden = !p.target;
+  $("#schedules").hidden=!!p.target;
   mention = false;
   for (let s of $("#panes").children) s.hidden = s !== (t?.node || $("#team"));
   $("#chatTools").replaceChildren();
@@ -553,7 +582,7 @@ $("#createBot").onclick = async () => {
       name = name.trim();
       validateBotName(name);
       await ensureWorkspace();
-      if (engine === "auto") engine = current.agents[0] || "codex";
+      if (engine === "auto") engine = current.agents[0] || "opencode";
       const profile = {
         id: uid(),
         agent: engine,
@@ -586,7 +615,11 @@ function setSidebar(visible) {
   toggle.setAttribute("aria-label", toggle.title);
 }
 $("#collapse").onclick = () => setSidebar(document.body.classList.contains("leftOff"));
-$("#side").onclick = () => document.body.classList.toggle("rightOff");
+let deferredPanel = false;
+$("#side").onclick = () => {
+  const hidden = document.body.classList.toggle("rightOff");
+  if (!hidden && deferredPanel) void panel();
+};
 const gitPlugin = registerPlugin({
   id: "git",
   icon: "git-branch",
@@ -609,7 +642,53 @@ const peerPlugin = registerPlugin({
     }
   },
 });
+const preview=installPreview({
+  task,project:()=>current,ensureWorkspace,notice,active:()=>active,
+  redraw:()=>{if(current){drawTabs(current);paint();}},
+  draftTargets:p=>previewTargets(p).map(({id,label,detail,kind,preferred})=>({id,label,detail,kind,preferred})),
+  appendDraft(p,id,payload) {
+    const target=previewTargets(p).find(item=>item.id===id);
+    if(!target)throw Error("已切换项目或目标会话不可用，请重新选择");
+    files.checkPreview(p,id,payload);
+    if (target.tab) activateTab(p,target.tab);
+    else openChat(p,target.g,target.b);
+    if(brief.dataset.context!==id)throw Error("会话已变化，请重新选择");
+    files.appendPreview(p,id,payload);
+  },
+});
+function previewTargets(p) {
+  if(!p || current!==p || p.target || !window.uwa.attachments)return [];
+  const selected=lastTabs.get(key(p)),targets=[];
+  const people=new Map(profiles().filter(b=>!b.remote).map(b=>[b.id,b]));
+  const tabs=tabsFor(p);
+  for(const tab of tabs) {
+    if(tab.group || tab.mode!=="solo" || tab.profile && !people.has(tab.profile.id) ||
+        pendingNewChats.has(tab.id) || files.pending(tab.id))continue;
+    targets.push({tab,id:tab.id,label:tab.profile?.name||legacyNames[tab.agent],kind:"solo",
+      detail:draftTitle(tab),preferred:selected===tab});
+  }
+  for(const g of projectGroups(p)){
+    if(g.closed || !["room","solo"].includes(g.mode) || admissions.has(g.id) ||
+        (g.profile && !people.has(g.profile.id)))continue;
+    const tab=tabs.find(t=>t.group===g);
+    const members=g.mode==="room"?roomMembers(g):g.bots;
+    const b=members.find(member=>member.id===tab?.focus)||members[0];
+    if(!b || files.pending(draftKeyFor(g,b)))continue;
+    targets.push({g,b,id:draftKeyFor(g,b),label:g.teamName||g.profile?.name||b.name,
+      detail:g.title?.slice(0,90),kind:g.mode,preferred:selected?.group===g});
+  }
+  return targets.sort((a,b)=>Number(b.preferred)-Number(a.preferred));
+}
 preferences(() => tasks);
+installExtensionSettings({project:()=>current,paint});
+installDiagnosticsSettings({project:()=>current,paint,openActivity:taskId=>{
+  $("#inbox").click();
+  const search=$(".execution-inbox[open] > input");
+  if(taskId && search) {
+    search.value=taskId;
+    search.dispatchEvent(new Event("input"));
+  }
+}});
 function task(label, symbol) {
   let node = el("section", $("#panes")),
     bar = el("div", node);
@@ -620,23 +699,7 @@ function task(label, symbol) {
   surface.className = "surface";
   let t = { node, bar, label, icon: symbol, p: current, surface };
   tasks.push(t);
-  t.close = async () => {
-    if(t.memoryBusy)return notice("正在保存记忆，请稍候");
-    if (
-      (t.dirty || t.memoryDirty || t.running) &&
-      !await confirmOwner(t.dirty || t.memoryDirty ? "放弃未保存的修改？" : "结束正在运行的进程？")
-    )
-      return;
-    if(!tasks.includes(t)||t.memoryBusy)return;
-    const closingOrder=liveTabOrder(t.p),closingIndex=closingOrder.indexOf(t);
-    t.dispose?.();
-    node.remove();
-    tasks = tasks.filter((x) => x !== t);
-    if (active !== t) return sidebar();
-    const next=closingOrder[closingIndex-1]||closingOrder[closingIndex+1];
-    if (next) activateTab(t.p, next);
-    else emptyChat();
-  };
+  t.close = () => closeTabs(t.p,[t]);
   btn(bar, "x", "关闭", t.close);
   show(current, t);
   return t;
@@ -658,61 +721,23 @@ async function launch(cli, prompt, forward, verify) {
   );
   t.bar.hidden = true;
   t.surface.classList.add("terminal");
-  let term = new Terminal({
-      fontSize: +localStorage.size || 14,
-      cursorBlink: true,
-      theme: terminalTheme(),
-      scrollback: 8000,
-    }),
-    fit = new FitAddon();
-  t.theme = () => {
-    const theme = terminalTheme();
-    t.surface.style.setProperty("--terminal-bg", theme.background);
-    term.options.theme = theme;
-  };
-  term.loadAddon(fit);
-  t.theme();
-  term.open(t.surface);
-  fit.fit();
-  t.running = true;
-  const channel = window.uwa.open(
-    {
-      ...t.p,
-      ...verify,
-      ...(verify ? {binding: undefined} : {}),
-      verify: !!verify,
-      agent: cli,
-      prompt,
-      forward,
-      cols: term.cols,
-      rows: term.rows,
-    },
-    (data) => {
-      if (data === null) {
-        t.running = false;
-        term.write("\r\n[连接已关闭]");
-      } else term.write(data);
-    },
-  );
-  term.onData((input) => window.uwa.send(channel, { input }));
-  term.onResize((size) => window.uwa.send(channel, size));
-  let observer = new ResizeObserver(() => {
-    if (!t.node.hidden) fit.fit();
-  });
-  observer.observe(t.surface);
-  t.resize = (n) => {
-    term.options.fontSize = n;
-    fit.fit();
-  };
-  t.dispose = () => {
-    observer.disconnect();
-    window.uwa.close(channel);
-    term.dispose();
-  };
-  t.focus = () => term.focus();
-  t.focus();
+  try {
+    const {mountTerminal}=await import("./terminal.js");
+    if(!tasks.includes(t))return;
+    mountTerminal(t,{cli,prompt,forward,verify,terminalTheme,confirmOwner,notice,
+      preview:window.uwa.preview && !t.p.target ? port=>{
+        if(active!==t || current!==t.p || !Number.isInteger(port) || port<1 || port>65535)return;
+        return preview.open("http://127.0.0.1:"+port);
+      }:null});
+    if (active===t)t.focus();
+  } catch(error) {
+    if(tasks.includes(t)) {
+      await t.close();
+      notice(error);
+    }
+  }
 }
-$("#forward").onclick = () =>
+if (!window.uwa.preview) $("#forward").onclick = () =>
   modal(
     "SSH 端口转发",
     [
@@ -730,8 +755,14 @@ $("#forward").onclick = () =>
     },
   );
 $("#shell").onclick = () => launch();
-async function openFile(path, line) {
+function worktreeManager(){
+  return openWorktrees({project:()=>current,groups:projectGroups,api,busy,connect,
+    showTask:(p,g,b)=>showCommandResult(p,g,b),notice});
+}
+async function openFile(path, line, column=1) {
   let p = current;
+  if (!p.target && (/^[A-Za-z]:[\\/]/.test(p.root) || p.root.startsWith("\\\\")))
+    path = path.replaceAll("\\","/");
   if (mention === "team") {
     brief.value += " @" + path + " ";
     brief.dispatchEvent(new Event("input"));
@@ -742,8 +773,12 @@ async function openFile(path, line) {
   let t = tasks.find((t) => t.p === p && t.path === path);
   if (!t) {
     const opened = { ...p };
-    let file = await api(opened, "read", { path });
+    const [file, { default: ace }] = await Promise.all([
+      api(opened, "read", { path }), import("./editor.js"),
+    ]);
     if (current !== p) return;
+    // Another click may have opened the same file during the first load.
+    if (tasks.some(other => other.p === p && other.path === path)) return openFile(path, line, column);
     t = task(path.split("/").pop(), "file-code");
     t.path = path;
     let ed = (t.ed = ace.edit(t.surface));
@@ -791,6 +826,26 @@ async function openFile(path, line) {
         t.dirty = body !== ed.getValue();
         sidebar();
         if (view === "git") panel();
+      } catch (err) {
+        if (!String(err.message).includes("文件已在外部修改")) throw err;
+        const disk = await api(opened,"read",{path});
+        const dialog = el("dialog",document.body);
+        dialog.className="patch";
+        el("h3",dialog,"文件已在外部修改");
+        small(dialog,path+" · 以下是磁盘上的最新内容。你的编辑仍保留在标签里。");
+        el("pre",dialog,disk.body);
+        const buttons=row(dialog);
+        btn(buttons,"x","保留编辑",()=>dialog.close());
+        btn(buttons,"refresh-cw","重新载入",async()=>{
+          if (!await confirmOwner("放弃本地未保存的编辑，载入磁盘版本？") || !tasks.includes(t))return;
+          ed.setValue(disk.body,-1);file.version=disk.version;t.dirty=false;sidebar();dialog.close();
+        });
+        btn(buttons,"save","保存我的版本",async()=>{
+          if (!await confirmOwner("确认以编辑器中的内容覆盖上方磁盘版本？") || !tasks.includes(t))return;
+          file.version=disk.version;dialog.close();await t.save();
+        }).className="primary";
+        dialog.onclose=()=>dialog.remove();
+        dialog.showModal();
       } finally {
         t.busy = false;
       }
@@ -799,14 +854,21 @@ async function openFile(path, line) {
     paint();
   }
   show(p, t);
-  if (line) t.ed.gotoLine(line, 0, true);
+  if (line) t.ed.gotoLine(line, column-1, true);
 }
 async function directory(p, parent, base = "", depth = 0) {
-  for (let [key, folder] of await api(p, "list", { path: base })) {
+  const entries=await api(p,"list",{path:base});
+  if (current!==p || !parent.isConnected) return;
+  let next=0;
+  function page() {
+  const until=Math.min(next+150,entries.length);
+  const fragment=document.createDocumentFragment();
+  while (next<until) {
+    const [key, folder] = entries[next++];
     let path = base + key,
       child;
     let b = btn(
-      parent,
+      fragment,
       folder
         ? "folder"
         : /\.(js|ts|html|py)$/.test(key)
@@ -838,11 +900,24 @@ async function directory(p, parent, base = "", depth = 0) {
           ? "web"
           : "";
   }
-  paint();
+  if(next<entries.length) {
+    const more=btn(fragment,"chevron-down","显示更多 · 还有 "+(entries.length-next)+" 项",()=>{
+      more.remove();page();
+    });
+    more.className="more-files";
+    more.style.paddingLeft = 8 + depth * 13 + "px";
+  }
+  parent.append(fragment);
+  }
+  page();
 }
-async function panel(tab = view) {
+let cancelContentSearch;
+async function panel(tab = view, allowDeferral = false) {
   if (!current) return;
   if (tab === "git" && !gitPlugin.enabled) return;
+  cancelContentSearch?.();
+  cancelContentSearch=undefined;
+  deferredPanel=allowDeferral && document.body.classList.contains("rightOff");
   if (tab !== "files") mention = false;
   view = tab;
   let p = current,
@@ -863,22 +938,40 @@ async function panel(tab = view) {
           async ({ path }) => {
             await api(p, "create", { path, folder });
             if (current !== p) return;
+            palette.invalidate();
             panel();
             if (!folder) await openFile(path);
           },
         ),
       ).title = folder ? "新建目录" : "新建文件";
-    btn(tools, "refresh-cw", "", () => panel()).title = "刷新";
+    btn(tools, "refresh-cw", "", () => {palette.invalidate();return panel();}).title = "刷新";
     paint();
-    await directory(p, container);
+    if (!deferredPanel) await directory(p, container);
   } else if (tab === "find") {
     let input = el("input", tools);
     input.placeholder = "全文搜索，回车确认";
-    input.focus();
+    if(!deferredPanel)input.focus();
+    const guard=imeGuard(input);
+    const channel="content:"+uid();
+    let request=0,running=false;
+    cancelContentSearch=()=>{
+      request++;
+      if(running)void api(p,"cancelSearch",{channel}).catch(()=>{});
+      running=false;
+    };
+    input.oninput=()=>{cancelContentSearch();container.replaceChildren();};
     input.onkeydown = async (e) => {
+      if (guard.blocks(e))return;
+      if(e.key==="Escape"){cancelContentSearch();container.replaceChildren();return;}
       if (e.key !== "Enter" || !input.value) return;
+      const seq=++request;
+      running=true;
       container.textContent = "搜索中…";
-      let hits = await api(p, "search", { query: input.value });
+      let hits;
+      try {hits = await api(p, "search", { query: input.value,channel });}
+      catch(error){if(request===seq && revision===id)container.textContent=error.message;return;}
+      finally{if(request===seq)running=false;}
+      if (request!==seq || revision!==id || current!==p) return;
       container.textContent = hits.length + " 条结果（最多 100）";
       for (let [path, line, text] of hits)
         btn(container, "file", path + ":" + line + " " + text, () =>
@@ -887,7 +980,11 @@ async function panel(tab = view) {
       paint();
     };
   } else {
+    if (deferredPanel) return;
     btn(tools, "refresh-cw", "", () => panel());
+    const worktreeList=btn(tools,"git-fork","",worktreeManager);
+    worktreeList.title="工作树管理";
+    worktreeList.setAttribute("aria-label",worktreeList.title);
     btn(tools, "plus", "暂存全部", async () => {
       await api(p, "stage");
       panel();
@@ -954,6 +1051,7 @@ window.uwa.windowControls?.onExitRequest?.(async () =>
   await confirmOwner("退出 Uwa？未保存的编辑和草稿可能丢失，终端及远程进程可能结束。"));
 window.onbeforeunload = (e) => {
   if ([...runs.values()].some(token => token.remote) || [...queueEdits.values()].some(edit=>edit.text!==edit.entry.text) || (drafts.storageFailed&&[...drafts.values()].some(Boolean)) ||
+      files.pending() || files.storageFailed || failedTabWrites.size || pendingNewChats.size ||
       [...drafts.keys()].some(id=>!id.includes(":") && drafts.get(id)) ||
       (brief.value.trim() && !brief.dataset.context?.includes(":")) ||
       tasks.some((t) => t.running || t.dirty || t.memoryDirty || t.memoryBusy)) {
@@ -986,9 +1084,11 @@ async function boot() {
     await syncProfiles(true);
     serviceReady = true;
     restoreRuns();
+    void serviceRequest("schedule.wake").catch(err=>notice("定时任务后台不可用 · "+err.message));
   } catch (error) {
     notice("Service API 暂不可用：" + error.message);
   }
+  const requested=serviceReady && await window.uwa.initialTask?.().catch(()=>({unavailable:true}));
   // A user selection made during local initialization already owns the UI.
   // Do not start an older passive restoration on top of it.
   if(current||connecting!==initialOwner){
@@ -1007,6 +1107,18 @@ async function boot() {
   let bootOwner=connecting;
   const ownsBoot=()=>!current&&connecting===bootOwner;
   try {
+    if(requested){
+      if(requested.unavailable) {
+        welcome();
+        notice("找不到这条本机主会话记录，请核对任务 ID 和工作区");
+        return;
+      }
+      const opening=connect({root:requested.root});
+      bootOwner=connecting;
+      const project=await opening;
+      if(project && current===project)await openServiceRecord(requested,{handoff:true});
+      return;
+    }
     if(saved){
       const opening=connect(saved,restoring?{restore:true}:{});
       bootOwner=connecting;
@@ -1047,15 +1159,29 @@ const now = () => Date.now();
 const uid = () => crypto.randomUUID().replaceAll("-", "").slice(0, 12);
 const busy = (b) => runs.has(b.id);
 const status = (b) => (runs.get(b.id)?.stopping ? "取消中" : busy(b) ? "运行中" : b.state || "待分配");
-const projectGroups = (p) =>
-  groups.filter((g) => key(g.p) === key(p) && !archived(g) &&
-    (!g.primary || primaryRegistry.get(key(p)+":"+g.profile?.id)===g.id));
+function projectGroups(p) {
+  const id=key(p),people=profiles(),all=new Set(people.map(b=>b.id));
+  const local=new Set(people.filter(b=>!b.remote).map(b=>b.id));
+  return groups.filter(g=>key(g.p)===id && !archived(g,g.mode==="room"?local:all) &&
+    (!g.primary || primaryRegistry.get(id+":"+g.profile?.id)===g.id));
+}
 const engines = {
   codex: "Codex",
   claude: "Claude Code",
   gemini: "Gemini",
   opencode: "OpenCode",
 };
+const engineUI=engineControls({
+  project:()=>current,api,icon,notice,
+  busy:(p,id)=>groups.some(g=>g.p.target===p.target && g.bots.some(b=>b.agent===id && (busy(b)||b.pendingRun))) ||
+    (!p.target && [...primaryActiveTasks,...inboxActiveTasks].some(task=>task.agent===id)),
+  changed(p,before){
+    if(!current || key(current)!==key(p))return;
+    current.agents=p.agents;
+    localStorage.projects=JSON.stringify(projects);
+    if(before?.join()!==p.agents.join())teamView(current,true,true);
+  }
+});
 function row(parent, cls = "") {
   let r = el("div", parent);
   r.className = "row " + cls;
@@ -1068,7 +1194,110 @@ function processingStatus(parent,text) {
   const status=row(parent,"processing-status");
   status.setAttribute("role","status");
   const spinner=el("span",status);spinner.className="processing-spinner";spinner.setAttribute("aria-hidden","true");
-  small(status,text);
+  if(text)small(status,text);
+  return status;
+}
+function updateElapsed(node){
+  const seconds=Math.max(0,Math.floor((now()-Number(node.dataset.started))/1000));
+  node.textContent=Math.floor(seconds/60)+":"+String(seconds%60).padStart(2,"0");
+}
+async function copyWorkspacePath(path, button) {
+  try {
+    if (!path || !navigator.clipboard?.writeText) throw Error("clipboard unavailable");
+    await navigator.clipboard.writeText(path);
+    button?.classList.add("copied");
+    if (button) {
+      button.dataset.copyState = "copied";
+      setTimeout(() => { button.classList.remove("copied"); delete button.dataset.copyState; }, 1600);
+    }
+    notice("工作目录已复制");
+  } catch {
+    button?.classList.add("copy-failed");
+    if (button) {
+      button.dataset.copyState = "failed";
+      setTimeout(() => { button.classList.remove("copy-failed"); delete button.dataset.copyState; }, 2200);
+    }
+    notice("无法复制工作目录，请检查剪贴板权限或手动查看完整路径");
+  }
+}
+setInterval(()=>{
+  if(!document.hidden)for(const clock of document.querySelectorAll(".run-clock"))updateElapsed(clock);
+},1000);
+function progressTrail(parent,task,key,expanded=false) {
+  const history=task.progressHistory || [];
+  const summary=executionSummary(task);
+  const issue=executionIssue(task);
+  if(!summary && !issue)return;
+  const container=el("div",parent);
+  container.className="progress-trail";
+  if(issue) {
+    const warning=row(container,"trail-warning");
+    warning.append(icon("circle-alert"),issue);
+  }
+  if(!summary)return container;
+  const node=el(history.length?"details":"div",container);
+  const head=el(history.length?"summary":"div",node);
+  head.className="trail-heading";
+  head.append(icon("activity"),summary);
+  if(!history.length)return container;
+  node.dataset.trail=key;
+  node.open=expanded;
+  head.append(icon("chevron-down"));
+  const list=el("ol",node);
+  for(const item of history) {
+    const li=el("li",list);
+    const date=new Date(item.time);
+    if(Number.isFinite(date.getTime())) {
+      const time=el("time",li,date.toLocaleTimeString("zh-CN",{hour:"2-digit",minute:"2-digit",hour12:false}));
+      time.title=date.toLocaleString();
+      time.dateTime=date.toISOString();
+    }
+    el("span",li,item.text);
+  }
+  return container;
+}
+function runProgress(parent,project,task,owner){
+  const box=el("section",parent);
+  box.className="run-progress";
+  const line=processingStatus(box,executionIssue(task)||task.progress);
+  const clock=el("time",line);
+  clock.className="run-clock";
+  clock.setAttribute("aria-live","off");
+  clock.dataset.started=task.started || now();
+  updateElapsed(clock);
+  if(owner)small(line,owner);
+  const meta=row(box,"run-meta");
+  const path=project.root;
+  const displayPath=project.target ? remoteLabel(project)+" · "+path : path;
+  const location=el("button",meta);
+  location.type="button";
+  location.className="run-location";
+  location.setAttribute("aria-label","复制工作目录："+path);
+  location.title="复制工作目录\n"+displayPath;
+  location.append(icon("folder"));
+  const pathLabel=el("bdi",location,displayPath);
+  pathLabel.className="run-location-path";
+  pathLabel.dir="ltr";
+  location.append(icon("copy"));
+  location.addEventListener("click",()=>void copyWorkspacePath(path,location));
+  const engine=[engines[task.agent],task.model,task.effort].filter(Boolean).join(" · ");
+  if(engine)el("span",meta,engine).title=engine;
+  if(task.lastTool){
+    const tool=el("span",meta);
+    tool.title="最近调用 · "+task.lastTool;
+    tool.append(icon("terminal"),task.lastTool);
+  }
+  if(task.progressHistory?.length>1)progressTrail(box,{...task,connection:null},"live-"+task.started);
+  return box;
+}
+function liveProgress(log,b,group,owner){
+  const token=runs.get(b.id);
+  if(!token || !group)return;
+  const status=runProgress(log,{...group.p,...b.work},{
+    ...token.settings,started:b.started,agent:b.agent,progress:token.progress,lastTool:token.lastTool,
+    progressHistory:token.user?.progressHistory,connection:token.connection,
+  },owner);
+  status.classList.add("processing-status-slot");
 }
 function choice(parent, items, value, fn) {
   let s = el("select", parent);
@@ -1139,6 +1368,8 @@ async function loadGroups() {
     for (const b of g.bots)
       if (["运行中", "排队中", "取消中", "正在发送"].includes(b.state)) b.state = "状态未知";
     const recoveredQueue=recoverQueues(g,uid);
+    const recoveredWorkflow=recoverWorkflow(g);
+    const recoveredQuestion=recoverQuestion(g,uid);
     const legacy = g.mode === "solo" && !g.profile;
     if (legacy) {
       const b = g.bots[0];
@@ -1158,17 +1389,34 @@ async function loadGroups() {
       }
     }
     groups.push(g);
-    if (legacy || recoveredQueue) saveGroup(g);
+    if (legacy || recoveredQueue || recoveredWorkflow || recoveredQuestion) saveGroup(g);
   }
 }
-async function persistGroup(g) {
-  if(!groups.includes(g))throw Error("会话已删除");
+// Persist the group and all member cursors atomically. A checkpoint is shared
+// by parallel streams, and superseded by any immediate save (e.g. end of run).
+const streamCheckpoints = new Map();
+function checkpointStream(g) {
+  if (!streamCheckpoints.has(g))
+    streamCheckpoints.set(g, setTimeout(() => {
+      streamCheckpoints.delete(g);
+      saveGroup(g);
+    }, 200));
+}
+window.addEventListener("pagehide", () => {
+  for (const g of streamCheckpoints.keys()) saveGroup(g);
+});
+async function persistGroup(g, create = false) {
+  if(!create && !groups.includes(g))throw Error("会话已删除");
+  clearTimeout(streamCheckpoints.get(g));
+  streamCheckpoints.delete(g);
   const database = await openDb();
   return new Promise((resolve,reject)=>{
     const tx=database.transaction("tasks","readwrite");
     tx.oncomplete=resolve;
-    tx.onabort=()=>reject(Error("保存失败，请检查本地磁盘空间"));
-    tx.objectStore("tasks").put(g);
+    tx.onabort=()=>reject(Error(tx.error?.name === "ConstraintError" ? "活动已在其他窗口打开，请刷新" : "保存失败，请检查本地磁盘空间"));
+    const store=tx.objectStore("tasks");
+    if (create) store.add(g);
+    else store.put(g);
   });
 }
 function saveGroup(g) {
@@ -1178,19 +1426,22 @@ function saveGroup(g) {
 const chatTabs = new Map();
 const lastTabs = new Map();
 const tabOrders=new Map(),restoredTabProjects=new Set();
+const failedTabWrites=new Set(),pendingNewChats=new Set(),draftButtons=new WeakMap(),draftThreads=new WeakMap();
 let chatTab,tabDrag=null,tabDragClick=null;
 function restoreChatTabs(p){
   const id=key(p);if(!serviceReady||restoredTabProjects.has(id))return;
   restoredTabProjects.add(id);
-  const saved=savedChatTabs(localStorage["uwa.open-tabs:"+id],projectGroups(p));
+  const saved=savedChatTabs(localStorage["uwa.open-tabs:"+id],projectGroups(p),draftRestorer({
+    workspace:id,profiles:profiles(),engines,head:p.head,hasContent:id=>!!drafts.get(id)||files.hasDraft(id)
+  }));
   const chats=tabsFor(p),existing=chats.slice();
-  const restored=saved.tabs.map(({group,focus})=>existing.find(t=>t.group===group)||{
+  const restored=saved.tabs.map(({group,focus,draft})=>draft || existing.find(t=>t.group===group)||{
     id:uid(),group,focus,mode:group.mode,agent:group.bots.find(b=>b.id===focus)?.agent||group.bots[0]?.agent,
     roster:group.bots.map(({name,agent,model,color,memory,role,avatar,profileId})=>({name,agent,model,color,memory,role,avatar,profileId})),isolated:!!group.isolate
   });
   chats.splice(0,chats.length,...orderedTabs(restored,[...restored,...existing]));
   if(!lastTabs.has(id)){
-    const selected=restored.find(t=>t.group.id===saved.active)||restored.at(-1);
+    const selected=restored.find(t=>(t.group?.id||t.id)===saved.active)||restored.at(-1);
     if(selected)lastTabs.set(id,selected);
   }
 }
@@ -1200,10 +1451,24 @@ function liveTabOrder(p){
 }
 function persistTabOrder(p,entries){
   const id=key(p);if(!restoredTabProjects.has(id))return;
-  const durable=entries.filter(t=>t.group&&groups.includes(t.group)&&!archived(t.group));
-  const active=lastTabs.get(id)?.group?.id;
-  try{const storageKey="uwa.open-tabs:"+id,encoded=JSON.stringify({tabs:durable.slice(0,100).map(t=>({id:t.group.id,focus:t.focus})),active:durable.some(t=>t.group.id===active)?active:null});if(localStorage[storageKey]!==encoded)localStorage[storageKey]=encoded;}
-  catch(error){console.warn("Unable to persist tab order",error.message);}
+  const selected=lastTabs.get(id),active=selected?.group?.id||selected?.id;
+  try{
+    const tabs=[], people=new Set(profiles().map(b=>b.id)), known=new Set(groups);
+    for(const tab of entries) {
+      if(tab.group && known.has(tab.group) && !archived(tab.group,tab.group.mode==="room"?undefined:people))
+        tabs.push({id:tab.group.id,focus:tab.focus});
+      else if (!tab.group && !tab.node) {
+        const draft=describeDraft(tab,id);
+        if(draft)tabs.push(draft);
+      }
+    }
+    const storageKey="uwa.open-tabs:"+id,encoded=JSON.stringify({tabs,active:tabs.some(t=>t.id===active)?active:null});
+    if(localStorage[storageKey]!==encoded)localStorage[storageKey]=encoded;
+    failedTabWrites.delete(id);
+  } catch {
+    if(!failedTabWrites.has(id))notice("标签与草稿暂时无法保存，退出前请检查本机存储空间");
+    failedTabWrites.add(id);
+  }
 }
 function reorderTab(p,t,to){
   if(current!==p)return;
@@ -1247,15 +1512,88 @@ function activateTab(p, t) {
   show(p);
 }
 function draftTitle(t) {
-  const text = brief.dataset.context === t.id ? brief.value : drafts.get(t.id);
-  return text?.trim().slice(0, 45) || (t.profile?"新任务":"新会话");
+  const text = brief.dataset.context === t.id ? slash.draftText : drafts.get(t.id);
+  return text?.trim().slice(0, 45) || (files.hasDraft(t.id)?"待发送附件":t.profile?"新任务":"新会话");
+}
+function updateDraftTitle(t) {
+  if (!t || t.group || t.node || t.mode!=="solo") return;
+  const title=draftTitle(t),label=(t.profile?.name || legacyNames[t.agent])+" · "+title;
+  const tab=draftButtons.get(t);
+  if (tab?.isConnected && tab.title!==label) {
+    tab.title=label;
+    tab.querySelector("u").textContent=label.slice(0,60);
+    tab.setAttribute("aria-label",label);
+    tab.nextElementSibling?.setAttribute("aria-label","关闭 "+label.slice(0,32));
+  }
+  const thread=draftThreads.get(t);
+  if(thread?.isConnected && thread.title!==title) {
+    thread.title=title;
+    thread.querySelector("u").textContent=title;
+    thread.nextElementSibling?.setAttribute("aria-label","删除任务 "+title.slice(0,40));
+  }
 }
 const tabFocusIds = new WeakMap();
+const tabSlots = stickyTabs($("#openTabs"));
+function tabRisk(t) {
+  if (t.running) return "结束终端进程";
+  if (t.dirty || t.memoryDirty) return "放弃未保存的修改";
+  if (!t.node && !t.group && ((brief.dataset.context === t.id ? brief.value : drafts.get(t.id)) || files.hasDraft(t.id)))
+    return "放弃未发送的草稿";
+  if(!t.node && !t.group && t.mode!=="solo" && t.roster?.length)return "放弃未派发的团队分工";
+}
+// Resolve every target and ask once before changing anything. Keep a stable
+// set of tab objects even if background work refreshes the strip mid-prompt.
+async function closeTabs(p, targets, pointer) {
+  const order = liveTabOrder(p);
+  const closing = new Set(targets);
+  if (!closing.size || targets.some(t => !order.includes(t))) return;
+  const saving=t=>t.memoryBusy || t.busy || pendingNewChats.has(t.id) || (t.group && admissions.has(t.group.id)) ||
+    (!t.node && (t.group ? t.group.bots.some(b=>files.pending(draftKeyFor(t.group,b))) : files.pending(t.id)));
+  if (targets.some(saving)) return notice("正在保存，请稍候再关闭");
+  const risks = targets.map(tabRisk);
+  if (risks.some(Boolean)) {
+    tabSlots.release(false);
+    const list = targets.flatMap((t,i) => risks[i] ? [(t.path || t.label || draftTitle(t)) + " · " + risks[i]] : []);
+    const question = targets.length === 1
+      ? risks[0] + "？"
+      : "关闭 " + targets.length + " 个标签？\n" + list.join("\n") + "\n已发送的对话和后台 Bot 任务会保留。";
+    if (!await confirmOwner(question)) return;
+    const live = liveTabOrder(p);
+    if (targets.some((t,i)=>!live.includes(t) || saving(t) || (tabRisk(t) && risks[i] !== tabRisk(t))))
+      return notice("标签状态已变化，请重新确认");
+  } else if (pointer && current === p) tabSlots.capture(order.indexOf(targets[0]));
+  else tabSlots.release(false);
+  const selected = active || chatTab;
+  const selectedIndex = order.indexOf(selected);
+  const chats = tabsFor(p);
+  for (const t of closing) {
+    if (t.node) {
+      t.dispose?.();
+      t.node.remove();
+    } else {
+      chats.splice(chats.indexOf(t),1);
+      if (!t.group) {
+        drafts.delete(t.id);
+        files.clear(t.id);
+        if (brief.dataset.context === t.id) { brief.value = ""; brief.dataset.context = ""; }
+      }
+      if (lastTabs.get(key(p)) === t) lastTabs.delete(key(p));
+      if (chatTab === t) { chatTab = null; selectedGroup = focusBot = null; }
+    }
+  }
+  tasks = tasks.filter(t => !closing.has(t));
+  const remaining = liveTabOrder(p);
+  persistTabOrder(p,remaining);
+  if (current !== p) return;
+  if (!closing.has(selected)) { records(p); sidebar(); return; }
+  const next = order.slice(selectedIndex+1).find(t=>!closing.has(t)) || remaining.at(-1);
+  if (next) activateTab(p,next);
+  else emptyChat();
+}
 function drawTabs(p) {
   const strip = $("#openTabs");
   const focusKey = strip.contains(document.activeElement) ? document.activeElement.dataset.tabKey : null;
   strip.replaceChildren();
-  const chats = tabsFor(p);
   const entries=liveTabOrder(p);
   persistTabOrder(p,entries);
   for (const t of entries) {
@@ -1275,13 +1613,14 @@ function drawTabs(p) {
           : t.teamName || "新 Bot 群");
     const tab = btn(
       wrap,
-      t.icon ||
+      t.icon || (t.group?.activityOrigin && "activity") ||
         ((t.group?.mode || t.mode) === "solo" && "message-circle") ||
         "users",
       title.slice(0, 60),
       () => {if(!tabDrag&&!tabDragClick)activateTab(p,t);},
     );
     tab.title = t.path || title;
+    if(!t.group&&!t.node)draftButtons.set(t,tab);
     tab.dataset.tabKey = tabKey + ":open";
     tab.className = "tab-open";
     tab.setAttribute("aria-label", title);
@@ -1303,30 +1642,13 @@ function drawTabs(p) {
     wrap.ondragover=e=>{const pos=dropPosition(e);if(!pos)return;e.preventDefault();e.dataTransfer.dropEffect="move";wrap.classList.toggle("drop-before",!pos.after);wrap.classList.toggle("drop-after",pos.after);};
     wrap.ondragleave=e=>{if(!wrap.contains(e.relatedTarget))wrap.classList.remove("drop-before","drop-after");};
     wrap.ondrop=e=>{const pos=dropPosition(e);if(!pos)return;e.preventDefault();const moved=tabDrag.tab;tabDrag=null;tabDragClick=moved;setTimeout(()=>{if(tabDragClick===moved)tabDragClick=null;},120);reorderTab(p,moved,pos.to);};
-    const close = btn(wrap, "x", "", async () => {
-      if (t.node) return t.close();
-      if (
-        !t.group &&
-        (brief.dataset.context === t.id ? brief.value : drafts.get(t.id)) &&
-        !await confirmOwner("放弃这份未发送的草稿？")
-      )
-        return;
-      if(!chats.includes(t))return;
-      const closingOrder=liveTabOrder(p),closingIndex=closingOrder.indexOf(t);
-      chats.splice(chats.indexOf(t), 1);
-      drafts.delete(t.id);
-      if (brief.dataset.context === t.id) brief.value = "";
-      if (lastTabs.get(key(p)) === t) lastTabs.delete(key(p));
-      if (!selected) records(p);
-      if (!selected) {
-        drawTabs(p);
-        paint();
-        return;
-      }
-      const next=closingOrder[closingIndex-1]||closingOrder[closingIndex+1];
-      if (next) activateTab(p, next);
-      else emptyChat();
-    });
+    wrap.oncontextmenu = event => tabMenu(event,tab,entries,t,
+      items=>{ if (current === p) void closeTabs(p,items); },icon);
+    wrap.onauxclick = event => {
+      if (event.button === 1) { event.preventDefault(); void closeTabs(p,[t],true); }
+    };
+    wrap.onmousedown = event => { if (event.button === 1) event.preventDefault(); };
+    const close = btn(wrap, "x", "", e => closeTabs(p,[t], e.detail > 0));
     close.title = "关闭标签";
     close.dataset.tabKey = tabKey + ":close";
     close.className = "tab-close";
@@ -1334,9 +1656,15 @@ function drawTabs(p) {
   }
   const focused=focusKey&&[...strip.querySelectorAll("[data-tab-key]")].find(button => button.dataset.tabKey===focusKey);
   focused?.focus({preventScroll:true});
-  (focused?.closest(".tabItem")||strip.querySelector(".current"))?.scrollIntoView({block:"nearest",inline:"nearest"});
+  if (!tabSlots.apply()) revealActiveTab();
 }
-window.addEventListener("resize",()=>$("#openTabs .current")?.scrollIntoView({block:"nearest",inline:"nearest"}));
+const tabStrip=$("#openTabs");
+function revealActiveTab(){
+  if(tabStrip.classList.contains("closing-tabs") || tabStrip.scrollWidth<=tabStrip.clientWidth)return;
+  const target=tabStrip.querySelector(".tabItem:focus-within") || tabStrip.querySelector(".current");
+  target?.scrollIntoView({block:"nearest",inline:"nearest"});
+}
+window.addEventListener("resize",revealActiveTab);
 function avatarPicker(parent, selected, change) {
   const avatars = row(parent, "portraits");
   for (let i = 0; i < 9; i++) {
@@ -1357,13 +1685,25 @@ function defaultModel(p, profile) {
   // Old desktop versions kept a per-project preference until a Bot was configured.
   return profile.model ?? localStorage["model:" + key(p) + profile.id] ?? "";
 }
+function botIdentity({ id, name, avatar, color, role, memory }) {
+  return { profileId: id, name, avatar, color, role, memory };
+}
+function teamMember(p, profile) {
+  if (profile.remote) throw Error("远端代理只能通过委派执行任务");
+  return {
+    ...botIdentity(profile),
+    agent: profile.agent,
+    model: defaultModel(p, profile),
+    role: profile.role || "根据任务说明独立完成工作。",
+  };
+}
 function botDefaults(parent, p, profile, dirty = () => {}) {
   const pair = el("div", parent);
   pair.className = "bot-defaults";
   const choices = Object.entries(engines);
   if (!p) choices.unshift(["auto", "自动选择"]);
   const initial = profile?.agent ?? (!p ? "auto"
-    : p.agents.includes(preferred(p)) ? preferred(p) : p.agents[0] || "codex");
+    : p.agents.includes(preferred(p)) ? preferred(p) : p.agents[0] || "opencode");
   const selected = new Map();
   if (profile) selected.set(initial, defaultModel(p, profile));
   const engineSlot = el("div", pair);
@@ -1377,6 +1717,9 @@ function botDefaults(parent, p, profile, dirty = () => {}) {
   const modelSlot = el("div", pair);
   small(modelSlot, "默认模型");
   const menu = el("div", modelSlot);
+  const hint=el("div",parent);
+  hint.className="engine-offer-slot";
+  engineUI.bind(engine,p,{hint});
   const model = agent => selected.get(agent) ?? "";
   function draw() {
     menu.replaceChildren();
@@ -1403,6 +1746,25 @@ function botDefaults(parent, p, profile, dirty = () => {}) {
   }
   return { engine, model, reset };
 }
+function syncPrimaryIdentity(group, next) {
+  const bot = group.bots[0];
+  if (bot.profileId && bot.profileId !== next.id) throw Error("主会话成员身份不匹配");
+  // Identity follows the registered Bot, but an existing conversation owns
+  // its provider session and any explicitly selected harness or model.
+  const patch = botIdentity(next);
+  const previous = group.profile;
+  if (!bot.log.length && !bot.harnessModels && !bot.modelSelected && !harnessLocked(group, bot) &&
+      !primaryViews.get(group.id)?.turns?.length && bot.agent === previous.agent &&
+      bot.model === defaultModel(group.p, previous)) {
+    patch.agent = next.agent;
+    patch.model = defaultModel(group.p, next);
+  }
+  if (Object.keys(patch).every(k => bot[k] === patch[k]) &&
+      JSON.stringify(previous) === JSON.stringify(next)) return false;
+  group.profile = { ...next };
+  Object.assign(bot, patch);
+  return true;
+}
 function refreshBotDefaults(profile, next) {
   for (const [project, tabs] of chatTabs)
     for (const tab of tabs) {
@@ -1416,14 +1778,42 @@ function refreshBotDefaults(profile, next) {
   // Primary tabs are pre-created at startup, before the owner sends anything.
   for (const group of groups) {
     if (!group.primary || group.profile?.id !== profile.id) continue;
-    const bot = group.bots[0];
-    if (bot.log.length || bot.harnessModels || harnessLocked(group, bot) ||
-        primaryViews.get(group.id)?.turns?.length || bot.agent !== profile.agent ||
-        bot.model !== defaultModel(group.p, profile)) continue;
-    group.profile = { ...next };
-    Object.assign(bot, { name: next.name, agent: next.agent, model: defaultModel(group.p, next) });
-    saveGroup(group);
+    if (syncPrimaryIdentity(group, next)) saveGroup(group);
   }
+}
+function syncMemberIdentities(catalog) {
+  const people = new Map(catalog.filter(b => !b.remote).map(b => [b.id,b]));
+  const modified=[];
+  for (const g of groups) {
+    if (g.primary) continue;
+    let changed = false;
+    for (const member of g.bots) {
+      const profile = people.get(member.profileId || (g.mode === "solo" && g.profile?.id));
+      if (!profile) continue;
+      const patch = botIdentity(profile);
+      // A collaborative assignment has editable project-specific duties and
+      // preferences. Only regular chats inherit those from the Bot catalog.
+      if (g.mode !== "room" && g.mode !== "solo") {
+        delete patch.role;
+        delete patch.memory;
+      }
+      if (g.mode === "room") patch.role ||= "参与群聊，按用户要求完成任务。";
+      if (Object.keys(patch).every(k => member[k] === patch[k])) continue;
+      Object.assign(member,patch);
+      if (g.mode === "solo") g.profile = {...profile};
+      changed = true;
+    }
+    if (changed) modified.push(g);
+  }
+  if(!modified.length)return;
+  // A catalog migration can touch every conversation of a renamed Bot.
+  // Issue one transaction before any later run or deletion is persisted.
+  try{
+    const tx=db.transaction("tasks","readwrite");
+    const store=tx.objectStore("tasks");
+    tx.onabort=()=>notice("保存 Bot 身份变更失败，请检查本地磁盘空间");
+    for(const g of modified)store.put(g);
+  }catch(e){notice(e);}
 }
 // Only the owner's explicit confirmation on a chat card calls this function.
 async function applyBotProposal({ id, name, agent, model, role = "", memory = "" }) {
@@ -1525,6 +1915,17 @@ function editBot(profile) {
   small(behavior,"仅控制 Uwa 的记忆，不读取或覆盖外部引擎的记忆。");
   memory.rows = 3;
   const canBindInbox = !profile.remote && t.p && !t.p.target;
+  if(canBindInbox) {
+    const links = document.createElement("div");
+    links.className="bot-settings-links";
+    hint.after(links);
+    btn(links,"book-open","个人记忆",()=>{
+      const target=t.surface.querySelector(".memoryEditor");
+      target?.scrollIntoView({block:"start"});
+    }).type="button";
+    btn(links,"blocks","Skills 和 MCP",()=>openExtensions({botId:profile.id})).type="button";
+    btn(links,"calendar-clock","定时任务",()=>manageSchedules({botId:profile.id})).type="button";
+  }
   const inboxChoices = [["manual", "仅手动接收"]];
   if (canBindInbox) inboxChoices.push(["current", "自动接收 · 当前本地工作区"]);
   if (profile.inboxRoot && (!canBindInbox || profile.inboxRoot !== t.p.root))
@@ -1731,15 +2132,21 @@ function deleteBot(profile) {
       savedRooms().filter((r) => r.members.length),
     );
     const removed = (t) => t?.profile?.id === id || owns(t?.group);
+    const discard=slot=>{drafts.delete(slot);files.clear(slot);};
+    discardBotDrafts(localStorage,id,discard);
+    for(const g of groups.filter(owns))for(const member of g.bots)discard(draftKeyFor(g,member));
     for (const [k, tabs] of chatTabs) {
       if (removed(lastTabs.get(k))) lastTabs.delete(k);
+      for (const tab of tabs) if (!tab.group && tab.mode!=="solo") removeDraftMember(tab.roster,id);
       for (const tab of tabs.filter(removed)) {
         drafts.delete(tab.id);
+        files.clear(tab.id);
         tabs.splice(tabs.indexOf(tab), 1);
       }
     }
     if (removed(chatTab) || owns(selectedGroup)) {
-      if (!selectedGroup) brief.value = "";
+      brief.value = "";
+      brief.dataset.context = "";
       chatTab = null;
       selectedGroup = null;
       focusBot = null;
@@ -1761,7 +2168,7 @@ function deleteBot(profile) {
     $("#fields"),
     "从所有项目和普通群聊移除「" +
       profile.name +
-      "」。未发送的私聊草稿会丢失，已发送的记录仍可在收件箱查看。项目文件与已派发的协作任务不受影响。",
+    "」。删除其私聊草稿和定时计划，并从待派发的团队中移除该成员及其依赖。保留团队草稿、历史记录、项目文件和已派发的任务。",
   ).className = "hint";
   $("#modal .primary").textContent = "删除";
 }
@@ -1791,16 +2198,18 @@ function botContext(event, profile) {
     menu,
   );
 }
-function roomMembers(g) {
-  const ids = new Set(profiles().map((p) => p.id));
-  return g.bots.filter((b) => !b.profileId || ids.has(b.profileId));
+function roomMembers(g, ids = new Set(profiles().filter(p => !p.remote).map(p => p.id))) {
+  const members = g.bots.filter(b => !b.leftRoom && (!b.profileId || ids.has(b.profileId)));
+  const lead = members.findIndex(b => b.id === g.roomLead);
+  if (lead > 0) members.unshift(...members.splice(lead, 1));
+  return members;
 }
-function archived(g) {
+function archived(g, ids) {
   return (
     (g.mode === "solo" &&
       g.profile &&
-      !profiles().some((b) => b.id === g.profile.id)) ||
-    (g.mode === "room" && !roomMembers(g).length)
+      !(ids ? ids.has(g.profile.id) : profiles().some((b) => b.id === g.profile.id))) ||
+    (g.mode === "room" && !roomMembers(g, ids).length)
   );
 }
 function profiles() {
@@ -1824,7 +2233,9 @@ async function syncProfileCatalog(migrate) {
     ? await serviceRequest("bot.import", { profiles: old })
     : await serviceRequest("bot.list");
   const json = JSON.stringify(next);
-  if (JSON.stringify(old) === json) return false;
+  const changed = JSON.stringify(old) !== json;
+  if (migrate || changed) syncMemberIdentities(next);
+  if (!changed) return false;
   localStorage["uwa.contacts.profiles"] = json;
   return true;
 }
@@ -1858,23 +2269,21 @@ async function ensurePrimaryGroup(p,profile) {
   const id=key(p)+":"+profile.id;
   if(primaryOpening.has(id))return primaryOpening.get(id);
   const operation=(async()=>{
-    const primary=await serviceRequest("primary.ensure",{botId:profile.id,root:p.root});
+    const primary=await serviceRequest("primary.ensure",{botId:profile.id,root:p.root,checkTurns:true});
     let g=groups.find(x=>x.id===primary.id);
     if(g && (!g.primary || g.profile?.id!==profile.id || g.primaryNode!==primary.nodeId))
       throw Error("主会话身份不匹配");
     if(!g){
       g={id:primary.id,primary:true,primaryNode:primary.nodeId,mode:"solo",title:"主会话",profile:{...profile},
-        p:{...p},time:now(),bots:[{id:primary.id,profileId:profile.id,name:profile.name,agent:profile.agent,
-        avatar:profile.avatar,color:profile.color,memory:profile.memory,role:profile.role,model:defaultModel(p,profile),log:[]}]};
+        p:{...p},time:now(),bots:[{id:primary.id,...botIdentity(profile),agent:profile.agent,model:defaultModel(p,profile),log:[]}]};
       groups.push(g);
       try{await persistGroup(g);}catch(e){groups.splice(groups.indexOf(g),1);throw e;}
     }
-    if(g.profile.name!==profile.name){
-      g.profile={...g.profile,name:profile.name};
-      g.bots[0].name=profile.name;
-      await persistGroup(g);
-    }
+    const latest = profiles().find(b => b.id === profile.id);
+    if (!latest || latest.remote) throw Error("此 Bot 已不可用");
+    if (syncPrimaryIdentity(g, latest)) await persistGroup(g);
     primaryRegistry.set(id,g.id);
+    if(primary.hasTurns && !primaryViews.has(g.id))void refreshPrimary(g).catch(console.error);
     return g;
   })();
   primaryOpening.set(id,operation);
@@ -1890,23 +2299,69 @@ async function openPrimary(p,profile){
     const g=await ensurePrimaryGroup(p,profile);
     if(!g)return notice("远程主会话尚未支持；请使用已有的隔离任务入口");
     openChat(p,g,g.bots[0]);
-    await refreshPrimary(g);
   }catch(e){notice(e);}
 }
-const primaryViews=new Map();
-async function refreshPrimary(g){
-  if(!g?.primary||g.p.target)return;
-  const view=await serviceRequest("primary.read",{botId:g.profile.id,root:g.p.root});
-  if(view.id!==g.id || view.nodeId!==g.primaryNode)return;
-  const before=primaryViews.get(g.id);
-  const projection={messages:view.messages,turns:view.turns};
-  if(JSON.stringify(before)!==JSON.stringify(projection)){
-    primaryViews.set(g.id,projection);
-    if(live(g))renderLog(g.bots[0]);
+const {views:primaryViews,refresh:refreshPrimary,page:primaryPage}=primaryHistory({
+  localIds:localTurnIds,read:serviceRequest,
+  changed(g){
+    if(registerLatestQuestion(g,primaryViews.get(g.id).turns))refresh(g);
+    else {
+      if(live(g)){renderLog(g.bots[0]);refreshActivityBar(g);}
+      if(current){records(current);paint();}
+    }
+    syncActivityChat(g);
   }
+});
+function serviceActivities(g) {
+  const turns=g?.primary && primaryViews.get(g.id)?.turns;
+  if(!turns?.length)return [];
+  const cached=serviceActivityCache.get(g);
+  const dismissed=g.dismissedActivities?.length || 0;
+  if(cached?.turns===turns && cached.dismissed===dismissed)return cached.items;
+  const items=serviceActivityItems(g,turns);
+  serviceActivityCache.set(g,{turns,dismissed,items});
+  return items;
+}
+const serviceActivityCache=new WeakMap();
+function activityItems(g) {
+  const run=runs.get(g.bots[0].id);
+  if(!run)return serviceActivities(g);
+  return [...serviceActivities(g),...runningActivities(run.user,executionIssue(run)||run.progress,uid)];
+}
+function visibleActivities(g,children=groups) {
+  return activityView(g,children,activityItems(g));
+}
+function refreshActivityBar(g) {
+  if (selectedGroup !== g || !live(g)) return;
+  const old = board.querySelector(".activity-bar");
+  const focused = old && old===document.activeElement;
+  const next = activityBar(g);
+  if (old && next) old.replaceWith(next);
+  else if (old) old.remove();
+  else if (next) board.prepend(next);
+  if(focused)next?.focus({preventScroll:true});
+}
+function localTurnIds(b) {
+  const ids = new Set();
+  if (b.taskId) ids.add(b.taskId);
+  for (const item of b.log) if (item.taskId) ids.add(item.taskId);
+  return ids;
 }
 let profileSyncing = false, serviceReady = false;
 let inboxActiveTasks = [], inboxPendingMessages = [], primaryActiveTasks = [];
+let scheduleSummary=[],scheduleVersion=0,lastScheduleCheck=0;
+async function refreshSchedules(force=false) {
+  if (!force && Date.now()-lastScheduleCheck<9000) return false;
+  const token=++scheduleVersion;
+  lastScheduleCheck=Date.now();
+  const next=await serviceRequest("schedule.summary");
+  if(token!==scheduleVersion || !Array.isArray(next) || JSON.stringify(next)===JSON.stringify(scheduleSummary))return false;
+  scheduleSummary=next;
+  const attention=next.some(s=>scheduledActivity(s,null,Date.now())?.category==="attention");
+  $("#schedules").classList.toggle("needs-attention",attention);
+  $("#schedules").title=attention?"定时任务 · 有任务需要核对":"定时任务";
+  return true;
+}
 function botInboxActiveCount(profileId) {
   return inboxActiveTasks.filter(t => t.botId === profileId).length;
 }
@@ -1917,8 +2372,15 @@ async function refreshServiceProfiles() {
   if (!serviceReady || profileSyncing || document.hidden) return;
   profileSyncing = true;
   try {
+    const watch = [];
+    if (window.uwa.resume) {
+      for (const g of groups) if (!g.p.target)
+        for (const b of g.bots)
+          if (b.state === "状态未知" && b.taskId && !busy(b)) watch.push(b.taskId);
+    }
     const [changed, tasks, messages] = await Promise.all([
-      syncProfiles(), serviceRequest("task.list"), serviceRequest("message.list")
+      syncProfiles(), serviceRequest("task.list", {sidebar:true, watch}),
+      serviceRequest("message.list", {sidebar:true})
     ]);
     const activeInbox = tasks.filter(t => t.origin === "bot-inbox" && ["running", "cancelling"].includes(t.state));
     const pendingInbox = messages.filter(m => ["pending", "unknown"].includes(m.state));
@@ -1929,25 +2391,28 @@ async function refreshServiceProfiles() {
       const settled = new Set(tasks.filter(t => t.origin === "desktop" && !t.target &&
         ["failed","completed","cancelled"].includes(t.state)).map(t => t.id));
       for (const g of groups) {
-        if (g.p.target || g.mode !== "solo" || admissions.has(g.id)) continue;
-        const b = g.bots[0];
-        if (b.state !== "状态未知" || busy(b) || (b.taskId && !settled.has(b.taskId))) continue;
-        const entry = queue(g,b).find(item=>localUnknownQueue(g,b,item));
-        if (entry && (b.taskId || live(g))) void reconcileQueueRequest(g,b,entry);
-        else if (b.taskId && !b.pendingRun) void run(g,b,b.retry?.message || "",b.retry?.taskType || "chat",null,true);
+        if (g.p.target || admissions.has(g.id)) continue;
+        void restoreGroupRuns(g,settled);
       }
     }
     const activePrimary=tasks.filter(t=>knownPrimary.has(t.sessionId)&&["running","cancelling","unknown"].includes(t.state));
+    const watched=new Set([...primaryActiveTasks,...activePrimary].filter(t=>["cli","desktop"].includes(t.origin)).map(t=>t.sessionId));
     const primaryChanged=JSON.stringify(activePrimary.map(t=>t.id+":"+t.state))!==JSON.stringify(primaryActiveTasks.map(t=>t.id+":"+t.state));
     primaryActiveTasks=activePrimary;
     const inboxChanged = JSON.stringify(activeInbox.map(t => t.id)) !== JSON.stringify(inboxActiveTasks.map(t => t.id))
       || JSON.stringify(pendingInbox.map(m => m.id + ":" + m.delivery)) !== JSON.stringify(inboxPendingMessages.map(m => m.id + ":" + m.delivery));
     inboxActiveTasks = activeInbox;
     inboxPendingMessages = pendingInbox;
-    $("#inbox").title = "Bot 消息 · " + pendingInbox.length + " 条待处理 · " + activeInbox.length + " 个后台执行";
-    if(current && changed) await ensurePrimaryGroups(current);
+    $("#inbox").title = "活动中心 · " + pendingInbox.length + " 条 Bot 消息待处理 · " + activeInbox.length + " 个后台执行";
+    if(current && changed) {
+      await ensurePrimaryGroups(current);
+      if(selectedGroup && live(selectedGroup)) teamView(current);
+    }
     if(selectedGroup?.primary)await refreshPrimary(selectedGroup);
-    if (changed || inboxChanged || primaryChanged) {
+    for(const g of groups)if(g!==selectedGroup && g.primary && !g.p.target &&
+        (watched.has(g.id) || g.id===selectedGroup?.activityOrigin?.primaryId) && !busy(g.bots[0]))await refreshPrimary(g);
+    const plansChanged=await refreshSchedules(primaryChanged && activePrimary.length<knownPrimary.size).catch(()=>false);
+    if (changed || inboxChanged || primaryChanged || plansChanged) {
       if (current) { records(current); updateDispatch(selectedGroup); paint(); }
       else if (profiles().length) await openWorkspace();
     }
@@ -1957,9 +2422,11 @@ async function refreshServiceProfiles() {
 setInterval(refreshServiceProfiles, 2500);
 window.addEventListener("focus", refreshServiceProfiles);
 function eraseThread(p, title, g, t) {
+  if(pendingNewChats.has(t?.id) || admissions.has(g?.id) || workflows.has(g?.id))return notice("正在保存或执行，请稍后再删除");
   if(g?.primary)return notice("主会话不可删除；历史任务可单独删除");
   if (g?.bots.some(busy) || (g&&queueRows(g).some(({entry})=>entry.state==="sending"))) return notice("请先停止运行中的 Bot");
   modal("删除会话？", [], async () => {
+    if(pendingNewChats.has(t?.id) || admissions.has(g?.id) || workflows.has(g?.id) || (t && !tabsFor(p).includes(t)))throw Error("会话已变化，请稍后重试");
     if (g) {
       if (g.bots.some(busy) || queueRows(g).some(({entry})=>entry.state==="sending")) throw Error("请先停止运行中的 Bot");
       const database = await openDb();
@@ -1971,6 +2438,7 @@ function eraseThread(p, title, g, t) {
       });
       const i = groups.indexOf(g);
       if (i >= 0) groups.splice(i, 1);
+      if (g.activityOrigin) refreshActivityParent(g);
       if (g.bots.some((b) => b.id === localStorage["chat:" + key(p)]))
         localStorage.removeItem("chat:" + key(p));
     }
@@ -1982,6 +2450,7 @@ function eraseThread(p, title, g, t) {
     const matches = (id) =>
       id && (id === target?.id || (g && id.startsWith(g.id + ":")));
     for (const id of drafts.keys()) if (matches(id)) drafts.delete(id);
+    for (const id of [target?.id,...(g?.bots||[]).map(b=>g.id+":"+b.id)]) if(id)files.clear(id);
     if (matches(brief.dataset.context)) {
       brief.value = "";
       brief.dataset.context = "";
@@ -2781,6 +3250,7 @@ function openRemotePrimary(p,bot,sessionId=bot.primaryId){
   };
   controls();records(p);paint();void t.refresh();
 }
+const sidebarDepth=new Map();
 function records(p) {
   const box = $("#records");
   const scrollTop = box.scrollTop;
@@ -2805,16 +3275,17 @@ function records(p) {
     peer.title=p.target?"仅通过匹配且独立验证的 Server 管理远端路由":"明确管理本地收件/发件路由";
   }
 
-  const attention = groups.filter((g) => !archived(g) && !g.closed && !g.bots.some(busy) &&
-    (!g.primary || g.activities?.some(item => ["waiting","review"].includes(item.state)) ||
-      ["失败","已中断","状态未知"].includes(g.bots[0].state) || g.bots[0].queuePaused)).length;
+  let attention = 0;
+  for (const entry of centerRows()) if (entry.category === "attention") attention++;
   const inboxMessages = typeof botInboxPendingCount === "function" ? botInboxPendingCount() : 0;
   $("#attention").textContent = attention + inboxMessages || "";
-  $("#inbox").setAttribute("aria-label", "任务收件箱" + (attention ? ` · ${attention} 个待查看会话` : "") + (inboxMessages ? ` · ${inboxMessages} 条 Bot 消息待处理` : ""));
+  $("#inbox").setAttribute("aria-label", "活动中心与任务收件箱" + (attention ? ` · ${attention} 项需处理` : "") + (inboxMessages ? ` · ${inboxMessages} 条 Bot 消息待处理` : ""));
   const background = typeof botInboxActiveCount === "function" ? profiles().reduce((n, profile) => n + botInboxActiveCount(profile.id), 0) : 0;
   const runCount = $("#runCount");
-  runCount.hidden = !(runs.size || background);
-  runCount.textContent = [runs.size ? `${runs.size} 运行中` : "", background ? `${background} 后台任务` : ""].filter(Boolean).join(" · ");
+  const external=primaryActiveTasks.filter(t=>["cli","desktop"].includes(t.origin) && t.state!=="unknown" && !runs.has(t.sessionId));
+  const total=runs.size+external.length;
+  runCount.hidden = !(total || background);
+  runCount.textContent = [total ? `${total} 运行中` : "", background ? `${background} 后台任务` : ""].filter(Boolean).join(" · ");
   runCount.title = "所有项目的运行中 Bot 与已确认的收件箱后台执行";
   const contacts = new Map();
   function add(id, name, agent, profile) {
@@ -2853,16 +3324,22 @@ function records(p) {
   let groupList;
   if (teams.length) {
     const heading = row(box, "sidebar-section-heading");
-    el("strong", heading, "Groups");
+    el("strong", heading, "工作群");
     small(heading, teams.length).className = "sidebar-count";
     groupList = el("div", box);
     groupList.className = "sidebar-card-list";
     groupList.setAttribute("role", "group");
     groupList.setAttribute("aria-label", "Groups");
   }
+  const draftsByOwner=new Map();
+  for(const t of tabsFor(p))if(!t.group){
+    const owner=t.profile?.id || t.teamId || (t.mode==="solo" ? t.agent : null);
+    if(!draftsByOwner.has(owner))draftsByOwner.set(owner,[]);
+    draftsByOwner.get(owner).push(t);
+  }
   for (const c of [...people, ...teams]) {
     const id = key(p) + ":" + c.id;
-    const draftsHere = tabsFor(p).filter((t) => !t.group && (t.profile?.id || t.teamId || (t.mode === "solo" ? t.agent : null)) === c.id);
+    const draftsHere = draftsByOwner.get(c.id)||[];
     const count = c.chats.length + draftsHere.length;
     const primary = c.agent && c.profile ? c.chats.find(g => g.primary === true) : null;
     const hasPrimary = !!(c.agent && c.profile && !p.target && !c.profile.remote);
@@ -2880,8 +3357,9 @@ function records(p) {
         if (c.room) return createRoom(c.name, c.room.members, c.id);
         const g = c.chats[0];
         if (!g) return activateTab(p, draftsHere[0]);
-        if (g.mode === "room") return createRoom(c.name, g.bots, c.id);
-        roster = g.bots.map(({ name, agent, model, color, memory, role }) => ({ name, agent, model, color, memory, role }));
+        if (g.mode === "room") return createRoom(c.name, roomMembers(g), c.id);
+        roster = g.bots.map(({ profileId, name, agent, model, color, avatar, memory, role }) =>
+          ({ profileId, name, agent, model, color, avatar, memory, role }));
         newConversation(g.mode, { teamId: c.id, teamName: c.name });
       }
     };
@@ -2938,13 +3416,14 @@ function records(p) {
       const threadId = isPrimary ? `primary:${id}` : g?.id || t?.id;
       const button = control(el("button", line), threadId, "open");
       button.className = "thread" + (current ? " active" : "");
+      if(t)draftThreads.set(t,button);
       button.title = isPrimary && g?.title && g.title !== title ? title + " · " + g.title : title;
       button.setAttribute("aria-current", String(current));
       button.append(icon(isPrimary || !hasPrimary ? "message-circle" : "list-todo"));
       el("u", button, title);
       button.onclick = open;
       if (isPrimary) return { line, button };
-      const remove = control(btn(line, "trash-2", "", () => eraseThread(p, title, g, t)), threadId, "remove");
+      const remove = control(btn(line, "trash-2", "", () => eraseThread(p, t?draftTitle(t):title, g, t)), threadId, "remove");
       remove.className = "removeThread";
       remove.title = g?.bots.some(busy) ? "运行中，请先停止再删除" : hasPrimary ? "删除任务" : "删除会话";
       remove.setAttribute("aria-label", (hasPrimary ? "删除任务 " : "删除会话 ") + title.slice(0, 40));
@@ -2983,8 +3462,16 @@ function records(p) {
       } else if (g.bots.some(b => ["失败", "已中断", "状态未知"].includes(b.state))) {
         states.push("需处理");
         stateLabel("待处理", "failed");
+      } else if (hasWorkflow(g)) {
+        states.push("待继续");
+        stateLabel("待继续","needs-confirmation");
       }
       const queued = sidebarPendingCount(g);
+      const questions = !g.closed && g.bots.reduce((n,b)=>n+unanswered(b).length,0);
+      if (questions) {
+        states.push(questions+" 个问题待回答");
+        stateLabel(questions+" 待答","needs-confirmation");
+      }
       if (queued) {
         states.push(`${queued} 条待发送消息`);
         const tag = stateLabel(`${queued} 排队`, "thread-queue");
@@ -2992,22 +3479,32 @@ function records(p) {
       }
       button.setAttribute("aria-label", [title, ...states].join(" · "));
     }
+    const linkedActivities=new Set();
     if (hasPrimary) {
       if (primary) history(primary, true);
       else thread("主会话", false, () => openPrimary(p, c.profile), null, null, true);
-      if (primary && (primary.activities?.length || busy(primary.bots[0]))) {
-        const items = primary.activities || [];
-        const waiting = items.filter(a => a.state === "waiting").length;
-        const remaining = items.filter(a => a.state !== "done").length;
-        const list = control(btn(threads, "list-checks", "活动", () => showActivities(primary)), id, "activities");
-        list.className = "bot-activities";
-        el("b",list);
-        small(list, busy(primary.bots[0]) ? "处理中" : waiting ? waiting + " 待你处理" : remaining ? remaining + " 未完成" : items.length + " 已完成");
-        list.classList.toggle("waiting", !!waiting);
-      }
+      if(primary)activityThreads(threads,primary,c.chats,control,linkedActivities);
     }
     for (const t of draftsHere) thread(draftTitle(t), t === chatTab, () => activateTab(p, t), null, t);
-    for (const g of c.chats) if (g !== primary) history(g);
+    const depth=sidebarDepth.get(id)||24;
+    let shown=0,hidden=0;
+    for (const g of c.chats) if (g !== primary && !linkedActivities.has(g)) {
+      if(shown<depth || g===selectedGroup || g.approval || g.bots.some(busy)) {
+        history(g);shown++;
+      }else hidden++;
+    }
+    if(hidden){
+      const more=control(btn(threads,"chevron-down","更早的会话 · "+hidden,()=>{
+        sidebarDepth.set(id,depth+40);records(p);
+      }),id,"earlier");
+      more.className="more-threads";
+    }
+    if(depth>24){
+      const less=control(btn(threads,"arrow-up","收起历史",()=>{
+        sidebarDepth.delete(id);records(p);
+      }),id,"collapse");
+      less.className="more-threads";
+    }
   }
   if (focusKey) [...box.querySelectorAll("[data-sidebar-key]")].find((button) => button.dataset.sidebarKey === focusKey)?.focus({ preventScroll: true });
   box.scrollTop = scrollTop;
@@ -3033,7 +3530,12 @@ function openChat(p, g, b) {
   brief.focus();
 }
 function storeTeam() {
-  localStorage["team:" + projectKey] = JSON.stringify(roster);
+  if(chatTab&&!chatTab.group){
+    chatTab.roster=roster;
+    persistTabOrder(current,liveTabOrder(current));
+  }
+  try {localStorage["team:" + projectKey] = JSON.stringify(roster);}
+  catch {notice("无法保存默认团队，请检查本机存储空间");}
 }
 function emptyChat() {
   chatTab = null;
@@ -3044,7 +3546,7 @@ function emptyChat() {
   if (next) return activateTab(current, next);
   show(current);
 }
-function teamView(p, capture = true) {
+function teamView(p, capture = true, retainLog = false, workflowChanges) {
   if (capture) readingPositions.rememberBoard(board);
   hideSuggestions();
   if (projectKey !== key(p)) {
@@ -3080,6 +3582,7 @@ function teamView(p, capture = true) {
     brief.value = "";
     brief.dataset.context = "";
     renderQueue(null);
+    files.sync();
     board.replaceChildren();
     bindTimelines(null);
     scope.replaceChildren();
@@ -3095,7 +3598,18 @@ function teamView(p, capture = true) {
         ? "选择一个会话"
         : "创建你的第一个 Bot",
     );
-    btn(area, "plus", "新建 Bot", () => $("#createBot").click());
+    const actions=row(area,"workspace-actions");
+    if (profiles().length || projectGroups(p).length) {
+      const quick=btn(actions,"search","快速打开",()=>palette.open());
+      el("kbd",quick,window.uwa.mac?"⌘ P":"Ctrl P");
+    }
+    btn(actions, "plus", "新建 Bot", () => $("#createBot").click());
+    if(!p.agents.length)engineUI.offer(area,p);
+    const recent=projectGroups(p).find(g=>!g.closed && g.bots.some(b=>b.log.length));
+    if (recent) {
+      const resume=btn(area,"history","继续 "+(recent.profile?.name || recent.teamName || "")+" · "+recent.title,()=>openChat(p,recent,recent.bots[0]));
+      resume.className="recent-thread";
+    }
     records(p);
     drawTabs(p);
     paint();
@@ -3113,7 +3627,24 @@ function teamView(p, capture = true) {
     brief.dataset.context = draftKey;
     brief.value = drafts.get(draftKey) || "";
   }
-  board.replaceChildren();
+  files.sync();
+  // Keep the mounted history in place across admission, tool events and
+  // completion. Never move an iframe or reuse a log across conversations.
+  // Keep independent members' transcripts mounted on workflow status updates.
+  // Require an exact group, focus and ordered lane match before reusing DOM.
+  const lanes = workflowChanges && !selectedGroup.approval && !archived(selectedGroup) &&
+    board.querySelector(".flow-card")?.dataset.workflowId === selectedGroup.id &&
+    board.querySelector(".lanes");
+  const visible = lanes && selectedGroup.bots.filter(b => focusBot === "all" || focusBot === b.id);
+  const keepLanes = lanes && lanes.children.length === visible.length &&
+    visible.every((b,i) => lanes.children[i].querySelector(":scope > .log")?.id === "log-"+b.id);
+  const retained = retainLog && selectedGroup && !selectedGroup.approval && !archived(selectedGroup)
+    ? board.querySelector(".lane.focused > .log") : null;
+  if (keepLanes) {
+    for (const child of [...board.children]) if (child !== lanes) child.remove();
+  } else if (retained) {
+    for (const child of [...board.children]) if (!child.contains(retained)) child.remove();
+  } else board.replaceChildren();
   $("#chatTools").replaceChildren();
   scope.replaceChildren();
   records(p);
@@ -3139,7 +3670,7 @@ function teamView(p, capture = true) {
     btn($("#chatTools"), "trash-2", "删除会话", () =>
       eraseThread(current, selectedGroup.title, selectedGroup),
     );
-  } else if (selectedGroup) renderGroup(selectedGroup);
+  } else if (selectedGroup) renderGroup(selectedGroup, retained, keepLanes && {lanes,workflowChanges});
   else if (mode.value === "solo") renderSolo(p);
   else renderSetup(p);
   if (!$("#compose").hidden && (selectedGroup || mode.value === "solo")) {
@@ -3150,6 +3681,9 @@ function teamView(p, capture = true) {
   renderQueue(selectedGroup);
   updateDispatch(selectedGroup);
   paint();
+  // The chat tools temporarily release space when they are remounted.
+  // Reveal the active tab at the final width, preserving sticky close slots.
+  revealActiveTab();
   // The model bar and composer change the available height. Position logs
   // only after both are mounted, before the timeline reads their geometry.
   for (const log of board.querySelectorAll(".lane > .log")) {
@@ -3159,13 +3693,28 @@ function teamView(p, capture = true) {
   bindTimelines(selectedGroup?.id);
 }
 function newConversation(next, extra = {}) {
-  chatTab = { id: uid(), ...extra };
+  chatTab = { id: "draft:"+uid(), ...extra };
   tabsFor(current).push(chatTab);
   selectedGroup = null;
   focusBot = null;
   mode.value = next;
   show(current);
   brief.focus();
+}
+function clearContext(owner) {
+  // A primary session retains its own provider continuation in SQLite.
+  // Start an independent task without copying its session, log or queue.
+  const b=selectedGroup?.bots[0] || chatTab;
+  if(!selectedGroup && !brief.value.trim() && !files.hasDraft(chatTab.id)){
+    notice("当前已经是空白会话");
+    return;
+  }
+  const harness=b.harness || b.agent || owner?.agent;
+  newConversation("solo",{
+    ...(owner ? {profile:owner}:{}),harness,model:b.model,
+    harnessModels:{...b.harnessModels},efforts:{...b.efforts},
+  });
+  notice("已开始独立会话，原对话和草稿已保留");
 }
 function createRoom(name, members, teamId = uid()) {
   const g = {
@@ -3196,7 +3745,7 @@ function createRoom(name, members, teamId = uid()) {
   openChat(current, g, g.bots[0]);
 }
 $("#createGroup").onclick = async () => {
-  const available = profiles();
+  const available = profiles().filter(b => !b.remote);
   const selected = [];
   const names = new Set([
     ...savedRooms().map((r) => r.name),
@@ -3218,11 +3767,7 @@ $("#createGroup").onclick = async () => {
         return createRoom(room.name, selected, room.id);
       }
       if (selected.length > 6) throw Error("协作模式最多支持 6 个 Bot");
-      roster = selected.map((b) => ({
-        ...b,
-        model: defaultModel(current, b),
-        role: "根据任务说明独立完成工作。",
-      }));
+      roster = selected.map(b => teamMember(current, b));
       newConversation(workflow.value, { teamId: uid(), teamName: name.trim() });
     },
   );
@@ -3290,13 +3835,32 @@ function roomMessages(g) {
       return true;
     });
 }
-function roomLog(g) {
+function roomLog(g, currentTurnOnly = false) {
   const log = $("#roomLog");
   if (!log) return;
   const reading = captureReading(log);
-  log.replaceChildren();
+  streamNodes.delete(log);
   const messages = roomMessages(g);
-  for (let i = 0; i < messages.length; i++) {
+  const start = currentTurnOnly ? trimToTurn(log, messages) : 0;
+  if (!start) log.replaceChildren();
+  if (!messages.length && g.mode === "room" && !archived(g) && !g.bots.some(busy)) {
+    const members = roomMembers(g);
+    const intro = el("div", log);
+    intro.className = "chat-intro room-intro";
+    const faces = row(intro, "room-faces");
+    for (const b of members.slice(0, 5)) badge(faces, b);
+    el("h2", intro, g.teamName);
+    el("p", intro, members.length + " 位成员 · 默认由 " + members[0].name + " 回复");
+    const actions = row(intro);
+    if (members.length > 1)
+      btn(actions, "at-sign", "点名协作", () => {
+        brief.focus();
+        brief.setRangeText("@", brief.selectionStart, brief.selectionEnd, "end");
+        brief.dispatchEvent(new Event("input"));
+      });
+    btn(actions, "settings-2", "设置本次协作", () => editRoomSession(g));
+  }
+  for (let i = start; i < messages.length; i++) {
     const m = messages[i];
     if (m.kind !== "user") {
       const author = row(log, "author");
@@ -3318,51 +3882,160 @@ function roomLog(g) {
     block.className = "msg " + m.kind;
     markReading(block,m.kind==="user" && m.turn ? readingId("room-turn",m.turn,"user") : localReadingId(m.source));
     if (m.kind === "reply") {
-      renderReply(block, m.body, !busy(m.sender));
-      highlightMentions(block, g.bots);
+      drawReply(block, m.source, m.sender, false, g.bots);
     } else if (m.kind === "user") appendMentions(block, m.body, g.bots);
     else block.textContent = m.body;
+    files.render(block,m,g.p);
   }
-  for (const b of g.bots.filter(busy)) processingStatus(log,b.name+" 正在处理…");
+  for (const b of g.bots.filter(busy)) liveProgress(log,b,g,b.name);
+  firstLogRows.set(log, log.firstElementChild);
   restoreReading(log,reading);
 }
-function renderRoom(g) {
+function editRoomSession(g) {
+  const members = roomMembers(g);
+  const available = profiles().filter(b => !b.remote && !members.some(m => m.profileId === b.id));
+  const lead = members[0];
+  if (!lead || !live(g)) return;
+  const locked = () => admissions.has(g.id) || queue(g,null).length ||
+    g.bots.some(b => busy(b) || b.pendingRun || b.state === "状态未知");
+  if (locked()) return notice("请在执行和排队结束后调整本次协作");
+  modal("本次协作", [["memory", "共享说明（可选）", g.roomBrief, "textarea"]], async ({memory}) => {
+    if (!live(g) || locked()) throw Error("会话状态已变化，请稍后重试");
+    const people = profiles().filter(p => !p.remote);
+    if (!members.length || !members.some(b => b.id === owner.value) ||
+        members.some(b => b.profileId && !people.some(p => p.id === b.profileId)))
+      throw Error("成员已变化，请重新选择");
+    const before = { roomLead:g.roomLead, roomBrief:g.roomBrief, bots:g.bots };
+    const active = new Set(members.map(b => b.id));
+    const additions = members.filter(b => !g.bots.includes(b));
+    // Retain departed authors and their history, without changing the order
+    // of stored members or the stable IDs used by tabs and drafts.
+    g.bots = [...g.bots, ...additions].map(b => ({...b, leftRoom:!active.has(b.id)}));
+    g.roomLead = owner.value;
+    g.roomBrief = memory.trim();
+    try { await persistGroup(g); }
+    catch (error) { Object.assign(g,before); throw error; }
+    if (live(g)) teamView(current);
+  });
+  const fields = $("#fields");
+  const notes = fields.querySelector("textarea");
+  notes.maxLength = 2000;
+  notes.placeholder = "例如，文案面向新用户，交付前请附上验证结果。";
+  const section = el("div", fields);
+  section.className = "room-config";
+  fields.prepend(section);
+  const list = el("div", section);
+  list.className = "chosenBots";
+  const invite = el("select", section);
+  invite.setAttribute("aria-label", "邀请成员加入本次会话");
+  const label = el("label", section, "未点名时由谁回复");
+  const owner = el("select", section);
+  label.htmlFor = owner.id = "room-owner";
+  const draw = () => {
+    const saved = owner.value || lead.id;
+    list.replaceChildren();
+    owner.replaceChildren();
+    for (const member of members) {
+      const remove = btn(list, "x", member.name, () => {
+        if (members.length < 2) return;
+        members.splice(members.indexOf(member), 1);
+        const profile = profiles().find(p => p.id === member.profileId && !p.remote);
+        if (profile) available.push(profile);
+        draw();
+      });
+      remove.type = "button";
+      remove.disabled = members.length < 2 || !member.profileId;
+      remove.setAttribute("aria-label", "移出本次会话 " + member.name);
+      owner.add(new Option(member.name,member.id));
+    }
+    if (members.some(b => b.id === saved)) owner.value = saved;
+    invite.replaceChildren(new Option(available.length ? "添加成员…" : "全部成员已加入",""));
+    invite.disabled = !available.length;
+    for (const p of available) invite.add(new Option(p.name,p.id));
+  };
+  invite.onchange = () => {
+    const index = available.findIndex(p => p.id === invite.value);
+    if (index < 0) return;
+    const [profile] = available.splice(index,1);
+    members.push(g.bots.find(b => b.profileId === profile.id) ||
+      {...teamMember(g.p,profile),id:uid(),log:[]});
+    draw();
+  };
+  draw();
+  small(fields, "仅影响本会话。新成员可见近期群聊和共享说明。移出成员会保留历史消息。");
+  $("#modal .primary").textContent = "保存";
+}
+function renderRoom(g, retained) {
   $("#title").textContent = g.teamName;
+  if (retained) {
+    roomLog(g,true);
+    return;
+  }
   const lane = el("div", board);
   lane.className = "lane focused";
-  const members = row(lane, "roomMembers");
-  for (const b of roomMembers(g)) {
+  const bar = row(lane, "room-bar");
+  const members = row(bar, "roomMembers");
+  const people = roomMembers(g);
+  for (const b of people) {
     const item = el("button", members);
     badge(item, b);
     el("u", item, b.name);
+    if (b === people[0]) small(item, "默认");
     item.title = "@" + b.name;
+    item.onmousedown = event => event.preventDefault();
     item.onclick = () => {
-      brief.setRangeText(
-        (brief.selectionStart ? " " : "") + "@" + b.name + " ",
-        brief.selectionStart,
-        brief.selectionEnd,
-        "end",
-      );
-      brief.focus();
+      const start = brief.selectionStart, end = brief.selectionEnd;
+      const address = memberAddress(roomMembers(g), b, brief.value.slice(0,start), brief.value.slice(end));
+      brief.setRangeText(address, start, end, "end");
       brief.dispatchEvent(new Event("input"));
+      hideSuggestions();
     };
   }
+  const edit = btn(bar, "settings-2", "", () => editRoomSession(g));
+  edit.title = "设置本次协作";
+  edit.setAttribute("aria-label",edit.title);
   const log = el("div", lane);
   log.className = "log";
   log.id = "roomLog";
   roomLog(g);
   brief.placeholder =
-    "发消息给 " + roomMembers(g)[0].name + "，@ 其他成员或引用文件";
+    "发消息给 " + people[0].name + "，/ 选指令，@ 其他成员或引用文件";
   $("#dispatch").lastChild.textContent = "发送";
 }
-async function sendRoom(g,text,raw) {
-  const recipients=roomRecipients(roomMembers(g),text);
-  if(recipients.some(b=>!current.agents.includes(b.agent)))
-    return notice("所选成员的引擎未安装");
-  if(recipients.length>1){
-    const context=brief.dataset.context,project=current;
-    if(!await confirmOwner("多个 Bot 将同时操作当前项目，确认发送？")||current!==project||selectedGroup!==g||brief.dataset.context!==context||brief.value!==raw)return;
+async function confirmRoomRoute(g,text,previous) {
+  const members = roomMembers(g);
+  const {found, recipients, issues} = roomRoute(members,text);
+  if (!recipients.length) return;
+  if (recipients.some(b => !current.agents.includes(b.agent))) {
+    notice("所选成员的引擎未安装");
+    return;
   }
+  const changed = previous && (previous.length !== recipients.length ||
+    recipients.some(b => !previous.includes(b.id)));
+  if (issues.length || changed || (!previous && recipients.length > 1)) {
+    const signature = bots => JSON.stringify(bots.map(b => [b.id,b.name,b.agent,b.model,memberEffort(b)]));
+    const before = signature(members);
+    const details = [previous ? "确认保存群聊消息？" : "确认群聊收件人？"];
+    for (const issue of issues.slice(0,4))
+      details.push((issue.reason === "ambiguous" ? "名称有歧义" : "未找到群成员") + " · " + issue.token.slice(0,36));
+    if (issues.length > 4) details.push("另有 " + (issues.length - 4) + " 处点名未识别");
+    if (changed) details.push("原收件人 · " + previous.map(id => g.bots.find(b => b.id === id)?.name || "已移除").join("、"));
+    details.push((found.length ? "仅发送给 " : "发送给默认成员 ") + recipients.map(b => b.name).join("、"));
+    if (recipients.length > 1) details.push("多个 Bot 将同时操作当前项目。");
+    if (issues.length) details.push("取消后可修改点名。");
+    if (!await confirmOwner(details.join("\n"))) return;
+    if (signature(roomMembers(g)) !== before) {
+      notice("群成员或设置已变化，请重新确认");
+      return;
+    }
+  }
+  return recipients;
+}
+async function sendRoom(g,text,raw) {
+  const context=brief.dataset.context,project=current;
+  if(text.length>100000)return notice("消息最多 100000 字符");
+  const recipients = await confirmRoomRoute(g,text);
+  if(!recipients||current!==project||!live(g)||brief.dataset.context!==context||brief.value!==raw||g.approval||workflows.has(g.id))return;
   if(!g.bots.some(b=>b.log.length)&&!queue(g,null).length)g.title=text;
   return enqueueMessages(g,recipients,text,raw);
 }
@@ -3377,6 +4050,7 @@ function soloProfile() {
     name: chatTab.profile?.name || legacyNames[engine],
     agent: engine,
     model: $("#soloModel").value.trim(),
+    efforts: effortMap(chatTab.efforts),
     color: chatTab.profile?.color ?? Object.keys(engines).indexOf(engine),
     harnessModels: chatTab.harnessModels,
     memory: chatTab.profile?.memory || "",
@@ -3393,20 +4067,19 @@ function mountModel(parent, p, engine, value, onChange) {
     load: async (project) => api(project.root ? project : {root: await window.uwa.workspace()}, "opencodeModels"),
   });
 }
+function mountEffort(parent, owner, engine, model, change) {
+  parent.querySelector(":scope > .effort-slot")?.remove();
+  const slot=el("div",parent);
+  slot.className="effort-slot";
+  return effortControl(slot,{owner,engine,model,change,icon});
+}
 
 function harnessPicker(parent, p, active, change) {
   const wrap = row(parent, "harness");
   wrap.append(icon("cpu"));
-  createIcons({icons,root:wrap});
   const select = choice(wrap, Object.entries(engines), active, change);
   select.setAttribute("aria-label", "切换引擎（Harness）");
-  for (const option of select.options) {
-    if (!p.agents.includes(option.value)) {
-      option.disabled = true;
-      option.textContent += " · 未检测到";
-    }
-  }
-  wrap.classList.toggle("missing", !p.agents.includes(active));
+  engineUI.bind(select,p,{harness:true});
   select.title = "只切换当前会话的引擎，保留近期对话和 Bot 身份";
   return select;
 }
@@ -3433,7 +4106,10 @@ function switchHarness(g, bot, agent, model) {
         bot.log.push({kind:"handover", from, time:now(), body:engines[from] + " → " + engines[agent]});
     }
   }
-  if (model !== undefined) bot.model = model;
+  if (model !== undefined) {
+    bot.model = model;
+    bot.modelSelected = true;
+  }
   refresh(g);
   brief.focus({preventScroll:true});
 }
@@ -3443,7 +4119,9 @@ function conversationModel(g) {
   const active = members.find(b => b.id === g.modelTarget) || members[0];
   if (!active) return;
   if (multiple && members.length > 1) {
-    const target = choice(scope, members.map(b => [b.id, b.name]), active.id,
+    const field = el("label",scope,"配置");
+    field.className = "member-config";
+    const target = choice(field, members.map(b => [b.id, b.name]), active.id,
       id => {
         g.modelTarget = id;
         draw(members.find(b => b.id === id));
@@ -3463,10 +4141,23 @@ function conversationModel(g) {
     select.disabled = !!harnessLocked(g, bot);
     if (select.disabled) select.title = "运行或排队中，结束后可切换引擎";
     slot.replaceChildren();
-    mountModel(slot, { ...g.p, ...bot.work }, bot.agent, bot.model, value => {
+    const picker = mountModel(slot, { ...g.p, ...bot.work }, bot.agent, bot.model, value => {
+      if (!picker.isConnected || !live(g)) return;
+      // Older persisted queues lack a model snapshot. Capture the original
+      // choice before the first edit, including an explicit engine default.
+      for (const entry of queue(g, g.mode === "room" ? null : bot)) {
+        if (entry.recipients && !entry.recipients.includes(bot.id)) continue;
+        (entry.models ||= {})[bot.id] ??= bot.model || "";
+      }
       bot.model = value;
+      bot.modelSelected = true;
+      refreshEffort?.();
       saveGroup(g);
     });
+    const refreshEffort=mountEffort(scope,bot,bot.agent,picker,()=>saveGroup(g));
+    if (select.disabled) picker.querySelector("summary").title = "只影响之后发送的消息，不改变已排队的模型";
+    if(!select.disabled && !current.agents.includes(bot.agent) && !current.agents.includes("opencode"))
+      engineUI.offer(engine,current,select);
   }
   draw(multiple ? active : members.find(b => b.id === focusBot) || active);
 }
@@ -3520,27 +4211,22 @@ function renderSolo(p) {
       (value) => {
         if (!profile) localStorage[modelKey] = value;
         currentTab.model = value;
+        refreshEffort?.();
+        persistTabOrder(p,liveTabOrder(p));
       },
     );
     control.id = "soloModel";
     currentTab.model = control.value;
+    const refreshEffort=mountEffort(scope,currentTab,key,control,()=>persistTabOrder(p,liveTabOrder(p)));
     help.replaceChildren();
     details.open = !installed;
     if (installed) {
       btn(help, "log-in", "在终端登录或检查账号", () => launch(key));
     } else {
-      const packages = {
-        codex: "@openai/codex",
-        claude: "@anthropic-ai/claude-code",
-        gemini: "@google/gemini-cli",
-        opencode: "opencode-ai",
-      };
-      help.append(
-        "在" + (p.target ? "远程主机" : "本机") + "安装并登录 " + engines[key],
-      );
-      el("pre", help, "npm install -g " + packages[key]);
+      help.append(p.agents.length?"请切换到可用的引擎":"先安装一个引擎即可开始对话");
+      if(!p.agents.includes("opencode"))engineUI.offer(area,p,engine);
     }
-    btn(help, "refresh-cw", "重新检测引擎", () => connect(p));
+    btn(help, "settings-2", "管理引擎与更新", () => engineUI.manage(p,engine));
     $("#dispatch").disabled = !installed;
     paint();
   }
@@ -3548,7 +4234,7 @@ function renderSolo(p) {
   brief.placeholder =
     "给 " +
     (chatTab.profile?.name || legacyNames[activeEngine]) +
-    " 发消息，@ 提及 Bot 或引用文件";
+    " 发消息，/ 选指令，@ 提及 Bot 或引用文件";
   $("#dispatch").lastChild.textContent = "发送";
 }
 let mentionSeq = 0;
@@ -3561,9 +4247,9 @@ function mentionCandidates() {
 }
 function appendMentions(parent, text, bots) {
   let offset = 0;
-  for (const {bot,start,end} of botMentions(bots, text)) {
+  for (const {start,end} of botMentions(bots, text)) {
     parent.append(text.slice(offset,start));
-    const mark = el("mark",parent,"@" + bot.name);
+    const mark = el("mark",parent,text.slice(start,end));
     mark.className = "bot-mention";
     offset = end;
   }
@@ -3574,7 +4260,7 @@ function highlightMentions(block, bots) {
   const nodes = [];
   while (walker.nextNode()) {
     const node = walker.currentNode;
-    if (node.data.includes("@") && !node.parentElement.closest("pre,code,a,button,mark,.katex")) nodes.push(node);
+    if (node.data.includes("@") && !node.parentElement.closest("pre,code,a,blockquote,button,mark,.katex")) nodes.push(node);
   }
   for (const node of nodes) {
     const fragment = document.createDocumentFragment();
@@ -3594,10 +4280,46 @@ function selectSuggestion(index = 0) {
   const buttons = [...suggestions.children];
   if (!buttons.length) return;
   const selected = buttons[(index + buttons.length) % buttons.length];
+  delete suggestions.dataset.ambiguous;
   for (const button of buttons) button.classList.toggle("current", button === selected);
   selected.scrollIntoView({block:"nearest"});
 }
 const briefIME=imeGuard(brief);
+const slash=installSlashCommands({
+  brief,icon,notice,
+  onDismiss(){updateDraftTitle(chatTab);updateDispatch(selectedGroup);},
+  context(){
+    const owner=(selectedGroup||chatTab)?.profile;
+    return {project:current,botId:!current?.target && !owner?.remote && owner?.id};
+  },
+  readSkills:p=>serviceRequest("extension.list",{root:p.root}),
+  actions(){
+    const owner=(selectedGroup||chatTab)?.profile;
+    const botId=!owner?.remote?owner?.id:undefined;
+    const local=current && !current.target && !owner?.remote;
+    const model=$("#modelBar .model-picker");
+    const effort=$("#modelBar .effort-trigger:enabled");
+    const engine=$("#modelBar .harness select:enabled");
+    const button=id=>{
+      const b=$("#"+id);
+      return b && !b.disabled && !b.closest("[hidden]") && (()=>b.click());
+    };
+    return {
+      new:(selectedGroup?.mode||mode.value)==="solo" && !owner?.remote &&
+        (()=>newConversation("solo",owner?{profile:owner}:{})),
+      clear:(selectedGroup?.mode||mode.value)==="solo" && !owner?.remote &&
+        (()=>clearContext(owner)),
+      model:model && (()=>{model.open=true;}),
+      effort:effort && (()=>effort.click()),
+      engine:engine?.openEngineMenu && (()=>engine.openEngineMenu()),
+      attach:button("addAttachment"),screenshot:button("captureScreen"),mention:button("ref"),
+      schedule:local && (()=>manageSchedules({botId})),
+      skills:local && (()=>openExtensions({botId})),
+      history:()=>palette.open("#"),commands:()=>palette.open(">"),
+      engines:()=>engineUI.manage(current,engine),
+    };
+  },
+});
 // Chromium may commit its final composition input before compositionend.
 // Refresh matches once the IME has released the text, without sending Enter.
 brief.addEventListener("compositionend", () => {
@@ -3608,14 +4330,18 @@ brief.addEventListener("compositionend", () => {
 });
 brief.oninput = async (event) => {
   if(brief.dataset.context)drafts.set(brief.dataset.context,brief.value);
-  updateDispatch(selectedGroup);
   hideSuggestions();
-  if(briefIME.active||event?.isComposing)return;
+  const composing=briefIME.active||event?.isComposing;
+  if(!composing)slash.input(event);
+  if(!slash.open)updateDraftTitle(chatTab);
+  updateDispatch(selectedGroup);
+  if(composing||slash.open)return;
   const end = brief.selectionStart;
   const before = brief.value.slice(0,end);
   if (!current || !before.includes("@")) return;
   const candidates = mentionCandidates();
-  const prefix = mentionQuery(candidates,before);
+  const suffix = brief.value.slice(end);
+  const prefix = mentionQuery(candidates,before,suffix);
   if (prefix === null) return;
   const seq = mentionSeq;
   const base = prefix.slice(0, prefix.lastIndexOf("/") + 1);
@@ -3623,16 +4349,19 @@ brief.oninput = async (event) => {
     return;
   suggestions.replaceChildren();
   if (!base) {
-    const matches = candidates.filter(b => b.name.toLowerCase().includes(prefix.toLowerCase()));
-    // An exact name already rendered as a chip must win over a longer match.
-    matches.sort((a,b) => Number(b.name === prefix) - Number(a.name === prefix));
+    const folded = prefix.toLowerCase();
+    const matches = candidates.filter(b => b.name.toLowerCase().includes(folded));
+    const rank = b => b.name === prefix ? 0 : b.name.toLowerCase() === folded ? 1 : 2;
+    matches.sort((a,b) => rank(a) - rank(b));
     for (const member of matches) {
       const button = el("button", suggestions);
       badge(button, member);
       el("u", button, "@" + member.name);
       small(button,engines[member.agent]);
       button.onclick = () => {
-        brief.setRangeText(member.name, end - prefix.length, end, "end");
+        const start = end - prefix.length - 1;
+        const address = memberAddress(candidates,member,before.slice(0,start),suffix);
+        brief.setRangeText(address, start, end, "end");
         brief.dispatchEvent(new Event("input"));
         hideSuggestions();
         brief.focus();
@@ -3640,26 +4369,31 @@ brief.oninput = async (event) => {
     }
     suggestions.hidden = !suggestions.children.length;
     selectSuggestion();
+    // Enter alone must not silently resolve e.g. @LUNA to Luna or luna.
+    if (matches.length > 1 && rank(matches[0]) < 2 && rank(matches[0]) === rank(matches[1]))
+      suggestions.dataset.ambiguous = "true";
   }
+  // Bot choices are local and immediate. Wait for typing to settle before
+  // listing a directory (which may involve SSH), and skip accepted chips.
+  await new Promise(resolve => setTimeout(resolve, 80));
+  if (seq !== mentionSeq || briefIME.active || brief.selectionStart !== end) return;
   let list;
   try {
     list = await api(current, "list", { path: base });
   } catch {
     return;
   }
-  if (seq !== mentionSeq) return;
+  if (seq !== mentionSeq || briefIME.active || brief.selectionStart !== end) return;
   const q = prefix.slice(base.length).toLowerCase();
   for (const [file, isDir] of list
     .filter(([n]) => n.toLowerCase().includes(q))
     .slice(0, 10)) {
     btn(suggestions, isDir ? "folder" : "file", base + file, () => {
-      // A Chinese filename may start with a Bot's complete name, e.g. 小舟文档.md.
-      const path = base + file + (isDir ? "/" : " ");
-      const qualify = !base && botMentions(candidates,"@" + path).length > 0;
-      const text = (qualify ? "./" : "") + path;
+      const text = fileMention(candidates,base,file,isDir);
       brief.setRangeText(text, end - prefix.length, end, "end");
       hideSuggestions();
       if(brief.dataset.context)drafts.set(brief.dataset.context,brief.value);
+      updateDraftTitle(chatTab);
       updateDispatch(selectedGroup);
       brief.focus();
       if (isDir) brief.oninput();
@@ -3674,6 +4408,10 @@ document.addEventListener("pointerdown", (e) => {
 });
 
 function renderSetup(p) {
+  for (const b of roster) b.slotId ||= uid();
+  for(const b of roster) {
+    b.after=(b.after||[]).filter(id=>roster.some(member=>member.slotId===id));
+  }
   const intro = el("div", board);
   intro.className = "intro";
   badge(intro, { color: 0 });
@@ -3687,7 +4425,7 @@ function renderSetup(p) {
           p.agents.map((a) => engines[a]).join(" · ") +
           "  /  " +
           (p.target || "本地")
-      : "没有检测到 AI CLI，请先在项目所在机器安装并登录。",
+      : "先安装一个引擎，再给成员分配任务。",
   );
   info.className = "hint";
   const groupName = el("input", board);
@@ -3702,7 +4440,7 @@ function renderSetup(p) {
   const actions = row(board, "caption");
   el("u", actions, "团队成员 · " + roster.length);
   el("b", actions);
-  btn(actions, "refresh-cw", "检测引擎", () => connect(p));
+  btn(actions, "cpu", "管理引擎", () => engineUI.manage(p));
   btn(actions, "plus", "添加 Bot", () => {
     if (roster.length >= 6) return notice("每组最多 6 个 Bot");
     roster.push({
@@ -3718,7 +4456,7 @@ function renderSetup(p) {
     storeTeam();
     teamView(p);
   });
-  const savedBots = profiles();
+  const savedBots = profiles().filter(b => !b.remote);
   if (savedBots.length) {
     choice(
       actions,
@@ -3728,16 +4466,9 @@ function renderSetup(p) {
         const profile = savedBots.find((b) => b.id === id);
         if (!profile) return;
         if (roster.length >= 6) return notice("每组最多 6 个 Bot");
-        if (roster.some((b) => b.name === profile.name))
+        if (roster.some((b) => b.profileId === profile.id || b.name === profile.name))
           return notice("这位 Bot 已加入");
-        roster.push({
-          name: profile.name,
-          agent: profile.agent,
-          color: profile.color,
-          memory: profile.memory,
-          model: defaultModel(p, profile),
-          role: "根据任务说明独立完成工作。",
-        });
+        roster.push(teamMember(p, profile));
         storeTeam();
         teamView(p);
       },
@@ -3777,16 +4508,23 @@ function renderSetup(p) {
       modal(
         "Bot 身份与记忆",
         [
-          ["name", "显示名称", b.name],
+          ...(!b.profileId ? [["name", "显示名称", b.name]] : []),
           ["memory", "每次任务附带的项目记忆（可选）", b.memory || ""],
         ],
         (data) => {
-          Object.assign(b, data);
+          if (!b.profileId) {
+            const name = data.name.trim();
+            validateBotName(name);
+            if (roster.some(member => member !== b && member.name === name))
+              throw Error("请使用不同的成员名称");
+            b.name = name;
+          }
+          b.memory = data.memory;
           storeTeam();
           teamView(p);
         },
       ),
-    ).title = "编辑身份和记忆";
+    ).title = b.profileId ? "编辑本次项目记忆，名称请在 Bot 设置中修改" : "编辑身份和记忆";
     if (roster.length > 1)
       btn(h, "x", "", () => {
         roster.splice(i, 1);
@@ -3796,12 +4534,14 @@ function renderSetup(p) {
     const engine = row(card);
     const drawModel = () => {
       modelSlot.replaceChildren();
-      mountModel(modelSlot, p, b.agent, b.model, (value) => {
+      const control=mountModel(modelSlot, p, b.agent, b.model, (value) => {
         b.model = value;
+        refreshEffort?.();
         storeTeam();
       });
+      const refreshEffort=mountEffort(engine,b,b.agent,control,storeTeam);
     };
-    choice(
+    const teamEngine=choice(
       engine,
       Object.entries(engines).map(([key, label]) => [
         key,
@@ -3815,6 +4555,7 @@ function renderSetup(p) {
         drawModel();
       },
     );
+    engineUI.bind(teamEngine,p);
     const modelSlot = el("div", engine);
     drawModel();
     const role = el("textarea", card);
@@ -3825,6 +4566,15 @@ function renderSetup(p) {
       b.role = role.value;
       storeTeam();
     };
+    if(mode.value==="parallel" && roster.length>1)
+      dependencyChoices(card,b,roster,(prior,checked)=>{
+        const before=b.after;
+        b.after=checked?[...before,prior.slotId]:before.filter(id=>id!==prior.slotId);
+        try {
+          createWorkflow({mode:"parallel",bots:roster.map(m=>({...m,id:m.slotId}))});
+          storeTeam();return true;
+        } catch(e){b.after=before;notice(e);return false;}
+      });
     const foot = row(card);
     small(foot, "0" + (i + 1));
     el("b", foot);
@@ -3868,11 +4618,14 @@ function renderSetup(p) {
     const check = el("input", scope);
     check.type = "checkbox";
     check.checked = isolated;
-    check.onchange = () => (isolated = check.checked);
+    check.onchange = () => {
+      chatTab.isolated=isolated=check.checked;
+      persistTabOrder(p,liveTabOrder(p));
+    };
     scope.append("独立工作树");
     scope.title = "从 HEAD 创建独立分支，不含未提交文件";
   }
-  brief.placeholder = "描述团队目标，使用 @ 引用文件…";
+  brief.placeholder = "描述团队目标，/ 选指令，@ 引用文件…";
   $("#dispatch").lastChild.textContent =
     mode.value === "lead" ? "生成分工" : "派发任务";
 }
@@ -3902,21 +4655,38 @@ function live(g) {
     !$("#team").hidden
   );
 }
-function refresh(g) {
-  saveGroup(g);
+function refresh(g, {persist = true, retainLog = false, workflowChanges} = {}) {
+  if (persist) saveGroup(g);
+  if (g.activityOrigin) refreshActivityParent(g);
+  if (g.primary) syncActivityChat(g);
   if (live(g)) {
-    teamView(current);
+    teamView(current, true, retainLog && (g.mode === "solo" || g.mode === "room"), workflowChanges);
   } else if (current) {
     records(current);
     paint();
   }
 }
+// Concurrent workflow steps can start or finish together. Save each change
+// immediately but redraw the current view at most once per frame.
+const pendingWorkflowViews = new WeakMap();
+function refreshWorkflow(g,member) {
+  saveGroup(g);
+  const changes=pendingWorkflowViews.get(g) || new Set();
+  if (member) changes.add(member);
+  if (pendingWorkflowViews.has(g)) return;
+  pendingWorkflowViews.set(g,changes);
+  requestAnimationFrame(() => {
+    pendingWorkflowViews.delete(g);
+    if (groups.includes(g)) refresh(g, {persist:false,workflowChanges:changes});
+  });
+}
 function last(b) {
   return b.log.filter((x) => x.kind === "reply").at(-1)?.body || "";
 }
-function remember(g, b, kind, body, metadata = {}) {
+// These mutations are always followed by refresh(), which persists the log
+// together with its queue state. Do not snapshot an intermediate cursor.
+function remember(b, kind, body, metadata = {}) {
   b.log.push({ kind, body, time: now(), ...metadata });
-  saveGroup(g);
 }
 function history(b) {
   return b.log
@@ -3926,8 +4696,12 @@ function history(b) {
     .join("\n")
     .slice(-14000);
 }
-function run(g, b, message, taskType = "chat", room, resume = false) {
+function run(g, b, message, taskType = "chat", room, resume = false, attachments=b.pendingRun?.attachments) {
   if (busy(b)) return Promise.resolve(false);
+  const step=hasWorkflow(g) && stepFor(g,b,taskType);
+  if (hasWorkflow(g) && !step) return Promise.resolve(false);
+  if (step && !(activeStep(step) || resume && step.state==="unknown"))return Promise.resolve(false);
+  if (step && resume)step.state="running";
   if (!resume && b.pendingRun && !draining.has(queueKey(g,b.pendingRun.room?null:b)))
     return Promise.resolve(false);
   if (!resume) {
@@ -3935,16 +4709,20 @@ function run(g, b, message, taskType = "chat", room, resume = false) {
     g.time = now();
     groups.sort((a, b) => b.time - a.time);
     b.started = now();
-    b.retry = { message, taskType };
+    b.retry = { message, taskType, attachments };
     delete b.taskId;
     b.eventCursor = 0;
   }
   b.state = "运行中";
   const casual = room || g.mode === "solo";
-  const delegateProfile = profiles().find((p) => p.id === g.profile?.id);
+  const botId = b.profileId || (g.mode === "solo" ? g.profile?.id : undefined);
+  const delegateProfile = botId && profiles().find((p) => p.id === botId);
+  const model = b.pendingRun?.model ?? b.model;
+  const effort=b.pendingRun ? b.pendingRun.effort : memberEffort(b);
   const allowDelegation =
     !g.p.target &&
     g.mode === "solo" &&
+    botId === g.profile?.id &&
     delegateProfile?.delegateEnabled === true;
   const prompt = [
     allowDelegation
@@ -3953,15 +4731,19 @@ function run(g, b, message, taskType = "chat", room, resume = false) {
         " 委派，并用 uwa delegate wait ID 等待真实结果，汇报 diff、SHA、验证命令和退出码。子任务仅操作独立 Git 快照，不自动合并或推送。"
       : null,
     casual ? richGuide : null,
-    g.primary ? activityGuide(g.activities, message) : null,
+    g.primary ? activityGuide(activityView(g, groups), message) : null,
+    g.activityOrigin ? activityTaskGuide(g,!b.session && activityContext(g)?.reference) : null,
     g.mode === "solo" && !g.p.target ? proposalGuide : null,
+    g.mode === "solo" && !g.p.target ? questionGuide : null,
+    g.mode === "solo" && !g.p.target && botId ? scheduleGuide() : null,
     g.mode === "solo" && message.includes("@") ? "这是你和用户的私聊。@ 仅用于引用其他 Bot，除非用户明确要求转交或联系，否则不要转发消息或委派任务。" : null,
-    "你的名字是" + b.name + "。",
+    "你的名字是" + (delegateProfile?.name || b.name) + "。",
     casual
       ? "自然回应当前消息。问候和闲聊直接回答，不要调用工具或检查项目。只有用户的请求需要时才操作工作区。"
       : "职责：" + b.role,
     casual && b.role ? "职责：" + b.role : null,
     b.memory ? "工作偏好：" + b.memory : null,
+    room && g.roomBrief ? "本次协作共享说明：\n" + g.roomBrief : null,
     room?.context ? "近期群聊记录（供参考）：\n" + room.context : null,
     !casual && message !== g.title ? "协作目标：" + g.title : null,
     g.isolate ? "当前工作树只包含基线版本。请勿切换分支、合并或推送。" : null,
@@ -3974,10 +4756,9 @@ function run(g, b, message, taskType = "chat", room, resume = false) {
     .join("\n\n");
   const userLogIndex=b.log.length;
   if (!resume && room)
-    b.log.push({ kind: "user", time: now(), body: message, turn: room.turn });
+    b.log.push({ kind: "user", time: now(), body: message, turn: room.turn, attachments });
   else if (!resume)
     remember(
-      g,
       b,
       "user",
       taskType === "plan"
@@ -3985,7 +4766,8 @@ function run(g, b, message, taskType = "chat", room, resume = false) {
         : taskType === "summary"
           ? "汇总各成员的执行报告"
           : message,
-      b.pendingRun ? {queueId:b.pendingRun.id} : {},
+      b.pendingRun ? {queueId:b.pendingRun.id, decisionId:b.pendingRun.decisionId, mobileId:b.pendingRun.mobileId, attachments} :
+        step ? {workflowRequestId:step.requestId} : {attachments},
     );
   return new Promise((resolve) => {
     const calls = new Map();
@@ -3995,11 +4777,17 @@ function run(g, b, message, taskType = "chat", room, resume = false) {
       )) {
         if (entry.tool?.id) calls.set(entry.tool.id, entry);
       }
-    const token = { remote: !!g.p.target };
+    const user=(g.primary||g.activityOrigin) && (resume ? b.log.findLast(m=>m.kind==="user") : b.log[userLogIndex]);
+    const token = { remote: !!g.p.target, replies: new WeakSet(), settings:{model,effort}, user,
+      progress:user?.progressHistory?.at(-1)?.text };
+    if (resume) {
+      for (let i = b.log.length - 1; i >= 0 && b.log[i].kind !== "user"; i--)
+        if (b.log[i].kind === "reply") token.replies.add(b.log[i]);
+    }
     runs.set(b.id, token);
     let reply =
         resume && b.log.at(-1)?.kind === "reply" ? b.log.at(-1) : undefined,
-      update;
+      update, toolsChanged = false, activityChanged=false;
     const finish = (error, stop = false, unknown = false, denial) => {
       if (runs.get(b.id) !== token) return;
       for (const m of calls.values())
@@ -4037,27 +4825,34 @@ function run(g, b, message, taskType = "chat", room, resume = false) {
         },()=>{b.queuePaused="保存失败，请重新确认";refresh(g);resolve(false);});
         return;
       }
-      if (error && !stop) remember(g, b, "error", String(error));
+      if (error && !stop) remember(b, "error", String(error));
       const result=unknown?"unknown":stop?"cancelled":error?"failed":"success";
+      if(step)finishStep(g,step,result,now());
       if (g.mode === "solo" && !g.p.target && !unknown) {
         const start = resume ? b.log.findLastIndex(x => x.kind === "user") : userLogIndex;
         const user = b.log[start];
         if (user?.kind === "user") {
           const answer = b.log.slice(start + 1).findLast(x => x.kind === "reply");
+          if((g.primary||g.activityOrigin) && answer && user.progressHistory?.length)answer.progressHistory=user.progressHistory;
           if (g.primary) finishActivities(g, user, answer, result === "success", uid, now());
+          if (g.activityOrigin) recordActivityResult(g, answer, result === "success", now());
           if (answer && result === "success") {
-            const parsed = readProposal(answer.body, profiles());
+            const schedule=botId && readSchedule(answer.body,()=>crypto.randomUUID());
+            if (schedule) Object.assign(answer,schedule);
+            const question = attachQuestion(b,answer,uid,now());
+            const parsed = !question && readProposal(answer.body, profiles());
             if (parsed) Object.assign(answer, parsed);
           }
         }
       }
+      const answered = !!b.pendingRun?.decisionId;
       finishQueuedRun(g,b,result);
       if(result!=="success" && queue(g,g.mode==="room"?null:b).some(item=>item.state==="pending"))
         (g.mode==="room"?g:b).queuePaused ||= unknown?"发送状态未知，先核对运行结果":stop?"已停止当前回复":"上一条消息失败";
-      refresh(g);
+      if (step) refreshWorkflow(g,b);
+      else refresh(g, {retainLog:!answered});
       resolve(result==="success");
       scheduleQueues(g);
-      if (activityPanel?.group === g) activityPanel.draw();
     };
     token.stop = () => {
       if (token.stopping) return;
@@ -4068,11 +4863,16 @@ function run(g, b, message, taskType = "chat", room, resume = false) {
         refresh(g);
       } else finish("", true);
     };
-    refresh(g);
+    if (step) refreshWorkflow(g,b);
+    else refresh(g, {retainLog:!resume});
     const onEvent = (e) => {
       if (runs.get(b.id) !== token) return;
-      if (e?.taskId && b.taskId !== e.taskId) {
-        if((g.primary||b.pendingRun)&&!resume&&b.log[userLogIndex]?.kind==="user")b.log[userLogIndex].taskId=e.taskId;
+      if (step && e?.taskId && step.taskId && step.taskId!==e.taskId)
+        return finish("收到其他执行的回执，请先核对原任务",false,true);
+      const firstReceipt = e?.taskId && b.taskId !== e.taskId;
+      if (firstReceipt) {
+        if(step)step.taskId=e.taskId;
+        if((g.primary||b.pendingRun||step)&&!resume&&b.log[userLogIndex]?.kind==="user")b.log[userLogIndex].taskId=e.taskId;
         b.taskId = e.taskId;
         b.eventCursor = 0;
         if(live(g)){renderQueue(g);paint();}
@@ -4080,30 +4880,68 @@ function run(g, b, message, taskType = "chat", room, resume = false) {
       if (e?.seq && e.seq <= b.eventCursor) return;
       if (e?.seq) b.eventCursor = e.seq;
 
-      if (!e || e.done)
-        return finish(
-          e?.error || (!e ? "连接已断开" : ""),
-          e?.state === "cancelled",
-          !e || e?.state === "unknown",
-          e?.localQueueAdmissionDenied,
-        );
+      if (!e) return finish("连接已断开", false, true);
       if (e.session) b.session = e.session;
+      if(e.connection){
+        token.connection=e.connection;
+        toolsChanged=activityChanged=true;
+      }
+      if (typeof e.progress==="string" && e.progress.trim()) {
+        token.progress=e.progress.trim().slice(0,180);
+        if(user){
+          const history=user.progressHistory ||= [];
+          if(history.at(-1)?.text!==token.progress)history.push({text:token.progress,time:now()});
+          if(history.length>12)history.shift();
+        }
+        toolsChanged=activityChanged=true;
+      }
       if (e.tokens) b.tokens = (b.tokens || 0) + e.tokens;
-      if (e.tool) recordTool(b.log, calls, e.tool);
-      if (e.text) {
+      if (e.tool) {
+        toolsChanged = true;
+        if(user && !user.usedTool)user.usedTool=activityChanged=true;
+        recordTool(b.log, calls, e.tool);
+        if(e.tool.name && token.lastTool!==e.tool.name) {
+          token.lastTool=e.tool.name;
+          if(!token.progress)activityChanged=true;
+        }
+      }
+      if (e.text || e.attachments || e.attachmentNotice) {
         if (!reply || b.log.at(-1) !== reply) {
           reply = { kind: "reply", body: "", time: now(),...(g.primary&&b.taskId?{taskId:b.taskId}:{}) };
+          token.replies.add(reply);
           b.log.push(reply);
         }
-        reply.body += e.text;
+        if(e.text)reply.body += e.text;
+        if(e.attachments || e.attachmentNotice) {
+          reply.attachments=e.attachments;
+          reply.attachmentNotice=e.attachmentNotice;
+          reply.body=stripReport(reply.body);
+        }
       }
-      if (e?.taskId) saveGroup(g);
-      if (!update)
+      if (e.done) {
+        if (step && Number.isSafeInteger(e.exitCode))step.exitCode=e.exitCode;
+        return finish(e.error || (e.state==="failed" || (step && Number.isSafeInteger(e.exitCode) && e.exitCode!==0)?"任务执行失败":""), e.state === "cancelled",
+          e.state === "unknown", e.localQueueAdmissionDenied);
+      }
+      // Persist the admission immediately. Subsequent chunks and their
+      // matching event cursor are checkpointed together, including on finish.
+      if (firstReceipt) saveGroup(g);
+      else checkpointStream(g);
+      if (!update && (e.text || e.tool || e.progress || e.connection))
         update = setTimeout(() => {
           update = null;
-          saveGroup(g);
-          if (live(g)) g.mode === "room" ? roomLog(g) : renderLog(b);
-        }, 130);
+          if (live(g) && (toolsChanged || !updateStreamingReply(g, b, reply))) {
+            if (g.mode === "room") roomLog(g,true);
+            else renderLog(b, true);
+          }
+          if(activityChanged && (g.primary||g.activityOrigin)) {
+            if(g.primary)refreshActivityBar(g);
+            else refreshActivityParent(g);
+            if(current)records(current);
+          }
+          if(g.primary)syncActivityChat(g);
+          toolsChanged = activityChanged = false;
+        }, 24);
     };
     async function start() {
       if (resume) {
@@ -4114,112 +4952,161 @@ function run(g, b, message, taskType = "chat", room, resume = false) {
         );
         return;
       }
-      if (g.isolate && !b.work) {
-        b.work = await api(g.p, "worktree", { id: b.id });
-        saveGroup(g);
+      if (g.isolate && (!b.work || step)) {
+        const work=await ensureWorktree(g.p,b.id,api,b.work);
         if (!busy(b) || runs.get(b.id) !== token) return;
+        b.work = work;
+        saveGroup(g);
+      }
+      if(step) {
+        // The prompt may leave the process only after its immutable identity
+        // and the exact worktree are durable together.
+        step.state="running";
+        await persistGroup(g);
+        if(runs.get(b.id)!==token)return;
       }
       const workspace = { ...g.p, ...b.work };
       token.channel = window.uwa.open(
         {
           ...workspace,
           bot: true,
-          botId: b.profileId || g.profile?.id,
+          botId,
+          ...(attachments?.length?{attachments}:{}),
+          ...(!g.p.target && window.uwa.attachments && ["room","solo"].includes(g.mode) ? {returnFiles:true}:{}),
           sessionId: g.primary ? g.id : g.id + ":" + b.id,
           ...(g.primary?{primary:true,primaryInput:message}:{}),
-          ...(b.pendingRun?{requestKey:queueRequestKey(g,b,b.pendingRun.id)}:{}),
+          ...(b.pendingRun?{requestKey:queueRequestKey(g,b,b.pendingRun.id)}:
+            step&&!g.p.target?{requestKey:queueRequestKey(g,b,step.requestId)}:{}),
           allowDelegation,
           delegationCheck: allowDelegation
             ? delegateProfile.delegateCheck
             : undefined,
           agent: b.agent,
-          model: b.model,
+          model,
+          ...(effort?{effort}:{}),
           session: g.primary ? undefined : b.session,
           prompt,
         },
         onEvent,
       );
     }
-    start().catch((e) => finish(e.message));
+    start().catch((e) => finish(e.message,false,!!(step && resume)));
   });
 }
+function recoveryBotId(g,b) {
+  return b.profileId || (g.mode === "solo" ? g.profile?.id : null);
+}
 function localUnknownQueue(g,b,entry) {
-  return !!(g.mode==="solo"&&!g.p.target&&b&&entry?.state==="unknown"&&b.pendingRun?.id===entry.id&&
-    !b.pendingRun.room&&b.state==="状态未知");
+  if (g.p.target || !b || (g.mode==="solo" && !recoveryBotId(g,b)) ||
+      entry?.state !== "unknown" || b.pendingRun?.id !== entry.id || b.state !== "状态未知") return false;
+  return g.mode === "room" ? b.pendingRun.room && entry.recipients.includes(b.id) : !b.pendingRun.room;
+}
+function unknownEntry(g,b) {
+  return b.pendingRun && queue(g,g.mode==="room"?null:b).find(item=>localUnknownQueue(g,b,item));
 }
 async function reconcileQueueRequest(g,b,entry,interactive=false) {
-  if(!window.uwa.resume||!localUnknownQueue(g,b,entry)||busy(b)||admissions.has(g.id))return;
+  if(!localUnknownQueue(g,b,entry)||busy(b)||admissions.has(g.id))return;
   const original=b.pendingRun;
-  const scope={requestKey:queueRequestKey(g,b,entry.id),botId:b.profileId||g.profile?.id,
+  const room = g.mode === "room", owner = room ? g : b;
+  const valid = () => groups.includes(g) && unknownEntry(g,b) === entry &&
+    b.pendingRun === original && !busy(b);
+  const logged = b.log.find(item=>item.kind==="user"&&(room ? item.turn : item.queueId)===entry.id);
+  const recovered = {kind:"user", body:entry.text, time:entry.created, recovered:true,
+    attachments:entry.attachments,
+    decisionId:entry.decisionId, mobileId:entry.mobileId,
+    ...(room ? {turn:entry.id} : {queueId:entry.id})};
+  const scope={requestKey:queueRequestKey(g,b,entry.id),botId:recoveryBotId(g,b),
     sessionId:g.primary?g.id:g.id+":"+b.id,root:b.work?.root||g.p.root};
   // Never call open/start. Only explicit confirmation can retire a missing
   // receipt, and only after excluding delayed admission in the same transaction.
-  admissions.add(g.id);
+  if (interactive) admissions.add(g.id);
   let redraw = interactive;
   if(interactive)refresh(g);
   try {
     const result=await serviceRequest("task.request",scope);
-    if(!groups.includes(g)||!localUnknownQueue(g,b,entry)||b.pendingRun!==original||busy(b))return;
+    if(!valid() || (interactive ? !live(g) : admissions.has(g.id)))return;
     if(result?.requestKey!==scope.requestKey)throw Error("原请求回执不匹配");
-    const task=result.task;
+    let task=result.task;
     if(!task){
-      if (!interactive) return;
-      notice("尚无原请求的接收回执，未重发。");
-      if (!g.primary || b.taskId || !await confirmOwner("关闭这条未接收的请求？\n保留聊天记录，阻止延迟送达。原消息和后续队列不会自动发送。") ||
-          !live(g) || !localUnknownQueue(g,b,entry)) return;
-      const result = await serviceRequest("task.retireMissing",scope);
-      if (result?.retired !== scope.requestKey) throw Error("关闭请求未确认，请重新核对");
-      if (!b.log.some(m=>m.queueId===entry.id))
-        b.log.push({kind:"user",body:entry.text,time:entry.created,queueId:entry.id});
+      if (b.taskId || logged?.taskId) throw Error("已有任务编号但回执不匹配，保持暂停");
+      if (result.retired !== scope.requestKey) {
+        if (!interactive) return;
+        notice("尚无原请求的接收回执，未重发。");
+        if (!await confirmOwner("关闭发给 " + b.name + " 的未接收请求？\n保留聊天记录，阻止延迟送达。原消息和后续队列不会自动发送。") ||
+            !live(g) || !valid()) return;
+        const closed = await serviceRequest("task.retireMissing",scope);
+        if (closed?.retired !== scope.requestKey) throw Error("关闭请求未确认，请重新核对");
+        if (!valid()) return;
+      }
+      if (!interactive) admissions.add(g.id);
+      redraw = true;
+      if (!logged) b.log.push(recovered);
       b.state = "已中断";
       finishQueuedRun(g,b,"failed");
-      remember(g,b,"error","此条消息未送达，已关闭请求。");
+      remember(b,"error","未送达 " + b.name + "，已关闭请求。");
       return;
     }
     if(typeof task.id!=="string"||!task.id||task.botId!==scope.botId||task.sessionId!==scope.sessionId||task.target||task.origin!=="desktop"||
-       (b.taskId&&b.taskId!==task.id))throw Error("原请求任务身份不匹配，保持暂停");
+       (b.taskId&&b.taskId!==task.id)||(logged?.taskId&&logged.taskId!==task.id))
+      throw Error("原请求任务身份不匹配，保持暂停");
     if(task.state==="unknown"){
-      if (g.primary && interactive) {
-        primaryActiveTasks = [...primaryActiveTasks.filter(t=>t.id !== task.id),task];
-        showInterrupted(g);
-        interrupted.querySelector("button")?.click();
-      } else if (interactive) notice("执行结果仍未知，原消息不会重发。");
-      return;
+      if (!interactive || !await confirmOwner("已核对 " + b.name + " 的工作区并确认这次执行已结束？\n将这次中断记为失败，保留历史记录。不会停止进程、重发消息或继续排队的任务。") ||
+          !valid() || !live(g)) return;
+      const closed = await serviceRequest("task.acknowledgeInterrupted",{...scope,id:task.id,updated:task.updated});
+      if (closed?.id !== task.id || closed.state !== "failed") throw Error("中断任务尚未关闭，请重新核对");
+      if (!valid()) return;
+      if (g.primary) primaryActiveTasks = primaryActiveTasks.filter(t=>t.id !== task.id);
+      b.session = null;
+      task = closed;
     }
+    if(!window.uwa.resume)throw Error("当前客户端无法恢复原任务，保持暂停");
     if(!["running","cancelling","completed","failed","cancelled"].includes(task.state))throw Error("原任务状态未确认");
+    if (!interactive) admissions.add(g.id);
     redraw = true;
     const before={taskId:b.taskId,eventCursor:b.eventCursor,started:b.started,retry:b.retry,state:entry.state,
-      paused:b.queuePaused,logLength:b.log.length};
-    const logged=b.log.find(item=>item.kind==="user"&&item.queueId===entry.id);
-    if(logged?.taskId&&logged.taskId!==task.id)throw Error("原请求聊天记录身份不匹配，保持暂停");
+      paused:owner.queuePaused,logLength:b.log.length};
     const previousLogTaskId=logged?.taskId;
     if(logged)logged.taskId=task.id;
     // New runs record queueId before their durable admission. If the log write
     // itself was lost, recover that exact input; legacy entries with an existing
     // task ID keep their existing transcript unchanged.
-    if(!logged&&!b.taskId)b.log.push({kind:"user",body:entry.text,time:task.started,queueId:entry.id,taskId:task.id,recovered:true});
+    if(!logged&&!b.taskId)b.log.push({...recovered,time:task.started,taskId:task.id});
     b.eventCursor=b.taskId===task.id?b.eventCursor||0:0;
-    b.taskId=task.id;b.started=task.started;b.retry={message:entry.text,taskType:"chat"};entry.state="sending";
-    if(queue(g,b).some(item=>item!==entry&&item.state==="pending"))b.queuePaused||="原请求已找到，后续消息需确认后继续";
+    b.taskId=task.id;b.started=task.started;b.retry={message:entry.text,taskType:"chat",attachments:entry.attachments};
+    // A room turn can still have other unresolved recipients. Keep their
+    // controls available while this member is streaming its original reply.
+    if (!room) entry.state="sending";
+    if(queue(g,room?null:b).some(item=>item!==entry&&item.state==="pending"))
+      owner.queuePaused||="原请求已找到，后续消息需确认后继续";
     try{await persistGroup(g);}catch(error){
       b.taskId=before.taskId;b.eventCursor=before.eventCursor;b.started=before.started;b.retry=before.retry;
-      entry.state=before.state;b.queuePaused=before.paused;b.log.splice(before.logLength);
+      entry.state=before.state;owner.queuePaused=before.paused;b.log.splice(before.logLength);
       if(logged){if(previousLogTaskId===undefined)delete logged.taskId;else logged.taskId=previousLogTaskId;}throw error;
     }
     // Reattach only to the exact existing task/event cursor. A terminal task
     // replays recorded events; a live task waits for its original outcome.
-    void run(g,b,entry.text,"chat",null,true);
+    void run(g,b,entry.text,"chat",room ? {turn:entry.id} : null,true);
   }catch(error){if(interactive)notice(error.message||error);else console.error("Reconcile original queue admission",error.message);}
-  finally{admissions.delete(g.id);if(redraw)refresh(g);}
+  finally{if(redraw){admissions.delete(g.id);refresh(g);}}
 }
 function restoreRuns() {
   if (!window.uwa.resume) return;
-  for (const g of groups)
+  for (const g of groups) void restoreGroupRuns(g);
+}
+async function restoreGroupRuns(g,settled) {
+    if (g.workflow?.invalid) return;
     for (const b of g.bots) {
       if (b.state !== "状态未知" || busy(b)) continue;
-      const entry=g.mode==="solo"?queue(g,b).find(item=>localUnknownQueue(g,b,item)):null;
-      if(entry){void reconcileQueueRequest(g,b,entry);continue;}
+      if (settled && (b.taskId ? !settled.has(b.taskId) : !live(g))) continue;
+      const entry=unknownEntry(g,b);
+      if(entry){await reconcileQueueRequest(g,b,entry);continue;}
+      const step=currentStep(g,b);
+      if(step){await reconcileStep(g,step);continue;}
       if(!b.taskId)continue;
+      if (settled) {
+        if (!b.pendingRun) void run(g,b,b.retry?.message || "",b.retry?.taskType || "chat",null,true);
+        continue;
+      }
       serviceRequest("task.get", { id: b.taskId })
         .then((task) => {
           if (task.state === "unknown") return;
@@ -4244,194 +5131,497 @@ function handoff(b) {
     last(b).slice(-10000)
   );
 }
-async function plan(g) {
-  workflows.add(g.id);
-  try { return await planTeam(g); }
-  finally { workflows.delete(g.id); refresh(g); scheduleQueues(g); }
-}
-async function planTeam(g) {
-  const lead = g.bots[0];
-  const workers = g.bots.slice(1);
-  const ok = await run(
-    g,
-    lead,
-    "仅做规划，不修改文件。为以下每位成员各分配一个不重叠的任务，包含验收标准。只返回 JSON 字符串数组，按成员顺序，每人一个字符串。\n" +
-      workers.map((x) => x.name + "：" + x.role).join("\n"),
-    "plan",
-  );
-  if (!ok) return;
+const checkingSteps=new WeakSet();
+async function reconcileStep(g,step,interactive=false) {
+  const b=stepMember(g,step);
+  const valid=()=>groups.includes(g) && !busy(b) && step.state==="unknown" && !g.workflow.abandoned;
+  if(!valid() || checkingSteps.has(step))return;
+  checkingSteps.add(step);
   try {
-    const text = last(lead),
-      items = JSON.parse(
-        text.slice(text.indexOf("["), text.lastIndexOf("]") + 1),
-      );
-    if (
-      items.length !== workers.length ||
-      items.some((x) => typeof x !== "string" || !x.trim())
-    )
-      throw Error();
-    workers.forEach((x, i) => (x.assignment = items[i]));
-  } catch {
-    remember(g, lead, "tool", "未能解析分工，请参照回复手动调整。");
-    workers.forEach((x) => (x.assignment = x.role));
-  }
-  g.approval = true;
-  refresh(g);
-}
-async function execute(g,start=0) {
-  const structured=["lead","relay"].includes(g.mode);
-  if(structured)workflows.add(g.id);
-  try { return await executeTeam(g,start); }
-  finally { if(structured)workflows.delete(g.id); refresh(g); scheduleQueues(g); }
-}
-async function executeTeam(g, start = 0) {
-  g.approval = false;
-  if (g.mode === "relay") {
-    for (const b of g.bots.slice(start)) b.state = "排队中";
-    for (let i = start; i < g.bots.length; i++) {
-      const b = g.bots[i];
-      if (
-        !(await run(
-          g,
-          b,
-          i
-            ? "接续上一位成员的工作，完成自己的职责。\n" +
-                handoff(g.bots[i - 1])
-            : g.title,
-          "relay",
-        ))
-      ) {
-        for (const next of g.bots.slice(i + 1)) next.state = "等待接力";
+    if(g.p.target) {
+      if(interactive && await confirmOwner("已检查远端工作区并确认 "+b.name+" 的进程已结束？\n将此步骤标为已中断。保留执行记录，不会重发。") && valid() && live(g)){
+        finishStep(g,step,"cancelled",now());
+        b.session=null;
         refresh(g);
-        return;
       }
+      return;
     }
-  } else {
-    const members = g.mode === "lead" ? g.bots.slice(1) : g.bots;
-    const ok = await Promise.all(
-      members.map((b) => run(g, b, b.assignment || g.title, "worker")),
-    );
-    if (g.mode === "lead" && ok.every(Boolean)) await summarize(g);
+    const scope={requestKey:queueRequestKey(g,b,step.requestId),botId:b.profileId||null,
+      sessionId:g.id+":"+b.id,root:b.work?.root||g.p.root};
+    const receipt=await serviceRequest("task.request",scope);
+    if(!valid() || (interactive && !live(g)))return;
+    let task=verifyStepReceipt(step,b,scope,receipt);
+    if(!task){
+      if(receipt.retired!==scope.requestKey){
+        if(!interactive)return;
+        if(!await confirmOwner("尚未收到 "+b.name+" 的执行回执。关闭原请求？\n关闭后原请求不能延迟送达。需要手动重新开始此步骤。") || !live(g) || !valid())return;
+        const closed=await serviceRequest("task.retireMissing",scope);
+        if(closed?.retired!==scope.requestKey)throw Error("原请求尚未关闭，请再次核对");
+      }
+      if(valid()){
+        finishStep(g,step,"cancelled",now());
+        remember(b,"error","原请求未送达，已关闭。");
+        refresh(g);
+      }
+      return;
+    }
+    if(task.state==="unknown") {
+      if(!interactive || !await confirmOwner("确认已检查 "+b.name+" 的工作区且进程已结束？\n将此次中断记为失败。保留历史，等待你决定是否重试。") || !valid() || !live(g))return;
+      const closed=await serviceRequest("task.acknowledgeInterrupted",{...scope,id:task.id,updated:task.updated});
+      if(!valid())return;
+      if(closed?.id!==task.id || closed.state!=="failed")throw Error("中断记录尚未关闭，请刷新核对");
+      b.session=null;
+      task=closed;
+    }
+    if(!window.uwa.resume || !["completed","running","cancelling","failed","cancelled"].includes(task.state))
+      throw Error("此客户端无法继续读取原任务");
+    if(b.taskId!==task.id)b.eventCursor=0;
+    step.taskId=b.taskId=task.id;
+    const user=b.log.findLast(m=>m.kind==="user");
+    if (user?.workflowRequestId===step.requestId) user.taskId=task.id;
+    b.started=task.started||step.started;
+    void run(g,b,b.retry?.message||"",step.kind,null,true);
+  } catch(error) {
+    if(interactive)notice(error);
+    else console.error("Workflow receipt",error.message);
+  } finally {checkingSteps.delete(step);}
+}
+function stepAvailable(g,step) {
+  const b=stepMember(g,step);
+  if(!b || b.profileId && !profiles().some(p=>!p.remote && p.id===b.profileId))
+    throw Error("成员已不可用，请检查团队配置");
+  const p=current && key(current)===key(g.p)?current:g.p;
+  if(!p.agents.includes(b.agent))throw Error(b.name+" 的引擎未安装，请切换引擎后继续");
+}
+// Keep an explicit per-step checkpoint for each provider call. A new renderer
+// may reattach to receipts. Only a fresh user action advances it to new work.
+async function advanceWorkflow(g,{retryStep,approve=false}={}) {
+  if(!hasWorkflow(g) || workflows.has(g.id) || g.bots.some(busy) || !groups.includes(g))return;
+  const flow=g.workflow;
+  if(flow.invalid || flow.steps.some(s=>activeStep(s) || s.state==="unknown") || g.approval && !approve)return;
+  workflows.add(g.id);
+  try {
+    if(approve) {
+      approvePlan(g,now());
+      if(live(g))focusBot="all";
+    }
+    if (retryStep) {
+      stepAvailable(g,retryStep);
+      retryWorkflowStep(g,retryStep);
+    }
+    const pending=new Set();
+    const start=async step=>{
+      const b=stepMember(g,step);
+      try {
+        stepAvailable(g,step);
+        beginStep(g,step,stepRequestId(step),now());
+        await run(g,b,stepPrompt(g,step),step.kind);
+        if (activeStep(step)) throw Error("成员未能开始此步骤，请核对后再试");
+      } catch(error) {
+        if (activeStep(step) || step.state==="pending") {
+          step.state="failed";step.error=error.message;
+          b.state="失败";remember(b,"error",error.message);
+          refreshWorkflow(g,b);
+        }
+        notice(error);
+      }
+      // A member failure only blocks its dependents. A failed durable write
+      // blocks the entire next round, including independent steps.
+      await persistGroup(g);
+    };
+    let failure;
+    do {
+      if(!failure && !flow.paused && !g.approval) {
+        for (const step of readySteps(g)){
+          const promise=start(step).catch(e=>{failure=e;}).finally(()=>pending.delete(promise));
+          pending.add(promise);
+        }
+      }
+      if(pending.size)await Promise.race(pending);
+    } while(pending.size || !failure && !flow.paused && readySteps(g).length);
+    if(failure)throw failure;
+  } catch(error){notice(error);}
+  finally {workflows.delete(g.id);refreshWorkflow(g);scheduleQueues(g);}
+}
+// Legacy groups keep their original logs. Convert a confirmed plan once,
+// without asking the coordinator to generate it again.
+function approveWorkflow(g) {
+  if(!g.workflow) {
+    g.workflow=createWorkflow(g);
+    g.workflow.steps[0].state="done";
   }
+  return advanceWorkflow(g,{approve:true});
 }
 function summarize(g) {
-  return run(
-    g,
-    g.bots[0],
-    "仅根据以下成员报告汇总交付物、冲突风险、验证情况及未完成事项，不修改代码。\n" +
-      g.bots.slice(1).map(handoff).join("\n\n"),
-    "summary",
-  );
+  return run(g,g.bots[0],"仅根据以下成员报告汇总交付物、冲突风险、验证情况及未完成事项，不修改代码。\n"+
+    g.bots.slice(1).map(handoff).join("\n\n"),"summary");
 }
-let activityPanel;
-function showActivities(g) {
-  if (!groups.includes(g) || archived(g) || !current || key(current) !== key(g.p)) return;
-  const b = g.bots[0];
-  const dialog = el("dialog", document.body);
-  dialog.className = "activity-panel";
-  dialog.setAttribute("aria-label", b.name + " 的活动");
-  const header = row(dialog);
-  badge(header,b,true);
-  el("h2",header,b.name + " 的活动");
-  el("b",header);
-  btn(header,"x","",() => dialog.close()).setAttribute("aria-label","关闭");
-  const list = el("div",dialog);
-  list.className = "activity-list";
-  function draw() {
-    list.replaceChildren();
-    const items = [...(g.activities || [])].sort((a,b) => b.updated-a.updated);
-    const pending = busy(b) ? beginActivities(b.retry?.message || "") : [];
-    if (busy(b)) {
-      const running = el("div",list);
-      processingStatus(running,"正在处理本轮请求");
-      for (const title of pending.length ? pending : [b.retry?.message?.slice(0,100)])
-        el("div",running,title).className = "activity-item";
-    } else if (!items.length) small(list,"在主会话中交代几件事，Bot 会在这里整理进度和结果。");
-    for (const [state,label] of Object.entries(activityStates)) {
-      const rows = items.filter(a => a.state === state);
-      if (!rows.length) continue;
-      const section = el("div",list);
-      section.dataset.state = state;
-      const title = row(section,"activity-heading");
-      title.append(icon({waiting:"circle-help",open:"circle-dashed",review:"circle-alert",done:"circle-check"}[state]));
-      el("strong",title,label);
-      small(title,String(rows.length));
-      for (const item of rows) {
-        const line = row(section,"activity-item");
-        const info = el("div",line);
-        const source = b.log.findLast(m => m.activityIds?.includes(item.id));
-        const jump = btn(info,"messages-square",item.title,async () => {
-          if (!groups.includes(g) || archived(g) || !current || key(current)!==key(g.p)) return;
-          dialog.close();
-          if (!live(g)) {
-            await refreshPrimary(g).catch(console.error);
-            if (!groups.includes(g) || archived(g) || !current || key(current)!==key(g.p)) return;
-            openChat(current,g,b);
-          }
-          const log = document.getElementById("log-"+b.id);
-          const message = [...log.children].find(x => x.dataset.readingAnchor === localReadingId(source));
-          message?.scrollIntoView({block:"center"});
-          message?.setAttribute("tabindex","-1");
-          message?.focus({preventScroll:true});
-        });
-        jump.className = "activity-source";
-        jump.title = "查看相关对话";
-        jump.disabled = !source;
-        if (item.note) small(info,item.note);
-        const follow = btn(line,"corner-down-left","跟进",() => {
-          if (!groups.includes(g) || archived(g) || !current || key(current)!==key(g.p)) return;
-          dialog.close();
-          if (!live(g)) openChat(current,g,b);
-          brief.value += (brief.value.trim() ? "\n" : "") + "关于「" + item.title + "」，";
-          brief.dispatchEvent(new Event("input"));
-          brief.focus();
-          brief.setSelectionRange(brief.value.length,brief.value.length);
-        });
-        follow.setAttribute("aria-label","跟进 " + item.title);
-        const dismiss = btn(line,"minus","",null);
-        dismiss.title = "从活动列表移除，保留聊天记录";
-        dismiss.setAttribute("aria-label","移除 " + item.title);
-        dismiss.onclick = () => {
-          g.activities = g.activities.filter(a => a !== item);
-          refresh(g);
-          draw();
-        };
-      }
+function renderWorkflow(g) {
+  const valid=()=>live(g) && hasWorkflow(g) && !workflows.has(g.id) && !g.bots.some(busy);
+  workflowPanel(board,g,{icon,badge,locked:workflows.has(g.id),busy,
+    focus:b=>{if(live(g))openChat(current,g,b);},
+    all:()=>{if(live(g)){focusBot="all";teamView(current);}},
+    focused:focusBot,
+    approve:()=>{if(valid())approveWorkflow(g);},
+    edit:()=>{if(valid() && g.approval)saveGroup(g);},
+    change(step,prior,checked){
+      if(!valid() || !g.approval)return false;
+      try{changeDependency(g.workflow.steps,step,prior,checked);saveGroup(g);return true;}
+      catch(e){notice(e);return false;}
+    },
+    review:b=>review(g,b),
+    check:step=>reconcileStep(g,step,true),
+    pause:()=>{if(live(g) && workflows.has(g.id)){g.workflow.paused=true;refresh(g);}},
+    async continue(step) {
+      if(!valid())return;
+      if(step && !await confirmOwner("重新执行 "+stepMember(g,step).name+" 的这一步？\n已完成的成员不会重跑。后续步骤将在前置工作完成后开始。"))return;
+      if(!valid())return;
+      g.workflow.paused=false;
+      return advanceWorkflow(g,{retryStep:step});
+    },
+    async end(){
+      if(!valid() || !await confirmOwner("结束本次协作流程？\n保留各成员记录和已有工作，后续步骤不再执行。") || !valid())return;
+      g.workflow.abandoned=true;
+      g.approval=false;
+      refresh(g);
+    },
+  });
+}
+const expandedActivities=new Set(),openingActivities=new Set();
+const activityRank={running:0,waiting:1,review:2,open:3,replied:4,done:4};
+function activityThreads(host,parent,chats,control,linked){
+  const items=visibleActivities(parent,chats).sort((a,b)=>
+    activityRank[a.state]-activityRank[b.state] || b.updated-a.updated);
+  if(!items.length)return;
+  const section=el("div",host);
+  section.className="bot-activities";
+  section.setAttribute("role","group");
+  section.setAttribute("aria-label",parent.bots[0].name+" 的活动");
+  const expanded=expandedActivities.has(parent.id);
+  const heading=row(section,"activity-label");
+  el("span",heading,"活动");
+  small(heading,items.length);
+  let hidden=0;
+  for(const [index,item] of items.entries()){
+    const task=item.task;
+    if(task)linked.add(task);
+    const selected=!!task && task===selectedGroup && !active;
+    if(!expanded && index>=5 && !selected && !["running","waiting"].includes(item.state)){hidden++;continue;}
+    const line=row(section,"activity-thread");
+    line.dataset.state=item.state;
+    line.classList.toggle("selected-thread",selected);
+    const id=parent.id+":"+item.id;
+    const button=control(el("button",line),id,"activity");
+    button.className="activity-open";
+    const member=task?.bots[0],token=member && runs.get(member.id);
+    const queued=task && pendingMessages(task).length;
+    const questions=member && unanswered(member).length;
+    const state=questions ? "待回答" : queued ? queued+" 排队" : activityStates[item.state];
+    const note=token ? executionIssue(token)||token.progress||token.lastTool||"" :
+      item.pending ? item.note||runs.get(parent.bots[0].id)?.lastTool : item.note;
+    button.setAttribute("aria-current",String(selected));
+    button.setAttribute("aria-label",item.title+" · "+state);
+    button.title=[item.title,state,note].filter(Boolean).join("\n");
+    button.onclick=()=>openActivity(parent,item.id);
+    if(item.state==="running") {
+      const spinner=el("span",button);
+      spinner.className="processing-spinner";
+      spinner.setAttribute("aria-hidden","true");
+    }else button.append(icon({waiting:"circle-help",review:"circle-alert",open:"circle-dashed",
+      replied:"messages-square",done:"circle-check"}[item.state]));
+    el("u",button,item.title);
+    small(button,state).className="activity-state";
+    if(note && item.state==="running")small(button,note).className="activity-preview";
+    if(token){
+      const stop=control(btn(line,"square","",()=>token.stop()),id,"stop");
+      stop.className="activity-action";
+      stop.title="停止 "+item.title;
+      stop.setAttribute("aria-label",stop.title);
+      stop.disabled=!!token.stopping;
+    }else if(item.state!=="running"){
+      const remove=control(btn(line,"minus","",()=>dismissActivity(parent,item.id)),id,"dismiss");
+      remove.className="activity-action";
+      remove.title="从活动列表移除，保留会话";
+      remove.setAttribute("aria-label","移除 "+item.title);
+      remove.disabled=!!task && (admissions.has(task.id)||queueRows(task).length>0);
     }
-    paint();
   }
-  activityPanel = {group:g,draw};
-  dialog.onclose = () => { activityPanel = null; dialog.remove(); };
-  draw();
-  dialog.showModal();
+  if(hidden || expanded && items.length>5){
+    const more=control(btn(section,expanded?"chevron-up":"chevron-down",expanded?"收起活动":"更多活动 · "+hidden,()=>{
+      if(expanded)expandedActivities.delete(parent.id);else expandedActivities.add(parent.id);
+      records(current);
+    }),parent.id,"expand-activities");
+    more.className="more-activities";
+    more.setAttribute("aria-expanded",String(expanded));
+  }
+}
+
+function dismissActivity(parent,id){
+  const item=visibleActivities(parent).find(row=>row.id===id);
+  if(!item || item.state==="running" || (item.task && (admissions.has(item.task.id)||queueRows(item.task).length)))return;
+  if(item.service)(parent.dismissedActivities ||= []).push(item.id);
+  else parent.activities=parent.activities.filter(a=>a.id!==id);
+  refresh(parent);
+}
+
+async function openActivity(parent,id){
+  const p=current;
+  const valid=()=>current===p && p && !p.target && key(p)===key(parent.p) && groups.includes(parent) &&
+    !archived(parent) && primaryRegistry.get(key(p)+":"+parent.profile.id)===parent.id;
+  if(!valid())return;
+  const item=visibleActivities(parent).find(a=>a.id===id);
+  if(!item)return notice("活动已更新，请重新选择");
+  if(item.task)return openChat(p,item.task,item.task.bots[0]);
+  const task=createActivityChat(parent,item,uid,now());
+  if(openingActivities.has(task.id))return;
+  const previous=chatTab,previousPane=active;
+  openingActivities.add(task.id);
+  try{
+    if(groups.some(g=>g.id===task.id))throw Error("活动会话已存在，请重新打开项目");
+    if(item.pending)await persistGroup(parent);
+    const source=parent.bots[0];
+    const turn=item.service && primaryViews.get(parent.id)?.turns.find(t=>t.id===item.sourceTaskId);
+    if(turn && p.agents.includes(turn.agent) && !source.modelSelected && !source.harnessModels &&
+        !Object.keys(source.efforts||{}).length) {
+      Object.assign(task.bots[0],{agent:turn.agent,model:turn.model||"",efforts:effortMap({[turn.agent]:turn.effort})});
+    }
+    if(!valid())return;
+    await persistGroup(task,true);
+    groups.unshift(task);
+    if(!valid() || chatTab!==previous || active!==previousPane){
+      if(current)records(current);
+      return;
+    }
+    openChat(p,task,task.bots[0]);
+  }catch(error){notice(error);}
+  finally{openingActivities.delete(task.id);}
+}
+
+// Project the relevant primary turn above the chat. Never copy other goals,
+// their attachments, pending decisions, tools or provider sessions into it.
+function activityContext(chat){
+  const origin=chat?.activityOrigin;
+  if(!origin)return;
+  const parent=groups.find(g=>g.primary && g.id===origin.primaryId && g.profile?.id===chat.profile?.id &&
+    g.bots[0].profileId===chat.bots[0].profileId && key(g.p)===key(chat.p) && !g.p.target);
+  if(!parent)return;
+  const id=origin.activityId,bot=parent.bots[0],run=runs.get(bot.id);
+  const item=visibleActivities(parent,[chat]).find(a=>a.id===id);
+  const service=origin.sourceTaskId && primaryViews.get(parent.id)?.turns.find(t=>t.id===origin.sourceTaskId);
+  const source=!origin.sourceTaskId && bot.log.findLast(m=>m.kind==="user" &&
+    (m.activityIds?.includes(id)||m.pendingActivityIds?.includes(id)));
+  const original=service ? serviceActivityItems({...parent,dismissedActivities:[]},[service]).find(a=>a.id===id) :
+    parent.activities?.find(a=>a.id===id);
+  const single=service ? !(original?.shared ?? origin.shared) : (source?.activityIds||source?.pendingActivityIds)?.length===1;
+  const liveSource=!!source && source===run?.user;
+  const execution=service && ["running","cancelling"].includes(service.state) ? service : null;
+  const note=original?.note || origin.note;
+  let body="",receipt;
+  if(single && service){
+    body=activityText(projectedReply(bot,service,"").body,!!execution);
+    receipt=service;
+  }else if(single && source){
+    for(let i=bot.log.indexOf(source)+1;i<bot.log.length && bot.log[i].kind!=="user";i++)
+      if(bot.log[i].kind==="reply")body=activityText(bot.log[i].body,liveSource);
+    if(source.progressHistory?.length)receipt={progressHistory:source.progressHistory};
+  }
+  const title=item?.title||original?.title||chat.title;
+  const goal=single && (service?.body||source?.body) || title;
+  const result=body||note||"";
+  return {parent,bot,item,source,service,execution,liveSource,receipt,title,goal,result,
+    reference:{goal:goal.slice(0,3000),summary:result.slice(0,3000)}};
+}
+
+function activitySource(context){
+  const {parent,source,service,bot}=context;
+  if(service)return openServiceRecord({taskId:service.id,sessionId:parent.id,botId:parent.profile.id,root:parent.p.root,section:"user"});
+  return showCommandResult(current,parent,bot,source);
+}
+
+function activityHeading(context){
+  const bar=row(board,"activity-context");
+  const back=btn(bar,"arrow-left","主会话",()=>activitySource(context));
+  back.title="查看活动来源";
+  back.setAttribute("aria-label","返回主会话查看来源");
+  bar.append(icon("chevron-right"));
+  el("strong",bar,context.title).title=context.title;
+  el("b",bar);
+  const item=context.item;
+  if(item)small(bar,activityStates[item.state]).dataset.state=item.state;
+  return bar;
+}
+
+function renderActivityOrigin(log,chat,context){
+  const {goal,result,execution,receipt,liveSource,bot,parent}=context;
+  const goalBlock=el("div",log,goal);
+  goalBlock.className="msg user activity-goal";
+  markReading(goalBlock,readingId("activity",chat.id,"goal"));
+  if(!result && !receipt && !execution && !liveSource)return;
+  const block=el("div",log);
+  block.className="msg reply activity-origin";
+  markReading(block,readingId("activity",chat.id,"source"));
+  const author=row(block,"reply-author");
+  badge(author,bot,true);
+  el("u",author,bot.name);
+  small(author,"来自主会话");
+  if(execution)runProgress(block,parent.p,execution);
+  else if(liveSource)liveProgress(block,bot,parent);
+  else if(receipt)progressTrail(block,receipt,chat.id);
+  if(result && !execution && !liveSource) {
+    const content=el("div",block);
+    renderReply(content,result,true);
+  }
+}
+function syncActivityChat(parent){
+  const chat=selectedGroup;
+  if(chat?.activityOrigin?.primaryId!==parent.id || !live(chat))return;
+  const context=activityContext(chat);
+  if(!context)return;
+  const old=board.querySelector(".activity-context");
+  if(old)old.replaceWith(activityHeading(context));
+  renderLog(chat.bots[0]);
+  updateDispatch(chat);
+}
+function refreshActivityParent(task) {
+  if (selectedGroup?.id === task.activityOrigin.primaryId) refreshActivityBar(selectedGroup);
 }
 
 function activityBar(g) {
-  const b = g.bots[0], items = g.activities || [];
-  const pending = busy(b) ? beginActivities(b.retry?.message || "") : [];
-  if (!items.length && !pending.length) return;
-  const bar = btn(board, "list-checks", "活动", () => showActivities(g));
-  bar.className = "activity-bar";
-  const waiting = items.filter(a => a.state === "waiting").length;
-  const done = items.filter(a => a.state === "done").length;
-  if (pending.length) {
-    small(bar, "正在处理 " + pending.length + " 项请求");
-    bar.title = pending.join("\n");
+  const b=g.bots[0],items=visibleActivities(g);
+  const run=runs.get(b.id);
+  if(!items.length)return;
+  const target=items.slice().sort((a,b)=>activityRank[a.state]-activityRank[b.state]||b.updated-a.updated)[0];
+  const bar=btn(board,"list-checks","活动",()=>openActivity(g,target.id));
+  bar.className="activity-bar";
+  const count=state=>items.filter(item=>item.state===state).length;
+  const running=count("running");
+  const waiting=count("waiting"),review=count("review");
+  const next=!["done","replied"].includes(target.state);
+  let caption;
+  if(running){
+    const spinner=el("span",bar);
+    spinner.className="processing-spinner";
+    spinner.setAttribute("aria-hidden","true");
+    bar.firstElementChild.replaceWith(spinner);
+    small(bar,running+" 进行中");
+    caption=(target.pending && run && (executionIssue(run)||run.progress)) ||
+      (target.task && runs.get(target.task.bots[0].id)?.progress) || (target.service && target.note) || target.title;
   } else {
-    const ring = el("div",bar);
-    ring.className = "activity-ring";
-    ring.style.setProperty("--progress", (100 * done / items.length) + "%");
-    bar.firstElementChild.replaceWith(ring);
-    small(bar, done + "/" + items.length + " 已完成");
-    const next = items.find(a => a.state === "waiting") || items.find(a => a.state !== "done");
-    if (next) el("span",bar,next.title);
+    const goals=items.length-count("replied");
+    if(goals && count("done")){
+      const ring=el("div",bar);
+      ring.className="activity-ring";
+      ring.style.setProperty("--progress",100*count("done")/goals+"%");
+      bar.firstElementChild.replaceWith(ring);
+      small(bar,count("done")+"/"+goals+" 已完成");
+    } else if(!next)small(bar,count("replied")+" 已回复");
+    caption=target.title;
+  }
+  if(caption){
+    bar.title="打开活动 · "+target.title;
+    el("span",bar,caption.slice(0,240)).className="activity-current";
   }
   el("b",bar);
-  if (waiting) small(bar, waiting + " 待你处理").className = "needs-input";
+  if(waiting||review)small(bar,waiting?waiting+" 待你处理":review+" 待核对").className="needs-input";
   bar.append(icon("chevron-right"));
+  return bar;
 }
 
 const applyingProposals = new WeakSet();
+// Scope DOM references to the mounted log. A detached tab must not be kept
+// alive by the durable transcript. In a room each sender owns a separate reply.
+const streamNodes = new WeakMap();
+async function submitDecision(group, bot, answer, mobileId) {
+  const decision = unanswered(bot).find(q => q.id === answer?.id);
+  if (!decision || !groups.includes(group) || group.mode !== "solo" || group.p.target ||
+      group.closed || group.bots[0] !== bot || archived(group) || !current ||
+      key(current) !== key(group.p) || !current.agents.includes(bot.agent) ||
+      (group.primary && primaryRegistry.get(key(group.p)+":"+group.profile.id) !== group.id))
+    throw Error("问题已处理或当前会话不可用，请重新打开");
+  const text = choiceText(decision,answer);
+  return enqueueMessages(group,[bot],text,null,false,{decisionId:decision.id,mobileId});
+}
+function drawReply(block, message, b, primary, members) {
+  const streaming = busy(b) && message === b.log.at(-1);
+  let body = primary || (streaming && b.activityTask) ? activityText(message.body, streaming) : message.body;
+  if (streaming && window.uwa.attachments) body=stripReport(body,true);
+  if (streaming && !members) body = body.split(/(?:^|\n)```uwa-(?:bot|question|schedule)(?:\r?\n|$)/)[0];
+  if (streaming) {
+    const log = block.parentElement;
+    if (!streamNodes.has(log)) streamNodes.set(log, new WeakMap());
+    const nodes = streamNodes.get(log);
+    const previous = nodes.get(message);
+    if (previous?.block === block && previous.body === body) return;
+    nodes.set(message, { block, body });
+  }
+  // A reply before a tool in the current run can still be incomplete.
+  renderReply(block, body, !message.execution && !runs.get(b.id)?.replies.has(message),message.decision && message.questionBreak);
+  if (body.includes("@")) highlightMentions(block, members || profiles());
+  if (primary && (body || message.execution)) {
+    const author = row(block, "reply-author");
+    badge(author, b, true);
+    el("u", author, b.name);
+    block.prepend(author);
+  }
+  if(message.execution) {
+    const info=runProgress(block,primary.p,message.execution);
+    block.querySelector(":scope > .replyActions")?.before(info);
+  } else if((primary||b.activityTask) && (message.receipt || message.progressHistory)) {
+    const trail=progressTrail(block,message.receipt || message,message.receipt?.id||message.taskId||message.time);
+    if(trail)block.querySelector(":scope > .reply-author")?.after(trail);
+  }
+  if (message.proposal) renderProposal(block, message, b);
+  if (message.schedule) {
+    const g=groups.find(item=>item.mode==="solo" && item.bots[0]===b);
+    if (g) scheduleCard(block,message.schedule,icon,()=>{
+      if(!live(g) || archived(g))return;
+      void manageSchedules({botId:b.profileId || g.profile?.id,proposal:message.schedule,
+        focusId:message.schedule.createdId,onCreated:async item=>{
+          Object.assign(message.schedule,{createdId:item.id,name:item.name,frequency:item.frequency,
+            date:item.date,time:item.time,weekday:item.weekday,body:item.body});
+          refresh(g);
+        }});
+    },archived(g));
+  }
+  if (message.decision) {
+    const group = groups.find(g=>g.bots[0] === b);
+    const question = b.decisions?.find(q=>q.id === message.decision.id);
+    if (group && question) renderQuestion(block,question,questionState(b,question),{
+      icon, disabled:group.closed || archived(group),
+      answer:answer=>submitDecision(group,b,answer),
+      defer(value) {
+        if (!live(group) || questionState(b,question)) return;
+        question.deferred = value;
+        refresh(group);
+        if (value) notice("已保留在活动中心的「需处理」中");
+        const card = board.querySelector('[data-decision="'+question.id+'"]');
+        card?.focus({preventScroll:true});
+      },
+    });
+  }
+}
+function updateStreamingReply(g, b, reply) {
+  if (!reply || b.log.at(-1) !== reply) return false;
+  const room = g.mode === "room";
+  const log = document.getElementById(room ? "roomLog" : "log-" + b.id);
+  if (!log) return true; // a different member's lane is focused
+  let block = streamNodes.get(log)?.get(reply)?.block;
+  let reading;
+  if (block?.parentElement !== log) {
+    // Merged transcripts need the full chronological sort for a new entry.
+    const projection = g.primary && primaryViews.get(g.id);
+    if (room || projection?.messages?.length || projection?.turns?.length ||
+        !log.lastElementChild?.classList.contains("processing-status-slot")) return false;
+    reading = captureReading(log);
+    block = document.createElement("div");
+    block.className = "msg reply";
+    markReading(block, localReadingId(reply));
+    log.lastElementChild.before(block);
+  }
+  drawReply(block, reply, b, g.primary, room ? g.bots : null);
+  if (reading) restoreReading(log, reading);
+  return true;
+}
 function renderProposal(block, message, bot) {
   const proposal = message.proposal;
   const group = groups.find(g => g.bots.includes(bot));
@@ -4477,12 +5667,38 @@ function renderProposal(block, message, bot) {
     }
   };
 }
-function renderLog(b) {
+// Preserve all turns before the one being updated. When the new user row
+// hasn't been mounted yet, start at the preceding turn's stable anchor.
+function trimToTurn(log, entries) {
+  const index = entries.findLastIndex(m => m.kind === "user");
+  if (index < 0) return 0;
+  const anchor = m => m.turn ? readingId("room-turn",m.turn,"user") : localReadingId(m.source || m);
+  let node = log.lastElementChild;
+  while (node && !node.classList.contains("user")) node = node.previousElementSibling;
+  if (!node) return 0;
+  // The DOM prefix must still be the one rendered for this log. A new
+  // timeline marker, history prepend or detached log requires a fresh merge.
+  if (firstLogRows.get(log) !== log.firstElementChild) return 0;
+  let start = index;
+  if (node.dataset.readingAnchor !== anchor(entries[index])) {
+    do { start--; } while (start >= 0 && entries[start].kind !== "user");
+    if (start < 0 || node.dataset.readingAnchor !== anchor(entries[start])) return 0;
+  }
+  while (node.nextElementSibling) node.nextElementSibling.remove();
+  return start + 1;
+}
+const firstLogRows = new WeakMap();
+function renderLog(b, currentTurnOnly = false, initialWorkflowLane = false) {
   const log = document.getElementById("log-" + b.id);
   if (!log) return;
-  const reading = captureReading(log);
-  log.replaceChildren();
+  const expanded=new Set([...log.querySelectorAll("details[open][data-trail]")].map(node=>node.dataset.trail));
+  // teamView positions all newly mounted workflow lanes together. Reading
+  // each empty lane's geometry here would force a layout per member.
+  const reading = initialWorkflowLane ? null : captureReading(log);
+  streamNodes.delete(log);
   const g=groups.find(x=>x.primary&&x.bots[0]===b);
+  const activityChat=b.activityTask && selectedGroup?.bots[0]===b && selectedGroup;
+  const context=activityChat && activityContext(activityChat);
   const projection=g&&primaryViews.get(g.id);
   const peers=(projection?.messages||[]).flatMap(m=>[
     {kind:"peer",label:m.senderName+" → "+b.name,body:m.body,time:m.created,readingId:readingId("peer",m.id,"message")},
@@ -4490,12 +5706,32 @@ function renderLog(b) {
       status:({pending:({manual:"等待手动处理",unreachable:"不可达",blocked:"等待核对"}[m.delivery]||"等待处理"),running:"运行中",completed:"已完成",unknown:"状态未知",failed:"失败",received:"已接收"}[m.state]||m.state),
       body:m.result||"",error:m.error||m.reason||"",time:m.updated}
   ]);
-  const localTaskIds=new Set(b.log.map(m=>m.taskId).filter(Boolean));
-  const cliTurns=(projection?.turns||[]).filter(t=>!localTaskIds.has(t.id)&&t.id!==b.taskId).flatMap(t=>[
-    {kind:"user",body:t.body,time:t.started,readingId:readingId("cli-turn",t.id,"user")},
-    {kind:"reply",body:t.result||t.state,time:t.updated,readingId:readingId("cli-turn",t.id,"reply")}
+  const localTaskIds=projection?.turns?.length && localTurnIds(b);
+  const cliTurns=(projection?.turns||[]).filter(t=>!localTaskIds.has(t.id)).flatMap(t=>[
+    {kind:t.origin==="schedule"?"schedule-input":"user",state:t.state,body:t.body,time:t.started,readingId:readingId("cli-turn",t.id,"user")},
+    {kind:"reply",...projectedReply(b,t,t.state==="running"?"":t.error||executionLabels[t.state]||t.state),
+      receipt:["cli","desktop"].includes(t.origin)?t:null,
+      execution:["running","cancelling"].includes(t.state)?t:null,time:t.updated,readingId:readingId("cli-turn",t.id,"reply")}
   ]);
   const entries=peers.length||cliTurns.length?[...b.log,...peers,...cliTurns].sort((a,b)=>a.time-b.time):b.log;
+  // A tool can update a call earlier in this turn, or split one reply into
+  // several. Keep older turns intact unless the transcript is time-merged.
+  const start = currentTurnOnly && entries === b.log ? trimToTurn(log, entries) : 0;
+  if (!start) {
+    log.replaceChildren();
+    if(context)renderActivityOrigin(log,activityChat,context);
+  }
+  if(!start && projection?.nextBefore){
+    const earlier=btn(log,"history","加载更早的消息",async()=>{
+      if(!live(g) || earlier.disabled)return;
+      earlier.disabled=true;
+      earlier.querySelector("u").textContent="正在加载…";
+      try{await refreshPrimary(g,{earlier:true,active:()=>live(g)});}
+      catch(e){notice(e);}
+      finally{earlier.disabled=false;earlier.querySelector("u").textContent="加载更早的消息";}
+    });
+    earlier.className="history-earlier";
+  }
   if (!entries.length && g) {
     const intro = el("div",log);
     intro.className = "chat-intro";
@@ -4511,9 +5747,8 @@ function renderLog(b) {
       brief.dispatchEvent(new Event("input"));
       brief.focus();
     });
-    createIcons({icons, root:intro});
-  } else if (!entries.length) small(log, b.role);
-  for (let i = 0; i < entries.length; i++) {
+  } else if (!entries.length && !context) small(log, b.role);
+  for (let i = start; i < entries.length; i++) {
     const m = entries[i];
     if (m.kind === "tool") {
       const items = [m];
@@ -4528,18 +5763,15 @@ function renderLog(b) {
     if (m.kind === "error") block.classList.add("failed");
 
     if (m.kind === "reply") {
-      const streaming = busy(b) && m === b.log.at(-1);
-      let body = g ? activityText(m.body, streaming) : m.body;
-      if (streaming) body = body.split(/(?:^|\n)```uwa-bot(?:\r?\n|$)/)[0];
-      renderReply(block, body, !busy(m.sender || b));
-      if (body.includes("@")) highlightMentions(block, profiles());
-      if (g && body) {
-        const author = row(block, "reply-author");
-        badge(author, b, true);
-        el("u", author, b.name);
-        block.prepend(author);
-      }
-      if (m.proposal) renderProposal(block, m, b);
+      drawReply(block, m, b, g);
+    } else if(m.kind==="schedule-input") {
+      const [name,...lines]=m.body.split("\n");
+      block.dataset.state=m.state;
+      const head=el("div",block);
+      head.append(icon("calendar-clock"),name);
+      small(head,new Date(m.time).toLocaleString(undefined,{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"})+
+        " · "+(executionLabels[m.state]||m.state));
+      if(lines.length)el("p",block,lines.join("\n"));
     } else if(m.kind==="peer" || m.kind==="peerReceipt"){
       const heading=el("div",block);
       heading.className="peer-heading";
@@ -4567,11 +5799,13 @@ function renderLog(b) {
       if (m.kind === "user" && m.body.includes("@")) appendMentions(block,m.body,profiles());
       else block.append(m.body);
     }
+    if (m.attachments?.length || m.attachmentNotice) files.render(block,m,{...(g||selectedGroup)?.p,...b.work});
   }
-  if (busy(b) && b.log.at(-1)?.kind !== "reply") processingStatus(log,"正在处理…");
-  // Primary projections can repaint without the surrounding team view.
-  if (peers.length) createIcons({ icons, root: log });
-  restoreReading(log,reading);
+  if (busy(b))liveProgress(log,b,g||selectedGroup);
+  if(expanded.size)for(const node of log.querySelectorAll("details[data-trail]"))
+    if(expanded.has(node.dataset.trail))node.open=true;
+  firstLogRows.set(log, log.firstElementChild);
+  if (!initialWorkflowLane) restoreReading(log,reading);
 }
 async function review(g, b) {
   let reviewed = { ...g.p, ...b.work };
@@ -4610,7 +5844,7 @@ async function review(g, b) {
               hash: preview.hash,
             });
             if (!result.applied) throw Error("补丁已变化，请重新审查");
-            remember(g, b, "tool", "已应用补丁到 " + g.p.root);
+            remember(b, "tool", "已应用补丁到 " + g.p.root);
             check.close();
             d.close();
             refresh(g);
@@ -4642,11 +5876,10 @@ async function review(g, b) {
         : "";
     r.onclick = () => {
       d.close();
-      scope.querySelector("select").value = b.id;
-      brief.value += "\n请检查这段改动：\n" + loc + "\n" + line + "\n";
-      if(brief.dataset.context)drafts.set(brief.dataset.context,brief.value);
-      updateDispatch(selectedGroup);
-      showMentions();
+      if (!live(g) || !g.bots.includes(b)) return;
+      openChat(current,g,b);
+      brief.value += (brief.value ? "\n\n" : "") + "请检查这段改动：\n" + loc + "\n" + line + "\n";
+      brief.dispatchEvent(new Event("input"));
       brief.focus();
     };
   }
@@ -4668,8 +5901,8 @@ function swap(g, b) {
   };
   const select = choice(
     fields,
-    current.agents.map((a) => [a, engines[a]]),
-    current.agents.includes(b.agent) ? b.agent : current.agents[0],
+    Object.entries(engines),
+    current.agents.includes(b.agent) ? b.agent : current.agents[0] || b.agent,
     () => {
       model = select.value === b.agent ? b.model : b.harnessModels?.[select.value] || "";
       draw();
@@ -4677,18 +5910,40 @@ function swap(g, b) {
   );
   if (select.value !== b.agent) model = b.harnessModels?.[select.value] || "";
   select.name = "engine";
+  engineUI.bind(select,current,{harness:true});
   select.required = true;
   const models = el("div", fields);
   draw();
 }
 function retry(g, b) {
-  if (b.retry?.taskType === "plan") return plan(g);
-  if (g.mode === "relay" && b.retry?.taskType === "relay")
-    return execute(g, g.bots.indexOf(b));
-  return run(g, b, b.retry?.message || g.title, b.retry?.taskType);
+  if(hasWorkflow(g) || (g.workflow && b.retry?.taskType!=="chat"))return;
+  if (!g.workflow && b.retry?.taskType === "plan"){
+    g.workflow=createWorkflow(g);
+    return advanceWorkflow(g);
+  }
+  if (!g.workflow && g.mode === "relay" && b.retry?.taskType === "relay"){
+    g.workflow=createWorkflow(g);
+    for(const s of g.workflow.steps.slice(0,g.bots.indexOf(b))) {
+      s.state="done";s.report=last(stepMember(g,s)).slice(-10000);
+    }
+    return advanceWorkflow(g);
+  }
+  return run(g, b, b.retry?.message || g.title, b.retry?.taskType, null, false, b.retry?.attachments);
 }
-function renderGroup(g) {
-  if (g.primary) activityBar(g);
+function renderGroup(g, retained, workflowView) {
+  if (g.workflow)renderWorkflow(g);
+  if (g.primary) {
+    const progress = activityBar(g);
+    if (progress && retained) board.prepend(progress);
+  }
+  if(g.activityOrigin){
+    const context=activityContext(g);
+    if(context){
+      board.prepend(activityHeading(context));
+      if(g.activityOrigin.sourceTaskId && !context.service)
+        void refreshPrimary(context.parent,{taskId:g.activityOrigin.sourceTaskId}).catch(console.error);
+    }
+  }
   const header = g.mode === "room" ? $("#chatTools") : row(board, "caption");
   const compact = !g.approval && focusBot !== "all";
   if (!compact) {
@@ -4700,6 +5955,7 @@ function renderGroup(g) {
   if (!any) {
     if (
       g.mode === "lead" &&
+      !g.workflow &&
       !g.approval &&
       g.bots.slice(1).every((b) => b.state === "已完成")
     )
@@ -4709,7 +5965,7 @@ function renderGroup(g) {
         g.closed = !g.closed;
         refresh(g);
       }).disabled =
-        !!g.approval || queueRows(g).length>0 ||
+        !!g.approval || hasWorkflow(g) || queueRows(g).length>0 ||
         g.bots.some(
           (b) => b.state !== "已完成" && (g.mode !== "room" || b.log.length),
         );
@@ -4717,8 +5973,13 @@ function renderGroup(g) {
       btn(header, "trash-2", "", () => eraseThread(current, g.title, g)).title =
         "删除会话";
   }
-  if (g.mode === "room") return renderRoom(g);
+  if (g.mode === "room") return renderRoom(g, retained);
   if (g.approval) {
+    if (g.workflow) {
+      header.remove();
+      $("#compose").hidden=true;
+      return;
+    }
     const r = row(board, "caption");
     small(r, "确认各成员分工后开始执行");
     el("b", r);
@@ -4726,17 +5987,21 @@ function renderGroup(g) {
       if (g.bots.slice(1).some((b) => !b.assignment?.trim()))
         return notice("每位成员都需要明确的分工");
       focusBot = null;
-      execute(g);
+      approveWorkflow(g);
     }).className = "primary";
   }
-  const lanes = el("div", board);
+  const lanes = workflowView?.lanes || retained?.parentElement.parentElement || el("div", board);
+  if (workflowView) lanes.before(...[...board.children].filter(child=>child!==lanes));
   lanes.className = "lanes";
   for (const [i, b] of g.bots.entries()) {
     if (!g.approval && focusBot !== "all" && focusBot !== b.id) continue;
-    const lane = el("div", lanes);
+    const mounted = workflowView && document.getElementById("log-"+b.id);
+    const lane = mounted?.parentElement || retained?.parentElement || el("div", lanes);
+    if (mounted) for (const child of [...lane.children]) if (child!==mounted) child.remove();
     lane.className =
       "lane" + (!g.approval && focusBot !== "all" ? " focused" : "");
     const h = row(lane);
+    if (mounted) mounted.before(h);
     badge(h, b, g.mode === "solo");
     const who = el("div", h);
     who.style.minWidth = "0";
@@ -4764,7 +6029,7 @@ function renderGroup(g) {
       }
       header.remove();
     }
-    const log = el("div", lane);
+    const log = mounted || retained || el("div", lane);
     log.className = "log";
     log.id = "log-" + b.id;
     if (g.approval && i) {
@@ -4776,24 +6041,38 @@ function renderGroup(g) {
         b.assignment = edit.value;
         saveGroup(g);
       };
-    } else renderLog(b);
+    } else if (!mounted || workflowView.workflowChanges.has(b))
+      renderLog(b, !!retained || !!mounted, !!g.workflow && !retained);
     const actions = row(lane, "actions");
     if (!busy(b) && !g.approval) {
-      if (["失败", "已停止"].includes(b.state))
+      if (!hasWorkflow(g) && (!g.workflow || b.retry?.taskType==="chat") && ["失败", "已停止"].includes(b.state))
         btn(actions, "rotate-cw", "重试", () => retry(g, b));
       btn(actions, "repeat-2", "换引擎", () => swap(g, b)).disabled = !!harnessLocked(g,b);
       if (last(b) && g.bots.length > 1)
         btn(actions, "forward", "转交", () => {
           const peers = g.bots.filter((x) => x !== b && !busy(x));
           if (!peers.length) return notice("其他成员正在运行");
-          const dest = peers[0];
-          openChat(current, g, dest);
-          if (brief.value) return notice("请先处理此聊天的草稿");
-          brief.value = "请接手以下工作：\n" + handoff(b);
-          if(brief.dataset.context)drafts.set(brief.dataset.context,brief.value);
-          updateDispatch(selectedGroup);
-          showMentions();
-          brief.focus();
+          const d=el("dialog",document.body);
+          d.className="handoff-dialog";
+          el("h3",d,"转交 "+b.name+" 的工作");
+          small(d,"选择成员后将内容追加到对方的草稿，你可以检查后再发送。");
+          for (const dest of peers) {
+            const button=el("button",d);
+            badge(button,dest);
+            el("u",button,dest.name);
+            small(button,engines[dest.agent]);
+            button.onclick=()=>{
+              if (!live(g) || !g.bots.includes(dest) || busy(dest)) return notice("成员状态已变化，请重新选择");
+              d.close();
+              openChat(current,g,dest);
+              brief.value += (brief.value?"\n\n":"")+"请接手以下工作：\n"+handoff(b);
+              brief.dispatchEvent(new Event("input"));
+              brief.focus();
+            };
+          }
+          btn(d,"x","取消",()=>d.close());
+          d.onclose=()=>d.remove();
+          d.showModal();
         });
     }
     const diff = btn(actions, "git-compare", "差异", () => review(g, b));
@@ -4859,19 +6138,21 @@ function renderGroup(g) {
   brief.placeholder =
     "给 " +
     (g.bots.find((b) => b.id === focusBot)?.name || "全体成员") +
-    " 发消息，@ 提及 Bot 或引用文件";
+    " 发消息，/ 选指令，@ 提及 Bot 或引用文件";
   $("#dispatch").lastChild.textContent = "发送";
   $("#dispatch").disabled = !!g.approval;
 }
 async function dispatch() {
-  const raw=brief.value, text=raw.trim();
+  if(slash.open)return;
+  const raw=brief.value, text=raw.trim() || files.summary();
   const g=selectedGroup;
-  if(briefIME.active)return;
+  if(briefIME.active || files.busy() || pendingNewChats.has(chatTab?.id))return;
   if(!text){if(!g&&mode.value!=="solo")notice("请填写协作目标后派发");return;}
   if(g && archived(g))return;
   if(g?.primary && primaryRegistry.get(key(g.p)+":"+g.profile.id)!==g.id)return notice("主会话身份已变化，请重新打开主会话");
-  if(g?.approval || (g && workflows.has(g.id)))return;
-  if(g?.mode==="room")return sendRoom(g,text,raw);
+  if(g?.approval || hasWorkflow(g) || (g && workflows.has(g.id)))return;
+  // Leading indentation is significant for code blocks containing @names.
+  if(g?.mode==="room")return sendRoom(g,raw.trimEnd() || text,raw);
   if(g) {
     const id=scope.querySelector("select")?.value || focusBot;
     const recipients=g.bots.filter(b=>b.id===id||id==="all");
@@ -4885,6 +6166,8 @@ async function dispatch() {
   }
   const members = mode.value === "solo" ? [soloProfile()] : roster;
   if (!members.length) return notice("请先添加成员");
+  if (members.some(b => b.profileId && !profiles().some(p => p.id === b.profileId && !p.remote)))
+    return notice("团队中有不可用的 Bot，请移除后重新添加");
   if (members.some((b) => !current.agents.includes(b.agent)))
     return notice("部分引擎未安装，请切换引擎或重新检测");
   if (mode.value === "lead" && roster.length < 2)
@@ -4907,13 +6190,23 @@ async function dispatch() {
     time: now(),
     bots: members.map((b) => ({ ...b, id: uid(), log: [] })),
   };
-  groups.unshift(next);
-  selectedGroup = next;
-  focusBot = null;
-  if(next.mode==="solo")return enqueueMessages(next,next.bots,text,raw,true);
-  clearDraft(raw,brief.dataset.context);
-  if (next.mode === "lead") return plan(next);
-  return execute(next);
+  if(next.mode==="solo")return enqueueMessages(next,next.bots,text,raw,chatTab);
+  const original=chatTab,source=current;
+  pendingNewChats.add(original.id);
+  updateDispatch(null);
+  try{
+    next.workflow=createWorkflow(next);
+    await persistGroup(next,true);
+    groups.unshift(next);
+    original.group=next;
+    original.focus=next.bots[0].id;
+    clearDraft(raw,original.id);
+    transferDraft(original.id,draftKeyFor(next,next.bots[0]));
+    if(chatTab===original){selectedGroup=next;focusBot=original.focus;}
+    persistTabOrder(source,liveTabOrder(source));
+  }catch(error){notice(error);return;}
+  finally{pendingNewChats.delete(original.id);if(chatTab===original)updateDispatch(selectedGroup);}
+  return advanceWorkflow(next);
 }
 const sendQueue=el("div",$("#compose"));
 sendQueue.setAttribute("role","region");
@@ -4940,8 +6233,17 @@ function clearDraft(raw,id) {
     showMentions();hideSuggestions();
   }else if(drafts.get(id)===raw)drafts.set(id,"");
 }
+function transferDraft(from,to){
+  const pending=drafts.get(from);
+  if(!pending)return;
+  drafts.set(to,pending);
+  drafts.delete(from);
+  if(brief.dataset.context===from)brief.dataset.context=to;
+}
 function appendWithdrawn(g,b,entry) {
   const target=g.mode==="room"&&live(g)?brief.dataset.context:draftKeyFor(g,b);
+  files.restore(target,entry.attachments,g.p);
+  if(entry.attachmentOnly && entry.text==="请查看附件")return;
   const currentText=brief.dataset.context===target?brief.value:(drafts.get(target)||"");
   const restored=currentText?currentText+"\n\n"+entry.text:entry.text;
   drafts.set(target,restored);
@@ -4984,9 +6286,31 @@ function beginQueueEdit(g,b,entry){
 async function saveQueueEdit(g,b,entry){
   const id=queueKey(g,b),edit=queueEdits.get(id);
   if(edit?.entry!==entry||!edit.text.trim())return;
-  const text=edit.text.trim();if(text.length>100000)return notice("消息最多 100000 字符");
+  const text=g.mode==="room"?edit.text.trimEnd():edit.text.trim();
+  if(text.length>100000)return notice("消息最多 100000 字符");
   if(text===entry.text){cancelQueueEdit(g,b,entry);return;}
-  const ok=await mutatePending(g,b,entry,()=>{const original=entry.text;entry.text=text;return ()=>{entry.text=original;};},"edit");
+  const original=entry.text, previous=entry.recipients;
+  let recipients;
+  if (g.mode==="room") {
+    if (!live(g) || !mutablePending(g,b,entry)) return;
+    const project=current;
+    recipients=await confirmRoomRoute(g,text,previous);
+    if (!recipients || current!==project || !live(g) || queueEdits.get(id)!==edit ||
+        edit.text.trimEnd()!==text || original!==entry.text || previous!==entry.recipients) return;
+  }
+  const ok=await mutatePending(g,b,entry,()=>{
+    const previousModels = entry.models, previousEfforts=entry.efforts;
+    entry.text=text;
+    if (recipients) {
+      entry.recipients=recipients.map(member=>member.id);
+      entry.models=queueModels(recipients,previousModels);
+      entry.efforts=queueEfforts(recipients,previousEfforts || Object.fromEntries(previous.map(id=>[id,""])));
+    }
+    return ()=>{
+      entry.text=original;
+      if(recipients){entry.recipients=previous;entry.models=previousModels;entry.efforts=previousEfforts;}
+    };
+  },"edit");
   if(ok&&queueEdits.get(id)===edit){queueEdits.delete(id);queueActionFocus(g,b,entry,"edit");refresh(g);scheduleQueues(g);}
 }
 function cancelQueueEdit(g,b,entry){
@@ -5074,41 +6398,73 @@ async function withdraw(g,b,entry) {
   }finally{admissions.delete(g.id);refresh(g);}
   scheduleQueues(g);
 }
-async function enqueueMessages(g,recipients,text,raw,initial=false) {
-  if(admissions.has(g.id)||archived(g))return;
-  if(text.length>100000)return notice("消息最多 100000 字符");
+async function enqueueMessages(g,recipients,text,raw,initial=null,metadata={}) {
+  const external=raw===null;
+  function fail(message) {
+    if(external)throw Error(message);
+    notice(message);
+  }
+  if(admissions.has(g.id)||archived(g))return fail("会话正在更新或已归档，请稍后重试");
+  if(text.length>100000)return fail("消息最多 100000 字符");
   const room=g.mode==="room";
   const targets=room?[null]:recipients;
-  if(targets.some(b=>queue(g,b).length>=100))return notice("发送队列已满，请先处理待发送消息");
+  if(targets.some(b=>queue(g,b).length>=100))return fail("发送队列已满，请先处理待发送消息");
   admissions.add(g.id);
   const previousClosed=g.closed;
   g.closed=false;
   const context=brief.dataset.context;
+  const initialProject=initial && current;
+  const attachments=external ? metadata.attachments : files.list();
+  if(initial) {
+    pendingNewChats.add(initial.id);
+    files.sync();
+    updateDispatch(null);
+  }
   const added=targets.map(b=>{
-    const entry={id:uid(),text,created:now(),state:"pending",...(room?{recipients:recipients.map(x=>x.id)}:{})};
+    const entry={id:uid(),text,created:now(),state:"pending",...metadata,...(room?{recipients:recipients.map(x=>x.id)}:{})};
+    // The queue owns this selection even if a later turn changes the picker.
+    entry.models = queueModels(b ? [b] : recipients);
+    entry.efforts = queueEfforts(b ? [b] : recipients);
+    if(attachments?.length)entry.attachments=attachments;
+    if(!external && !raw.trim() && attachments?.length)entry.attachmentOnly=true;
     queue(g,b).push(entry);
     if((b?[b]:g.bots).some(member=>member.state==="状态未知"))
       (b||g).queuePaused ||= "上一次运行状态未知，先核对运行结果";
     return {b,entry};
   });
-  updateDispatch(g);
+  if (live(g)) updateDispatch(g);
   try{
-    await persistGroup(g);
-    clearDraft(raw,context);
+    if(attachments?.length) await files.prepare(g.p,attachments,{published:external && !!metadata.mobileId});
+    await persistGroup(g,!!initial);
+    if (initial) {
+      groups.unshift(g);
+      initial.group=g;
+      initial.focus=recipients[0].id;
+      if (chatTab===initial) {selectedGroup=g;focusBot=initial.focus;}
+      persistTabOrder(initialProject,liveTabOrder(initialProject));
+    }
+    if (!external) {clearDraft(raw,context);files.sent(context,attachments);}
+    if(initial)transferDraft(context,draftKeyFor(g,recipients[0]));
   }catch(e){
     for(const {b,entry} of added){const items=queue(g,b),i=items.indexOf(entry);if(i>=0)items.splice(i,1);}
     g.closed=previousClosed;
-    if(initial)drafts.set(draftKeyFor(g,recipients[0]),raw);
+    if (external) throw e;
     notice(e);
     return;
   }finally{
     admissions.delete(g.id);
-    refresh(g);
+    if(initial) {
+      pendingNewChats.delete(initial.id);
+      if(chatTab===initial&&!initial.group){files.sync();updateDispatch(null);}
+      else if (current && key(current)===key(g.p))drawTabs(current);
+    }
+    if(!initial || initial.group)refresh(g, {persist:false,retainLog:!initial && !metadata.decisionId});
   }
   scheduleQueues(g);
+  return {queued:true};
 }
 function eligible(g,b) {
-  if(!groups.includes(g)||g.closed||archived(g)||(g.primary&&primaryRegistry.get(key(g.p)+":"+g.profile.id)!==g.id)||g.approval||workflows.has(g.id)||admissions.has(g.id)||draining.has(queueKey(g,b)))return false;
+  if(!groups.includes(g)||g.closed||archived(g)||(g.primary&&primaryRegistry.get(key(g.p)+":"+g.profile.id)!==g.id)||g.approval||hasWorkflow(g)||workflows.has(g.id)||admissions.has(g.id)||draining.has(queueKey(g,b)))return false;
   const items=queue(g,b),owner=b||g;
   if(owner.queuePaused||items[0]?.state!=="pending"||editOwn(g,b,items[0]))return false;
   const recipients=b?[b]:g.bots;
@@ -5117,11 +6473,32 @@ function eligible(g,b) {
 function scheduleQueues(g) {
   for(const {b} of queueOwners(g))if(eligible(g,b))void drainQueue(g,b);
 }
+function activityInProgress(g) {
+  const origin=g?.activityOrigin;
+  if(!origin)return false;
+  if(!origin.sourceTaskId)return !!runs.get(origin.primaryId)?.user?.pendingActivityIds?.includes(origin.activityId);
+  const turn=primaryViews.get(origin.primaryId)?.turns.find(t=>t.id===origin.sourceTaskId);
+  return ["running","cancelling"].includes(turn?.state) ||
+    primaryActiveTasks.some(t=>t.id===origin.sourceTaskId && t.state!=="unknown");
+}
 async function inboxConflict(g,recipients) {
   if(g.p.target)return null;
   const ids=new Set(recipients.map(member=>member.profileId||g.profile?.id).filter(Boolean));
   if(!ids.size)return null;
-  const tasks=await serviceRequest("task.list");
+  const tasks=await serviceRequest("task.list",{sidebar:true});
+  const origin=g.activityOrigin;
+  if(origin){
+    const active=origin.sourceTaskId && tasks.find(task=>task.id===origin.sourceTaskId &&
+      task.sessionId===origin.primaryId && ids.has(task.botId));
+    if(active?.state==="unknown")return "unknown";
+    if(["running","cancelling"].includes(active?.state))return "activity";
+    if(origin.sourceTaskId){
+      const context=activityContext(g);
+      if(context && (!context.service || context.execution))
+        await refreshPrimary(context.parent,{taskId:origin.sourceTaskId});
+    }
+    if(activityInProgress(g))return "activity";
+  }
   const active=tasks.filter(task=>ids.has(task.botId)&&(["bot-inbox","desktop-remote-task","desktop-remote-primary"].includes(task.origin)||(g.primary&&task.sessionId===g.id))&&["running","cancelling","unknown"].includes(task.state));
   return active.some(task=>task.state==="unknown")?"unknown":active.length?"running":null;
 }
@@ -5145,7 +6522,16 @@ function watchInbox(g,b) {
       if(!groups.includes(g)||queue(g,b)[0]!==next||owner.queuePaused!==reason||admissions.has(g.id)){
         inboxWaiters.delete(key);if(groups.includes(g)&&waitingForBot(owner.queuePaused))watchInbox(g,b);return;
       }
-      if(conflict==="running"){inboxWaiters.set(key,setTimeout(check,1200));return;}
+      if(reason===waitingOnActivity && conflict!=="activity"){
+        const context=activityContext(g);
+        if(!(context?.service ? context.service.state==="completed" :
+            context?.source?.activityIds && !context.source.activityFailed)){
+          inboxWaiters.delete(key);
+          owner.queuePaused="请先核对主会话的执行结果，再继续发送";
+          refresh(g);return;
+        }
+      }
+      if(conflict==="running" || conflict==="activity"){inboxWaiters.set(key,setTimeout(check,1200));return;}
       inboxWaiters.delete(key);
       if(conflict==="unknown"){owner.queuePaused="Bot 运行状态未知，请先核对";refresh(g);return;}
       delete owner.queuePaused;
@@ -5164,26 +6550,31 @@ async function drainQueue(g,b) {
   if(!eligible(g,b))return;
   const name=queueKey(g,b),owner=b||g,items=queue(g,b),entry=items[0];
   const room=!b;
-  const recipients=b?[b]:entry.recipients.map(id=>roomMembers(g).find(x=>x.id===id));
+  const selected=entry.recipients;
+  const members=room ? roomMembers(g) : null;
+  const recipients=b?[b]:selected.map(id=>members.find(x=>x.id===id));
   if(recipients.some(x=>!x)){owner.queuePaused="收件 Bot 已移除，撤回或调整消息";refresh(g);return;}
   draining.add(name);
   try{
     const conflict=await inboxConflict(g,recipients);
-    if(!groups.includes(g)||items[0]!==entry||entry.state!=="pending"||admissions.has(g.id)||editOwn(g,b,entry)){
+    if(!groups.includes(g)||items[0]!==entry||entry.state!=="pending"||selected!==entry.recipients||
+      admissions.has(g.id)||editOwn(g,b,entry)||owner.queuePaused){
       draining.delete(name);scheduleQueues(g);return;
     }
     if(conflict){
-      owner.queuePaused=conflict==="unknown"?"Bot 运行状态未知，请先核对":"Bot 正在执行其他任务，完成后自动发送";
+      owner.queuePaused=conflict==="unknown"?"Bot 运行状态未知，请先核对":
+        conflict==="activity"?waitingOnActivity:"Bot 正在执行其他任务，完成后自动发送";
       draining.delete(name);refresh(g);
-      if(conflict==="running")watchInbox(g,b);
+      if(waitingForBot(owner.queuePaused))watchInbox(g,b);
       return;
     }
   }catch(e){
     owner.queuePaused="无法确认 Bot 运行状态，请重试";
     draining.delete(name);refresh(g);return;
   }
-  if(!groups.includes(g)||items[0]!==entry||entry.state!=="pending"||admissions.has(g.id)||editOwn(g,b,entry)){
-    draining.delete(name);scheduleQueues(g);return;
+  const available=room ? roomMembers(g) : null;
+  if(room && recipients.some(member=>!available.includes(member))){
+    owner.queuePaused="收件 Bot 已移除，撤回或调整消息";draining.delete(name);refresh(g);return;
   }
   // Record admission intent BEFORE invoking the backend. If the renderer
   // disappears between here and the acknowledgement, startup holds the
@@ -5191,7 +6582,9 @@ async function drainQueue(g,b) {
   entry.state="sending";
   if(room)entry.results=Object.fromEntries(recipients.map(x=>[x.id,"starting"]));
   for(const member of recipients){
-    member.pendingRun={id:entry.id,room};
+    member.pendingRun={id:entry.id,room,model:entry.models?.[member.id] ?? member.model,
+      effort:queuedEffort(entry,member),
+      decisionId:entry.decisionId, mobileId:entry.mobileId, attachments:entry.attachments};
     member.state="正在发送";
     delete member.taskId;
     member.eventCursor=0;
@@ -5211,9 +6604,10 @@ async function drainQueue(g,b) {
     if(items.includes(entry)&&entry.state==="sending"){
       entry.state="unknown";
       owner.queuePaused="发送状态未知，先核对运行结果";
+      refresh(g);
     }
     draining.delete(name);
-    refresh(g);
+    if (live(g)) updateDispatch(g);
     if(eligible(g,b))void drainQueue(g,b);
   }
 }
@@ -5281,7 +6675,7 @@ function renderQueue(g) {
       item.dataset.editing="true";
       const editor=el("textarea",item);editor.className="queueEditor";editor.rows=2;editor.value=edit.text;editor.dataset.queueAction="editor";
       editor.setAttribute("aria-label","编辑待发送消息");
-      const actions=row(item,"queueEditActions");small(actions,g.mode==="room"?"保存后收件 Bot 不变":"编辑待发送消息");el("b",actions);
+      const actions=row(item,"queueEditActions");small(actions,g.mode==="room"?"更改收件人需确认":"编辑待发送消息");el("b",actions);
       const cancel=queueControl(actions,"cancel-edit",g,b,entry,"x","取消编辑",()=>cancelQueueEdit(g,b,entry),false,"取消");
       const save=queueControl(actions,"save-edit",g,b,entry,"check","保存编辑",()=>void saveQueueEdit(g,b,entry),!edit.text.trim()||admissions.has(g.id),"保存");
       const guard=imeGuard(editor);
@@ -5315,11 +6709,20 @@ function renderQueue(g) {
       el("div",content,names).className="queueRecipient";
     }
     el("div",content,entry.text).className="queueText";
-    small(item,entry.state==="sending"?"发送中":entry.state==="unknown"?"待核对":owner.queuePaused?"已暂停":"待发送").className="queueStatus";
-    item.title=entry.text;
+    if(entry.attachments?.length)small(content,entry.attachments.length+" 个附件").title=entry.attachments.map(a=>a.name).join("\n");
+    small(item,entry.state==="sending"?"发送中":entry.state==="unknown"?"待核对":
+      owner.queuePaused&&!waitingForBot(owner.queuePaused)?"已暂停":"待发送").className="queueStatus";
+    const models = (b ? [b] : g.bots.filter(m => entry.recipients.includes(m.id)))
+      .map(m => m.name + " · " + ((entry.models?.[m.id] ?? m.model) || "默认模型") +
+        " · 推理强度 " + effortLabel(queuedEffort(entry,m)));
+    item.title=[entry.text, ...models].join("\n");
     const actions=row(item,"queueActions");
-    if(localUnknownQueue(g,b,entry)){
-      const check=queueControl(actions,"reconcile",g,b,entry,"rotate-cw","核对原请求（不会重发）",()=>void reconcileQueueRequest(g,b,entry,true),!!admissions.has(g.id)||busy(b),"核对");check.dataset.reconcileRequest="true";
+    for(const member of b ? [b] : g.bots) {
+      if (!localUnknownQueue(g,member,entry)) continue;
+      const check=queueControl(actions,"reconcile",g,member,entry,"rotate-cw","核对 "+member.name+" 的原请求（不会重发）",
+        ()=>void reconcileQueueRequest(g,member,entry,true),admissions.has(g.id)||busy(member),b?"核对":"核对 "+member.name);
+      check.dataset.reconcileRequest="true";
+      check.dataset.member=member.id;
     }
     if(localPending){
       queueControl(actions,"up",g,b,entry,"chevron-up","上移",()=>void reorderQueue(g,b,entry,range.index-1,"up"),!changeable||range.index===range.first);
@@ -5337,6 +6740,7 @@ function renderQueue(g) {
     const items=queue(g,b),owner=b||g;
     if(!owner.queuePaused||!items.some(item=>item.state==="pending"))continue;
     const pause=row(sendQueue,"queuePause");small(pause,(b?b.name+" · ":"")+owner.queuePaused);el("b",pause);
+    if(waitingForBot(owner.queuePaused))continue;
     const resume=btn(pause,"play","继续",()=>void resumeQueue(g,b));resume.title="继续发送尚未开始的消息";
     resume.disabled=items.some(item=>item.state!=="pending")||!!admissions.has(g.id)||inboxWaiters.has(queueKey(g,b));
   }
@@ -5407,22 +6811,24 @@ function updateDispatch(group) {
   stopDispatch.setAttribute("aria-label",stopping);
   stopDispatch.querySelector("u").textContent=stopping;
   stopDispatch.onclick=()=>{if(live(group))targets.forEach(b=>runs.get(b.id)?.stop());};
-  const blocked=!!(group?.approval || (group&&(workflows.has(group.id)||admissions.has(group.id))) ||
+  const missing=group?.mode==="solo" && !current?.agents.includes(group.bots[0]?.agent);
+  const blocked=!!(missing || files.busy() || pendingNewChats.has(chatTab?.id) || group?.approval || hasWorkflow(group) || (group&&(workflows.has(group.id)||admissions.has(group.id))) ||
     (!group&&mode.value!=="solo"&&!roster.length) ||
     (!group&&mode.value==="solo"&&$("#soloEngine")&&!current?.agents.includes($("#soloEngine").value)));
   send.disabled=blocked;
   // Keep native click behavior for programmatic text changes from mention/
   // review actions; empty ordinary chat is visually inactive and a no-op.
-  send.setAttribute("aria-disabled",String(blocked||!brief.value.trim()));
-  const label=group?(group.bots.some(busy)||queueRows(group).length||group.primary&&primaryActiveTasks.some(task=>task.sessionId===group.id)?"加入队列":"发送"):
+  send.setAttribute("aria-disabled",String(blocked || slash.open || !(brief.value.trim() || files.list().length)));
+  const label=group?(group.bots.some(busy)||queueRows(group).length||activityInProgress(group)||group.primary&&primaryActiveTasks.some(task=>task.sessionId===group.id)?"加入队列":"发送"):
     mode.value==="lead"?"生成分工":mode.value==="solo"?"发送":"派发任务";
   send.lastChild.textContent=label;
   send.setAttribute("aria-label",label);
-  send.title=blocked?"等待当前协作步骤完成":label+" ("+shortcut()+")";
+  send.title=slash.open?"选择指令或按 Esc 关闭菜单":missing?"先选择或下载引擎":blocked?(hasWorkflow(group)?"请先完成或结束协作流程":"等待当前协作步骤完成"):label+" ("+shortcut()+")";
   send.onclick=dispatch;
 }
 brief.onkeydown=(e)=>{
   if(briefIME.blocks(e))return;
+  if(slash.keydown(e))return;
   if(!suggestions.hidden){
     if(e.key==="Escape"){hideSuggestions();return;}
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -5431,7 +6837,7 @@ brief.onkeydown=(e)=>{
       selectSuggestion(index + (e.key === "ArrowDown" ? 1 : -1));
       return;
     }
-    if(e.key==="Tab"||(e.key==="Enter"&&!e.shiftKey&&suggestions.querySelector(".avatar"))){
+    if(e.key==="Tab"||(e.key==="Enter"&&!e.shiftKey&&!suggestions.dataset.ambiguous&&suggestions.querySelector(".avatar"))){
       e.preventDefault();
       suggestions.querySelector("button.current")?.click();
       updateDispatch(selectedGroup);
@@ -5440,160 +6846,359 @@ brief.onkeydown=(e)=>{
   }
   if(sends(e)){
     e.preventDefault();
-    if(!$("#dispatch").disabled&&brief.value.trim())void dispatch();
+    if(!$("#dispatch").disabled&&(brief.value.trim()||files.list().length))void dispatch();
   }
 };
 const drafts=createDraftStore(localStorage,()=>notice("本机草稿保存失败，草稿暂留内存，请勿直接退出"));
+const files=installAttachments({brief,project:()=>current,notice,
+  enabled:()=>!selectedGroup ? mode.value==="solo" && !pendingNewChats.has(chatTab?.id) : ["solo","room"].includes(selectedGroup.mode),
+  changed:id=>{
+    if(current && id?.startsWith("draft:"))updateDraftTitle(tabsFor(current).find(t=>t.id===id));
+    updateDispatch(selectedGroup);
+  }});
+async function manageSchedules(options={}) {
+  try {
+    await ensureWorkspace();
+    const p=current;
+    if(!p || p.target)return notice("请打开本地工作区后设置定时任务");
+    const {openSchedules}=await import("./schedule-ui.js");
+    if(current!==p)return;
+    openSchedules({...options,p,workspace:name,project:()=>current,people:profiles,engines,service:serviceRequest,icon,notice,
+      openBot:()=>$("#createBot").click(),
+      onChange:()=>void refreshSchedules(true).then(()=>{if(current===p)records(p);}).catch(notice),
+      async openChat(row,taskId){
+        const profile=profiles().find(b=>!b.remote && b.id===row.botId);
+        if(!profile || p!==current)return notice("原 Bot 暂不可用");
+        const g=await ensurePrimaryGroup(p,profile);
+        if(!g || g.id!==row.sessionId)throw Error("主会话身份发生变化");
+        await refreshPrimary(g,{taskId,active:()=>p===current});
+        if(p!==current)return;
+        openChat(p,g,g.bots[0]);
+        if(taskId) highlightMessage(readingId("cli-turn",taskId,"reply"));
+      },
+    });
+  } catch(e){notice(e);}
+}
+$("#schedules").onclick=()=>manageSchedules();
+function* centerRows() {
+  const people = profiles();
+  const local = new Set(people.filter(p => !p.remote).map(p => p.id));
+  const all = new Set(people.map(p => p.id));
+  const primary=new Map(groups.filter(g=>g.primary && !g.p.target && local.has(g.profile?.id)).map(g=>[g.id,g]));
+  for(const item of scheduleSummary) {
+    const group=primary.get(item.sessionId);
+    if(!group || item.root!==group.p.root || item.botId!==group.profile.id)continue;
+    const entry=scheduledActivity(item,group,Date.now());
+    if(entry)yield entry;
+  }
+  yield* activityRows(groups, {
+    archived:g => archived(g, g.mode === "room" ? local : all),
+    busy, primaryTasks:primaryActiveTasks, serviceItems:activityItems, runFor:b=>runs.get(b.id),
+  });
+}
 $("#inbox").onclick = () => {
   const d = el("dialog", document.body);
   d.className = "inbox execution-inbox";
   const head = row(d, "execution-inbox-header");
-  el("h2", head, "跨项目任务");
+  el("h2", head, "活动中心");
+  small(head, "所有工作区");
   el("b", head);
+  if(current && !current.target)btn(head,"calendar-clock","定时任务",()=>{d.close();void manageSchedules();});
   const close = btn(head, "x", "", () => d.close());
-  close.setAttribute("aria-label", "关闭跨项目任务");
+  close.setAttribute("aria-label", "关闭活动中心");
   const search = el("input", d);
-  search.placeholder = "搜索项目、主机、任务或 Bot";
+  search.maxLength = 256;
+  search.placeholder = "搜索活动、工作群、项目或 Bot";
   search.setAttribute("aria-label", search.placeholder);
-  const treeBox = el("div", d);
-  treeBox.className = "execution-tree";
-  const box = el("div", d);
-  const serviceBox = el("div", d);
-  const expandedExecutions = new Map();
-  const historyPages = new Map();
-  let treeSignature, requestGeneration = 0;
-  async function drawService() {
-    const generation = ++requestGeneration;
-    try {
-      const [tasks, messages, delegations] = await Promise.all([
-        serviceRequest("task.list"), serviceRequest("message.list"), serviceRequest("delegate.list")
-      ]);
-      if (!d.open || generation !== requestGeneration) return;
-      const names = new Map(profiles().map(p => [p.id, p.name]));
-      const roots = executionTree(tasks, delegations, names, search.value);
-      const signature = JSON.stringify([roots.map(({ id, task, children }) => [id,
-        task?.state, task?.exitCode, task?.error, children.map(({ receipt, task: child }) => [
-          receipt.id, receipt.updated, receipt.state, receipt.childTaskId, child?.state, child?.root])]), [...names]]);
-      if (signature !== treeSignature) {
-        treeSignature = signature;
-        renderExecutionTree(treeBox, roots, names, expandedExecutions, {
-          historyPages,
-          readHistory: (task,before) => serviceRequest("task.stateHistory",{id:task.id,botId:task.botId,
-            sessionId:task.sessionId,root:task.root,before}),
-          stop: async task => {
-            try {
-              if (!await confirmOwner("停止此任务？")) return;
-              await serviceRequest("task.stop", {id: task.id}); await drawService();
-            }
-            catch (error) { notice(error); }
-          },
-          cancel: async receipt => {
-            try {
-              if (!await confirmOwner("取消此委派任务？")) return;
-              await serviceRequest("delegate.cancel", {id: receipt.id}); await drawService();
-            }
-            catch (error) { notice(error); }
-          }
-        });
-      }
-      serviceBox.replaceChildren();
-      const people = profiles();
-      const botName = id => people.find(p => p.id === id)?.name || id;
-      const query = search.value.toLowerCase();
-      const visible = messages.filter(m => [botName(m.senderId), botName(m.recipientId), m.root, m.state, m.delivery, m.body].join(" ").toLowerCase().includes(query));
-      el("label", serviceBox, "Bot 消息 · " + visible.length);
-      const deliveryLabels = { queued:"排队", running:"正在执行", received:"手动确认", completed:"已执行", failed:"失败", unknown:"执行结果待确认", blocked:"等待核对", unreachable:"不可达", manual:"仅手动接收" };
-      for (const m of visible.slice(-100).reverse()) {
-        const line = el("div", serviceBox);
-        line.className = "bot-message-receipt";
-        const title = row(line);
-        small(title, botName(m.senderId) + " → " + botName(m.recipientId) + " · " + (deliveryLabels[m.delivery] || m.state));
-        el("b", title);
-        if (m.delivery === "manual" || m.delivery === "unreachable") {
-          const recipient = people.find(p => p.id === m.recipientId && !p.remote);
-          if (recipient && current) btn(title, "settings-2", "Bot 设置", () => { d.close(); editBot(recipient); });
+  const center = el("section", d);
+  center.className = "activity-center";
+  const drawActivities = mountActivityCenter(center, {
+    rows:centerRows, icon, workspace:p => p.target ? remoteLabel(p) + " / " + name(p) : name(p),
+    async open({group:g, member, entryId, activityId, decisionId, scheduleId}) {
+      if (!d.open || !groups.includes(g)) return;
+      d.close();
+      try {
+        const connected = current && !g.p.target && key(current) === key(g.p)
+          ? current : await connect(g.p);
+        if (!connected || current !== connected || !groups.includes(g) || key(connected) !== key(g.p))
+          return notice("旧会话保留在原工作区，未自动迁移");
+        if(scheduleId)return manageSchedules({focusId:scheduleId});
+        if(activityId && g.primary && !archived(g))return openActivity(g,activityId);
+        // Populate the primary projection before focusing its source, otherwise
+        // a first asynchronous history read could detach the focused message.
+        if (decisionId && g.primary && !archived(g)) {
+          const taskId=decisionId && g.bots[0].decisions?.find(q=>q.id===decisionId)?.taskId;
+          await refreshPrimary(g,{taskId}).catch(console.error);
+          if (current !== connected || !groups.includes(g)) return;
         }
-        if (m.state === "pending")
-          btn(title, "x", "关闭待处理消息", async () => {
-            if (!await confirmOwner("关闭此消息？保留记录，不执行任务。")) return;
-            try { await serviceRequest("message.dismiss", { id: m.id }); await drawService(); }
-            catch (error) { notice(error); }
-          });
-        const body = el("details", line);
-        el("summary", body, String(m.body || "").slice(0, 100));
-        el("pre", body, m.body || "");
-        if (m.result) el("pre", body, "执行报告：\n" + m.result);
-        if (m.reason || m.error) small(line, m.reason || m.error);
-        if (m.root) small(line, m.root);
-        if (!m.root && m.state === "pending") small(line, "此旧消息缺少工作区来源，请让发送 Bot 在当前会话重新发送并使用新的消息 ID。");
-      }
-      paint();
-    } catch (error) {
-      if (!d.open || generation !== requestGeneration) return;
-      treeSignature = undefined;
-      treeBox.textContent = "执行记录暂时不可用，请稍后重试。";
-      serviceBox.textContent = "Service API: " + error.message;
-    }
-  }
-  function draw() {
-    box.replaceChildren();
-    const buckets = { 需要处理: [], 运行中: [], 待验收: [], 已完成: [] };
-    for (const g of groups) {
-      if (
-        ![g.p.root, g.p.target, g.p.binding?.nodeId, g.title, ...g.bots.map((b) => b.name)]
-          .join(" ")
-          .toLowerCase()
-          .includes(search.value.toLowerCase())
-      )
-        continue;
-      const k =
-        g.closed || archived(g)
-          ? "已完成"
-          : g.bots.some(busy)
-            ? "运行中"
-            : g.approval || g.bots.some((b) => b.state !== "已完成")
-              ? "需要处理"
-              : "待验收";
-      buckets[k].push(g);
-    }
-    for (const [label, list] of Object.entries(buckets)) {
-      if (!list.length) continue;
-      el("label", box, label + " · " + list.length);
-      for (const g of list) {
-        const button = btn(box, "messages-square", g.title, async () => {
-          d.close();
-          try {
-            const connected = await connect(g.p);
-            if (!connected || key(connected) !== key(g.p))
-              return notice("旧会话保留在原工作区，未自动迁移");
-            openChat(connected, g, g.bots[0]);
-          } catch (err) {
-            notice(err);
-          }
-        });
-        el("b", button);
-        small(
-          button,
-          remoteLabel(g.p) +
-            " / " +
-            name(g.p) +
-            " · " +
-            g.bots.length +
-            " Bots",
-        );
-      }
-    }
-    if (!box.children.length) small(box, "没有匹配的任务");
-    paint();
-  }
-  const refresh = () => { draw(); void drawService(); };
-  search.oninput = refresh;
+        const b = g.bots.find(bot => bot.id === member?.id) || g.bots[0];
+        openChat(connected,g,b);
+        let target;
+        if (decisionId) {
+          target = [...board.querySelectorAll("[data-decision]")].find(e=>e.dataset.decision === decisionId);
+          target?.querySelector("button:only-child")?.focus({preventScroll:true});
+        } else if (entryId && !sendQueue.hidden) {
+          if (g.queueCollapsed) sendQueue.querySelector(".queueToggle")?.click();
+          target = [...sendQueue.querySelectorAll(".queueEntry")].find(e => e.dataset.queueId === entryId);
+        }
+        if (target) {
+          target.tabIndex = -1;
+          target.scrollIntoView({block:"center"});
+          target.focus({preventScroll:true});
+        }
+      } catch (err) { notice(err); }
+    },
+  });
+  const drawService = mountServiceHistory(d, {
+    search, serviceRequest, profiles, current:()=>current, groups:projectGroups,
+    editBot, icon, notice, confirmOwner,
+    openRecord:openServiceRecord,
+  });
+  const refresh = () => { drawActivities(search.value); void drawService(); };
+  let pendingSearch;
+  search.oninput = () => {
+    drawActivities(search.value);
+    clearTimeout(pendingSearch);
+    pendingSearch = setTimeout(drawService, 150);
+  };
   d.showModal();
   refresh();
   const timer = setInterval(refresh, 2500);
   d.onclose = () => {
     clearInterval(timer);
+    clearTimeout(pendingSearch);
     d.remove();
   };
 };
+async function openServiceRecord({taskId,sessionId,botId,root,messageId,section},{handoff=false}={}){
+  const p=current;
+  const g=p && !p.target && (!root || root===p.root) &&
+    projectGroups(p).find(item=>item.id===sessionId && (!botId || item.profile?.id===botId ||
+      item.bots.some(bot=>bot.profileId===botId)));
+  if(!g)return notice("原会话不在当前项目中");
+  if(taskId && !messageId){
+    for(const b of g.bots){
+      const message=b.log.findLast(m=>m.taskId===taskId && (!section||m.kind===section));
+      if(message)return showCommandResult(p,g,b,message);
+    }
+  }
+  if(!g.primary)return showCommandResult(p,g,g.bots.find(b=>b.profileId===botId)||g.bots[0]);
+  const active=()=>current===p && groups.includes(g);
+  try{
+    const found=await refreshPrimary(g,{taskId,messageId,active});
+    if(!active())return;
+    if(!found)return notice("当前会话中没有找到这条消息");
+    if(handoff) {
+      const receipt=primaryViews.get(g.id)?.turns.find(item=>item.id===taskId);
+      if(receipt && (executionSummary(receipt)||executionIssue(receipt)||["running","cancelling"].includes(receipt.state)))
+        section="reply";
+      const turn=primaryViews.get(g.id)?.turns.at(-1),bot=g.bots[0];
+      // Only seed an untouched local conversation from its newest CLI turn.
+      // Never overwrite the user's own model choices or another project's Bot.
+      if(turn?.id===taskId && turn.origin==="cli" && !bot.modelSelected && !bot.harnessModels &&
+         !bot.log.length && !bot.pendingRun && !bot.messageQueue?.length && !busy(bot) &&
+         !Object.keys(bot.efforts||{}).length && p.agents.includes(turn.agent)) {
+        bot.agent=turn.agent;
+        bot.model=turn.model||"";
+        bot.modelSelected=true;
+        bot.efforts=effortMap({[turn.agent]:turn.effort});
+        saveGroup(g);
+      }
+    }
+    openChat(p,g,g.bots[0]);
+    highlightMessage(messageId?readingId("peer",messageId,section||"message"):readingId("cli-turn",taskId,section||"reply"));
+    if(handoff && section==="reply"){
+      const receipt=board.querySelector(".msg.reply.located .progress-trail");
+      if(receipt){
+        const details=receipt.querySelector("details");
+        if(details)details.open=true;
+        receipt.scrollIntoView({block:"start"});
+      }
+    }
+  }catch(e){notice(e);}
+}
+async function showCommandResult(p,g,b,message) {
+  if(p!==current || !groups.includes(g)) return;
+  if(g.primary && message) await refreshPrimary(g).catch(()=>{});
+  if(p!==current || !groups.includes(g)) return;
+  openChat(p,g,b);
+  if (!message) return;
+  const anchor=message.turn && message.kind==="user" ? readingId("room-turn",message.turn,"user") : localReadingId(message);
+  highlightMessage(anchor);
+}
+function highlightMessage(anchor) {
+  const target=[...board.querySelectorAll(".msg")].find(node=>node.dataset.readingAnchor===anchor);
+  if(target) {
+    target.tabIndex=-1;
+    target.scrollIntoView({block:"center"});
+    target.focus({preventScroll:true});
+    target.classList.add("located");
+    setTimeout(()=>target.classList.remove("located"),2200);
+  }
+}
+function paletteItems(p) {
+  const entries=[];
+  let section="常用功能";
+  const command=(id,name,glyph,run,alias="",detail="")=>{
+    entries.push({id:"command:"+id,name,icon:glyph,run,alias,detail,type:"commands",group:"功能",section});
+  };
+  const action=(id,name,glyph,alias,detail)=>command(id,name,glyph,()=>$("#"+id).click(),alias,detail);
+  action("createBot","新建 Bot","bot","创建 机器人 助手");
+  action("createGroup","新建 Bot 群","users","群聊 协作 工作群 Bot");
+  action("inbox","活动中心","inbox","待办 消息 任务 收件箱");
+  if(!p?.target)action("schedules","定时任务","calendar-clock","日程 计划 schedule 自动化 提醒");
+  action("openLocal","打开本地文件夹","folder-open","folder open 项目");
+  action("shell","打开终端","square-terminal","shell terminal 控制台");
+  action("ssh","SSH 远程连接","monitor","主机");
+  section="偏好设置";
+  action("settings","打开设置","settings","preferences 主题 字号");
+  command("engines","管理引擎与检查更新","cpu",()=>engineUI.manage(),"安装 下载 更新 OpenCode Codex Claude Gemini CLI");
+  command("extensions","Skills 和 MCP","blocks",()=>openExtensions({}),"扩展 技能 工具 连接");
+  command("diagnostics","用量与诊断","activity",()=>openDiagnostics(),"usage diagnostics 统计 开销 token");
+  if (window.uwa.mobile) command("mobile","手机连接","smartphone",()=>{
+    $("#settings").click();$('[aria-controls="mobile-settings"]').click();
+  },"phone mobile 扫码 配对 手机操作");
+  command("plugins","管理内置插件","blocks",()=>{
+    $("#settings").click();$('[aria-controls="plugin-settings"]').click();
+  },"plugin");
+  section="工作区";
+  action("collapse","切换侧栏","panel-left","sidebar");
+  if (!p) return entries;
+  if (window.uwa.attachments && !p.target && !active && !$("#compose").hidden) {
+    action("addAttachment","添加附件","file-plus","file 图片 视频 附件");
+    action("captureScreen","截取屏幕","scissors-square-dashed-bottom","截图 screenshot");
+  }
+  for (const [id,label,glyph,alias] of [
+    ["files","浏览文件","files","folder explorer 目录"],
+    ["find","全文搜索","search","search 查找"],
+    ["git","Git 更改","git-branch","git 版本管理"],
+  ]) if(id!=="git" || gitPlugin.enabled)
+    command(id,label,glyph,()=>{document.body.classList.remove("rightOff");return panel(id);},alias);
+  if (window.uwa.preview) {
+    command("browser","内置浏览器","globe",()=>preview.open(),"browser web 网页");
+    command("preview","Live View 和端口转发","network",()=>preview.manage(),"port forward 实时预览 tunnel");
+  } else if(p.target)action("forward","SSH 端口转发","network","port forward");
+  if(active?.save)command("save","保存当前文件","save",()=>active?.save(),"save");
+  if(gitPlugin.enabled && p.repository)command("worktrees","工作树管理","git-fork",worktreeManager,"git worktree 独立工作区 分支");
+  if(active?.search)command("terminalSearch","查找终端内容","search",()=>active?.search(),"terminal find");
+  if(active?.split) {
+    command("splitHorizontal","终端左右拆分","panels-top-left",()=>active?.split("horizontal"),"terminal horizontal 分屏");
+    command("splitVertical","终端上下拆分","panels-top-left",()=>active?.split("vertical"),"terminal vertical 分屏");
+  }
+  const tabs=liveTabOrder(p);
+  if (tabs.length) command("closeAll","关闭全部标签","copy-x",()=>closeTabs(p,tabs),"tabs");
+  for (const t of tabs) {
+    const title=t.path||t.label||t.group?.title||draftTitle(t);
+    entries.push({id:"tab:"+(t.group?.id||t.id||tabFocusIds.get(t)),name:title,detail:t.group?.profile?.name||t.profile?.name,score:0,
+      icon:t.icon||"panels-top-left",type:"tabs",group:"标签",run:()=>{if(liveTabOrder(p).includes(t))activateTab(p,t);}});
+  }
+  for(const bot of profiles().filter(b=>!b.remote)) {
+    entries.push({id:"bot:"+bot.id,name:bot.name,detail:engines[bot.agent],icon:"bot",type:"bots",group:"Bot",
+      run:()=>p.target?newConversation("solo",{profile:bot}):openPrimary(p,bot)});
+  }
+  for (const g of projectGroups(p)) {
+    entries.push({id:"chat:"+g.id,name:g.title||g.teamName||"会话",detail:g.profile?.name||g.teamName,
+      icon:g.mode==="solo"?"message-circle":"users",type:"history",group:"会话",
+      run:()=>showCommandResult(p,g,g.bots[0])});
+  }
+  return entries;
+}
+async function searchChatHistory(p,query,limit,signal,scope) {
+  if(!p || !query)return [];
+  const results=[],primaries=[];
+  let slice=performance.now();
+  function hit(g,b,id,text,run) {
+    if(!text)return false;
+    const pos=text.toLowerCase().indexOf(query);
+    if(pos<0)return false;
+    const name=(pos>22?"…":"")+text.slice(Math.max(pos-22,0),pos+90).replace(/\s+/g," ");
+    results.push({id:"message:"+g.id+":"+id,name,score:2100,group:"消息",icon:"messages-square",
+      detail:[g.teamName,b.name,g.title].filter(Boolean).join(" · "),run});
+    return true;
+  }
+  const cancelled=()=>p!==current || signal?.aborted;
+  for(const g of projectGroups(p)){
+    if(g.primary && !p.target)primaries.push(g);
+    const turns=new Set();
+    for(const b of g.bots)for(let i=b.log.length-1;i>=0;i--){
+      if(performance.now()-slice>7){
+        await new Promise(res=>setTimeout(res,0));slice=performance.now();
+        if(cancelled())return [];
+      }
+      const m=b.log[i];
+      if(!["user","reply"].includes(m.kind) || (m.turn && turns.has(m.turn)))continue;
+      if(hit(g,b,b.id+":"+i,m.body,()=>showCommandResult(p,g,b,m)) && m.turn)turns.add(m.turn);
+      if(results.length>=limit)return results;
+    }
+  }
+  for(const g of primaries){
+    if(cancelled())return [];
+    const bot=g.bots[0],local=localTurnIds(bot);
+    let before;
+    do{
+      let page=primaryViews.get(g.id);
+      if(scope==="history"){
+        try{page=await primaryPage(g,before);}
+        catch{break;}
+      }
+      if(!page || cancelled())break;
+      for(const [field,key,sections] of [["turns","taskId",["user","reply"]],["messages","messageId",["message","receipt"]]]){
+        for(let i=page[field].length-1;i>=0;i--){
+          const item=page[field][i];
+          if(field==="turns" && local.has(item.id))continue;
+          for(const section of sections){
+            const text=section===sections[0]?item.body:item.result||item.error;
+            const run=()=>openServiceRecord({root:p.root,botId:g.profile.id,sessionId:g.id,[key]:item.id,section});
+            hit(g,bot,key+":"+item.id+":"+section,text,run);
+            if(results.length>=limit)return results;
+          }
+        }
+      }
+      before=page.nextBefore;
+    }while(scope==="history" && before && !cancelled());
+  }
+  return results;
+}
+const palette=installPalette({
+  icon, project:()=>current, workspace:key, notice, items:paletteItems, searchHistory:searchChatHistory,
+  index:(p,channel)=>api(p,"fileIndex",{channel}),
+  cancelIndex:(p,channel)=>api(p,"cancelSearch",{channel}).catch(()=>{}),
+  openFile:(path,line,column)=>{mention=false;return openFile(path,line,column);},
+});
+$("#quickOpen").onclick=()=>palette.open();
+$("#quickOpen").title="快速打开 ("+(window.uwa.mac?"⌘ P":"Ctrl + P")+")";
+installMobile({
+  workspace:()=>current && !current.target ? {key:key(current),name:name(current),root:current.root} : null,
+  groups:()=>current && !current.target ? projectGroups(current) : [],
+  busy, runFor:b=>runs.get(b.id), primaryTasks:()=>primaryActiveTasks,
+  schedules:()=>current && !current.target ? serviceRequest("schedule.list",{root:current.root}) : [],
+  async projectChat(g) {
+    if (!g.primary || !current || current.target || !projectGroups(current).includes(g)) return;
+    // Phone cursors count raw entries from the beginning. Keep their complete
+    // ordering independent of which desktop history pages have been expanded.
+    const b=g.bots[0], known=localTurnIds(b),turns=[];
+    let before;
+    do{
+      const page=await primaryPage(g,before);
+      if(!current || current.target || !projectGroups(current).includes(g))return;
+      if(!before && registerLatestQuestion(g,page.turns))refresh(g);
+      turns.push(...page.turns.filter(t=>!known.has(t.id) && ["schedule","cli"].includes(t.origin)));
+      before=page.nextBefore?.turns?{messages:null,turns:page.nextBefore.turns}:null;
+    }while(before);
+    if(!turns?.length)return b.log;
+    return [...b.log,...turns.flatMap(t=>[
+      {kind:"user",body:t.body,time:t.started},
+      {kind:t.state==="failed"?"error":"reply",...projectedReply(b,t,executionLabels[t.state]||"待核对"),time:t.updated},
+    ])].sort((a,b)=>a.time-b.time);
+  },
+  choices:(g,b)=>unanswered(b),
+  async send(g,b,{text,attachments,requestId,choice}) {
+    if (!current || current.target || !projectGroups(current).includes(g) ||
+        g.mode!=="solo" || g.bots.length!==1 || g.bots[0]!==b || g.closed || g.approval ||
+        workflows.has(g.id) || b.leftRoom || !current.agents.includes(b.agent))
+      throw Error("当前会话无法接收消息，请在电脑上检查");
+    if (choice) return submitDecision(g,b,choice,requestId);
+    return enqueueMessages(g,[b],text.trim() || "请查看附件",null,false,{attachments,mobileId:requestId});
+  },
+});
 boot();

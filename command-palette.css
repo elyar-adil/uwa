@@ -1,0 +1,120 @@
+dialog.command-palette {
+  --key-bg: color-mix(in srgb, var(--ink) 3.5%, transparent);
+  --key-edge: color-mix(in srgb, var(--ink) 10%, transparent);
+  --item-bg: color-mix(in srgb, var(--ink) 5.5%, transparent);
+  width: min(624px, calc(100vw - 32px));
+  max-height: min(74vh, 542px);
+  margin: clamp(38px, 12.5vh, 148px) auto auto;
+  padding: 0;
+  overflow: hidden;
+  overscroll-behavior: contain;
+  border: 1px solid color-mix(in srgb, var(--ink) 12%, transparent);
+  border-radius: 16px;
+  color: var(--ink);
+  background: var(--menu);
+  box-shadow: 0 20px 64px -16px #03091438, 0 6px 18px -6px #0309141f, inset 0 1px #ffffff0d;
+  -webkit-app-region: no-drag;
+}
+dialog.command-palette[open] {display: flex; flex-direction: column}
+dialog.command-palette::backdrop {background: color-mix(in srgb,var(--scrim) 60%,transparent);backdrop-filter: blur(2px)}
+.command-query,.command-filters,.command-result,.command-hint,.command-help,.command-keys,.command-copy {
+  display: flex; align-items: center; flex: none;
+}
+.command-query {gap: 12px; padding: 0 20px; height: 62px; cursor: text}
+.command-query > svg {width: 20px; height: 20px; color: var(--muted); stroke-width: 1.9}
+dialog.command-palette .command-query input:is(:focus-visible,:focus,:not(:focus)) {
+  flex: 1; min-width: 0; height: 38px; font-size: 17px; font-weight: 450; line-height: 24px;
+  background: transparent; color: var(--ink); border: none; border-radius: 0;
+  padding: 0; margin: 0; box-shadow: none; outline: none; caret-color: var(--link);
+}
+.command-query input::placeholder {color: var(--muted); font-weight: 400; opacity: .86}
+.command-query:focus-within > svg {color: var(--ink)}
+.command-query .command-clear {padding: 4px; border-radius: 50%; color: var(--muted)}
+.command-clear svg {width: 15px; height: 15px}
+.command-escape,.command-palette kbd {
+  display: inline-flex; justify-content: center; align-items: center;
+  padding: 0 5px; min-width: 20px; height: 20px; border-radius: 5px;
+  background: var(--key-bg); border: 1px solid var(--key-edge);
+  color: var(--muted); font: 500 11px/1 "Segoe UI",system-ui,sans-serif;
+}
+.command-query .command-escape {font-size: 12px; padding: 2px 7px; height: 22px}
+.command-filters {gap: 22px; padding: 0 21px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none}
+.command-filters button {
+  flex: none; position: relative; padding: 0 1px 10px; height: 34px; border-radius: 0; outline-offset: -2px; gap:6px;
+  color: var(--muted); font-size: 13px; font-weight: 500; line-height: 20px;
+}
+.command-filters button kbd {height:17px; min-width:17px; padding:0 3px; border-radius:4px; font-size:11px}
+.command-filters button[aria-pressed=true] kbd {color:var(--link);background:color-mix(in srgb,var(--link) 7%,transparent);border-color:transparent}
+.command-filters button:hover,.command-filters button[aria-pressed=true] {color:var(--ink);background:transparent}
+.command-filters button[aria-pressed=true] {font-weight: 600}
+.command-filters button[aria-pressed=true]::after {content:"";position:absolute;bottom:0;left:0;right:0;height:2px;background:var(--link);border-radius:3px}
+.command-list {
+  padding: 8px; overflow: auto; min-height: 0; overscroll-behavior: contain; scrollbar-width: thin;
+  scrollbar-color: var(--edge) transparent; scroll-padding-block: 8px; user-select: none;
+}
+.command-section {padding: 12px 13px 6px; font-size: 12px; line-height: 18px; color: var(--muted); font-weight: 500}
+.command-section:first-child {padding-top: 5px}
+.command-result {position:relative; padding: 0 13px; gap: 12px; border-radius: 9px; cursor: pointer; min-height: 41px}
+.command-result > svg {width: 17px; height: 17px; color: var(--subtle); stroke-width: 1.75}
+.command-result .command-copy {min-width:0; flex: 1; gap: 10px; line-height: 21px}
+.command-detail,.command-kind,.command-name,.command-context {text-overflow: ellipsis; white-space: nowrap; overflow: hidden}
+.command-copy .command-name {font-weight: 450; font-size: 14px; flex-shrink: 0; max-width: 100%}
+.command-result small {font-size: 12px; color: var(--muted)}
+.command-result .command-detail {min-width:0}
+.command-result .command-kind {flex: none}
+.command-result.command-message {padding-block:7px}
+.command-message .command-copy {flex-direction:column; gap:1px; align-items:flex-start}
+.command-message .command-detail {max-width:100%;line-height:18px}
+.command-result mark {color: var(--link); font-weight: 620; background: transparent}
+.command-result[aria-selected=true] {background: var(--item-bg)}
+.command-result[aria-selected=true] > svg:first-child {color: var(--link)}
+.command-result .command-enter {visibility: hidden; width: 15px; height: 15px; color: var(--muted)}
+.command-result[aria-selected=true] .command-enter {visibility: visible}
+.command-hint {padding: 0 18px; height: 44px; gap: 16px; border-top: 1px solid var(--line); background: var(--key-bg)}
+.command-hint .command-context {display:flex;align-items:center;gap:6px;flex:1;min-width:0}
+.command-context svg {width: 14px; height: 14px}
+.command-help,.command-keys {gap: 4px}
+.command-help kbd svg {width: 12px; height: 12px; stroke-width: 2}
+.command-help kbd:has(svg) {padding: 0}
+.command-help > small {margin-left: 2px}
+.command-hint.no-results .command-help:not(:nth-child(2)) {display:none}
+.command-empty {min-height: 150px; display: grid; place-content: center; justify-items: center; gap: 6px; color: var(--subtle);
+  padding: 12px; overflow-wrap:anywhere; text-align:center; line-height:1.6}
+.command-empty svg {width: 22px; height: 22px; margin-bottom: 6px; color: var(--muted)}
+.command-palette button:focus-visible {outline: 2px solid var(--focus-ring)}
+@media(max-width: 480px) {
+  .command-hint {gap: 10px; padding-inline: 12px}
+  .command-hint:not(.no-results) .command-context {display: none}
+  .command-query {height: 54px; padding: 0 14px; gap: 8px}
+  .command-filters {padding-inline: 15px; gap: 18px}
+}
+@media(max-width:420px){
+  .command-filters button kbd {display:none}
+  .command-filters {justify-content:space-between;gap:8px}
+  .command-hint {justify-content:space-between}
+}
+@media(prefers-reduced-motion:no-preference) {
+  dialog.command-palette[open]:not(.choices) {animation: palette-in .13s cubic-bezier(.2,.7,.3,1)}
+  .command-palette .lucide-loader-circle {animation:palette-spin .9s linear infinite}
+  @keyframes palette-spin {to{transform:rotate(360deg)}}
+  @keyframes palette-in {from{opacity:.3;transform:translateY(-5px) scale(.994)}}
+}
+#quickOpen {margin-left: auto}
+#quickOpen + b {display: none}
+#board .soloArea .workspace-actions {display: flex; align-items: center; flex-wrap: wrap; justify-content: center; gap: 8px}
+#board .soloArea .workspace-actions button {margin: 0; padding: 9px 14px; height: 36px; font-size: 13px}
+#board .soloArea .workspace-actions kbd {margin-left: 6px}
+#board .soloArea .recent-thread {margin-top: 14px; max-width: min(440px,88%); color: var(--muted); font-size: 13px; padding: 6px 12px; background: transparent}
+#board .soloArea .recent-thread:hover {color: var(--link)}
+#board .soloArea .recent-thread u {text-overflow: ellipsis; overflow: hidden; text-decoration: none}
+.log .msg.located {
+  outline:0;
+  border-radius:12px;
+  background:color-mix(in srgb,var(--focus-ring) 9%,var(--base))!important;
+  box-shadow:0 0 0 6px color-mix(in srgb,var(--focus-ring) 9%,var(--base));
+}
+@media(prefers-reduced-motion:no-preference) {
+  .log .msg.located {animation:locate-message 2.2s ease-out forwards}
+  @keyframes locate-message {0% {opacity:.75} 12%,65% {opacity:1} 100% {box-shadow:0 0 0 6px transparent}}
+}
+#tree .more-files {color: var(--link); margin: 4px 0}

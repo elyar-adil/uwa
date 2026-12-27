@@ -143,11 +143,18 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape")
     document.querySelector(".richView.enlarged button:last-child")?.click();
 });
-export function renderReply(block, text, finished) {
+export function renderReply(block, text, finished, questionBreak) {
   block.classList.add("markdown");
-  const tokens = md.parse(text, {});
-  if (finished) markViews(tokens, text);
-  block.innerHTML = md.renderer.render(tokens, md.options, {});
+  const render=source=>{
+    const tokens = md.parse(source, {});
+    if (finished) markViews(tokens, source);
+    return md.renderer.render(tokens, md.options, {});
+  };
+  if (Number.isInteger(questionBreak) && questionBreak>=0 && questionBreak<text.length) {
+    block.innerHTML=render(text.slice(0,questionBreak));
+    const rest=make(block,"div","question-followup");
+    rest.innerHTML=render(text.slice(questionBreak+(questionBreak ? 2 : 0)));
+  } else block.innerHTML=render(text);
   for (const a of block.querySelectorAll("a")) {
     const url = a.getAttribute("href");
     if (!/^https?:\/\//i.test(url)) {

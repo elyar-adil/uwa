@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#fafaf9">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#17181a">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Uwa">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="referrer" content="no-referrer">
+  <title>Uwa · 手机工作台</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="apple-touch-icon" href="./icon-180.png">
+  <link rel="icon" href="./icon-192.png">
+  <link rel="stylesheet" href="./phone.css">
+  <script type="module" src="./phone.js"></script>
+</head>
+<body>
+  <main id="app" aria-label="Uwa 手机工作台">
+    <div id="waiting" role="status"><img width="64" height="64" src="./icon-192.png" alt="Uwa">正在连接工作台…</div>
+    <section id="pair" class="scroll" hidden></section>
+    <section id="home" hidden>
+      <header class="brandbar">
+        <div class="identity">
+          <img src="./icon-192.png" width="30" height="30" alt="">
+          <strong>Uwa</strong>
+          <span id="space"></span>
+        </div>
+        <button class="icon" id="settings" data-icon="more" aria-label="连接设置"></button>
+      </header>
+      <div id="home-alert" role="status" hidden></div>
+      <div id="feed" class="scroll" tabindex="-1">
+        <div class="heading">
+          <h1 id="feed-title">会话</h1>
+          <span class="summary" id="summary"></span>
+        </div>
+        <label class="search"><span data-icon="search"></span><input type="search" enterkeyhint="search" autocomplete="off" placeholder="搜索会话" maxlength="100" aria-label="搜索会话"></label>
+        <div id="items"></div>
+        <div id="pages" hidden>
+          <button id="prev" data-icon="back">上一页</button><small id="page-num"></small><button id="next">下一页<span data-icon="forward"></span></button>
+        </div>
+      </div>
+      <nav id="sections" aria-label="工作台导航">
+        <button data-view="sessions" data-icon="chat" aria-pressed="true">会话</button>
+        <button data-view="activities" data-icon="tasks" aria-pressed="false">活动</button>
+        <button data-view="schedules" data-icon="calendar" aria-pressed="false">定时</button>
+      </nav>
+    </section>
+    <section id="thread" hidden>
+      <header class="threadbar">
+        <button class="icon" id="back" data-icon="back" aria-label="返回列表"></button>
+        <div id="person"></div>
+        <div class="thread-name"><h1 id="subject"></h1><small id="state"></small></div>
+        <button id="stop" hidden data-icon="stop">停止</button>
+      </header>
+      <div id="chat-alert" role="status" hidden></div>
+      <div class="reading">
+        <div id="log" class="scroll" tabindex="-1" aria-label="聊天记录">
+          <button id="earlier" hidden>加载更早的消息</button>
+          <div id="older"></div>
+          <div id="messages"></div>
+          <div id="questions"></div>
+          <div id="pending"></div>
+        </div>
+        <button id="latest" class="icon" data-icon="down" aria-label="回到最新消息" hidden></button>
+      </div>
+      <footer>
+        <div id="read-only" hidden>当前会话仅可查看</div>
+        <form id="composer">
+          <div id="uploads" hidden></div>
+          <div class="input">
+            <input id="files" type="file" hidden multiple>
+            <button type="button" id="add-file" class="icon" data-icon="clip" aria-label="添加照片或附件"></button>
+            <textarea id="draft" rows="1" maxlength="20000" autocomplete="off" placeholder="发送消息" aria-label="消息内容"></textarea>
+            <button type="submit" class="icon" id="send" data-icon="send" disabled aria-label="发送消息"></button>
+          </div>
+        </form>
+      </footer>
+    </section>
+  </main>
+  <div id="toast" role="status" hidden></div>
+  <noscript>请启用 JavaScript 后重新打开 Uwa。</noscript>
+</body>
+</html>

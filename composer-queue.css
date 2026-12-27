@@ -43,6 +43,9 @@
 #sendQueue .queuePause {padding:4px 3px 0;border-top:1px solid var(--line);gap:5px;}
 #sendQueue .queuePause button {font-size:11px;color:var(--link);padding:3px 6px;}
 #sendQueue .queueEntry[data-state="unknown"] .queueStatus {color:var(--danger);}
+#sendQueue .queueEntry[data-state="unknown"] .queueActions {max-width:60%;flex-wrap:wrap;justify-content:flex-end;}
+#sendQueue .queueEntry [data-reconcile-request] {max-width:100%;color:var(--link);}
+#sendQueue [data-reconcile-request] u {max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 #sendQueue :is(button,textarea):focus-visible {outline:2px solid var(--focus-ring);outline-offset:1px;}
 .processing-status {gap:7px;color:var(--muted);font-size:12px;min-height:22px;margin:5px 0 10px;}
 .processing-status small {color:inherit;}

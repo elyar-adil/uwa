@@ -43,8 +43,10 @@ function open(key, data) {
     done();
   }
 }
+let mobile;
 const methods = {
   request, hosts, saveHost,
+  mobile: ({ method, data }) => (mobile ||= require("./mobile.cjs")).desktop(method, data),
   createProject: ({ folder, data }) => createProject(folder, data),
   open: ({ key, data }) => open(key, data),
   stop: ({ key }) => stop(key),
@@ -75,6 +77,7 @@ readline.createInterface({ input: process.stdin }).on("line", async (line) => {
   }
 }).on("close", () => {
   closing=true;
+  mobile?.shutdown();
   for (const [key,session] of sessions) {
     if(session.detach){session.detach();sessions.delete(key);} else stop(key);
   }

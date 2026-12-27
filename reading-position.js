@@ -5,7 +5,18 @@ const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 const maxScroll = log => Math.max(0, log.scrollHeight - log.clientHeight);
 const visible = log => log.clientHeight > 0 && log.getBoundingClientRect().height > 0;
 const identity = new WeakMap();
+const pinnedAt = new WeakMap();
 let sequence = 0;
+
+// A stream can grow between the last measured frame and a tab switch. The
+// resize observer has not moved the reader yet. Follow only if the scroll
+// position is still the same one that was measured at the bottom.
+export function trackReadingBottom(log, top, limit) {
+  const pinned = limit - top < PINNED_DISTANCE;
+  if (pinned) pinnedAt.set(log,top);
+  else pinnedAt.delete(log);
+  return pinned;
+}
 
 // Existing local messages are stable objects while rendered/streamed. Do not
 // derive an identity from their mutable text, timestamp, or array position.
@@ -32,8 +43,10 @@ function uniqueAnchor(log, id) {
 }
 export function captureReading(log) {
   if (!visible(log)) return null; // never overwrite a visible snapshot with hidden geometry
-  const top = clamp(log.scrollTop, 0, maxScroll(log));
-  if (maxScroll(log) - top < PINNED_DISTANCE) return {pinned:true,top};
+  const limit = maxScroll(log);
+  const top = clamp(log.scrollTop, 0, limit);
+  if (limit - top < PINNED_DISTANCE || Math.abs(top - pinnedAt.get(log)) <= 1)
+    return {pinned:true,top};
   const bounds = log.getBoundingClientRect();
   for (const child of log.children) {
     const id = child.dataset.readingAnchor;
@@ -50,6 +63,7 @@ export function restoreReading(log, state) {
   const max = maxScroll(log);
   if (!state || state.pinned) {
     log.scrollTop = max;
+    trackReadingBottom(log,max,max);
     return;
   }
   const anchor = uniqueAnchor(log,state.id);
@@ -57,6 +71,7 @@ export function restoreReading(log, state) {
     ? log.scrollTop + anchor.getBoundingClientRect().top - log.getBoundingClientRect().top - state.offset
     : state.top;
   log.scrollTop = clamp(desired,0,max);
+  trackReadingBottom(log,clamp(desired,0,max),max);
 }
 export function createReadingPositions(limit = 256) {
   const positions = new Map();

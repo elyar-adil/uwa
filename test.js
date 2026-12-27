@@ -99,12 +99,37 @@ for (const target of ["", ...(process.env.TEST_LOOPBACK ? ["dev"] : [])])
       });
     } finally {
       if (!exited) p.kill(process.platform === "win32" ? undefined : "SIGKILL");
-      // node-pty 1.1 leaves the ConPTY worker referenced on natural exit.
-      else if (windows) p._agent?._conoutSocketWorker?.dispose();
     }
   });
 import bots from "./bots.cjs";
 import { randomBytes } from "node:crypto";
+test("Provider bursts preserve all text, tool boundaries and session changes", async () => {
+  const events = [];
+  const send = bots.providerStream(event => events.push(event));
+  for (let i = 0; i < 96; i++)
+    bots.parseEvent({type: "text", sessionID: "a", part: {text: "字"}}, send);
+  await Promise.resolve();
+  assert.deepEqual(events, [{session: "a"}, {text: "字".repeat(96)}]);
+  const tool = {id: "tool1", name: "read"};
+  for (const event of [{text:"a"}, {tool}, {text:"b"}, {session:"b"}, {text:"c"}, {done:true}])
+    send(event);
+  assert.deepEqual(events.slice(2), [{text:"a"}, {tool}, {text:"b"}, {session:"b"}, {text:"c"}, {done:true}]);
+  await Promise.resolve();
+  assert.equal(events.length, 8);
+  const next = bots.providerStream(event => events.push(event));
+  next({text: "😀".repeat(32768)});
+  next({text: "tail"});
+  next({done:true, error:"stopped"});
+  assert.equal(events.at(-3).text.length, 65536);
+  assert.deepEqual(events.slice(-2), [{text: "tail"}, {done:true, error:"stopped"}]);
+  events.length = 0;
+  const large = "字".repeat(65535) + "😀" + "\0".repeat(80000) + "长".repeat(380000);
+  next({text:large});
+  next({done:true});
+  assert.equal(events.map(e=>e.text).join(""),large);
+  assert.ok(events.slice(0,-1).every(e=>e.text.length<=65536 && e.text.isWellFormed()));
+  assert.deepEqual(events.at(-1), {done:true});
+});
 test("Provider protocol, handoff and SSH invocation", () => {
   const result = [];
   for (const e of [
@@ -180,6 +205,11 @@ for (const target of ["", ...(process.env.TEST_LOOPBACK ? ["dev"] : [])])
       await assert.rejects(
         call("integrate", { base: work.base, hash: changed.hash }),
       );
+      const gbk = Buffer.from("c4e3bac30a","hex");
+      fs.writeFileSync(path.join(work.root, "legacy.txt"), gbk);
+      git("-C",work.root,"add","legacy.txt");
+      await assert.rejects(call("integrate", {base:work.base}), /UTF-8/);
+      assert.equal(fs.existsSync(path.join(root,"legacy.txt")),false);
     },
   );
 import projects from "./projects.cjs";

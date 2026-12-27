@@ -1,0 +1,181 @@
+dialog.worktree-ui {
+  width:min(824px,calc(100dvw - 40px));
+  height:min(680px,calc(100dvh - 48px));
+  max-height:none;
+  padding:0;
+  color:var(--ink);
+  background:var(--base);
+  border-radius:16px;
+  overflow:hidden;
+  --wt-mono:ui-monospace,"Cascadia Mono",Consolas,monospace;
+}
+.worktree-ui[open] {display:flex;flex-direction:column}
+.worktree-ui [hidden],.worktree-ui .wt-alert:empty {display:none!important}
+.worktree-ui :is(button,input,pre):focus-visible {outline:2px solid var(--focus-ring);outline-offset:1px}
+.worktree-ui button {
+  height:30px;
+  padding:0 9px;
+  gap:5px;
+  font-size:12px;
+  line-height:1;
+  justify-content:center;
+  flex:none;
+}
+.worktree-ui button:disabled {opacity:.52;cursor:default;background:transparent}
+.worktree-ui button.wt-square {width:30px;padding:0}
+.worktree-ui button svg {width:15px;height:15px}
+.worktree-ui .wt-header,.worktree-ui .wt-toolbar,.worktree-ui .wt-footer,
+.worktree-ui .wt-pagination,.worktree-ui .wt-modes,.worktree-ui .wt-filter,
+.worktree-ui .wt-top,.worktree-ui .wt-branch,.worktree-ui .wt-state,.worktree-ui .wt-actions,
+.worktree-ui .wt-middle,.worktree-ui .wt-commit,.worktree-ui .wt-path {
+  display:flex;
+  align-items:center;
+  min-width:0;
+}
+.worktree-ui .wt-header {
+  gap:12px;
+  flex:none;
+  padding:16px 18px 16px 24px;
+}
+.worktree-ui .wt-emblem {
+  width:38px;
+  height:38px;
+  display:grid;
+  place-items:center;
+  flex:none;
+  border-radius:10px;
+  background:var(--highlight);
+  color:var(--link);
+}
+.worktree-ui .wt-emblem svg {width:21px;height:21px}
+.worktree-ui .wt-heading {flex:1;min-width:0}
+.worktree-ui .wt-heading h2 {font-size:17px;font-weight:620;margin:0;line-height:24px;letter-spacing:0}
+.worktree-ui .wt-short {min-width:0;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.worktree-ui .wt-location {font-size:12px;line-height:18px;color:var(--muted);margin-top:2px}
+.worktree-ui .wt-toolbar {padding:0 24px 14px;justify-content:space-between;gap:20px;flex:none}
+.worktree-ui .wt-modes {padding:3px;background:var(--panel);border-radius:9px;gap:2px;flex:none}
+.worktree-ui .wt-modes button {height:28px;padding-inline:12px;font-weight:520}
+.worktree-ui .wt-modes button[aria-pressed=true] {background:var(--base);color:var(--ink);box-shadow:var(--shadow)}
+.worktree-ui .wt-filter {width:min(290px,48%);position:relative;color:var(--muted)}
+.worktree-ui .wt-filter svg {position:absolute;left:10px;pointer-events:none}
+.worktree-ui .wt-filter input {
+  width:100%;
+  min-width:0;
+  padding:0 10px 0 32px;
+  height:34px;
+  border-radius:8px;
+  color:var(--ink);
+  font-size:13px;
+  background:transparent;
+  border:1px solid var(--edge);
+}
+.worktree-ui .wt-filter input::placeholder {color:var(--muted)}
+.worktree-ui .wt-summary,.worktree-ui .wt-alert {padding:0 24px 12px;font-size:12px;line-height:18px;color:var(--subtle)}
+.worktree-ui .wt-alert {color:var(--danger);overflow-wrap:anywhere;max-height:84px;overflow:auto}
+.worktree-ui .wt-list {
+  flex:1;
+  min-height:0;
+  display:flex;
+  flex-direction:column;
+  border-top:1px solid var(--line);
+  overflow:auto;
+  overscroll-behavior:contain;
+  scrollbar-width:thin;
+}
+.worktree-ui .wt-row {margin:0 24px;flex:none;padding:14px 0 17px}
+.worktree-ui .wt-row+.wt-row {border-top:1px solid var(--line)}
+.worktree-ui .wt-top {gap:12px}
+.worktree-ui .wt-branch {gap:6px;color:var(--ink);font:600 14px/22px var(--wt-mono)}
+.worktree-ui .wt-branch svg {color:var(--link)}
+.worktree-ui .wt-state {
+  flex:none;
+  gap:4px;
+  font-size:12px;
+  font-weight:540;
+  line-height:20px;
+}
+.worktree-ui .wt-state svg,.worktree-ui .wt-commit svg,.worktree-ui .wt-path svg,.worktree-ui .wt-reason svg {
+  width:14px;
+  height:14px;
+}
+.worktree-ui .wt-state.wt-ok {color:var(--success)}
+.worktree-ui .wt-state.wt-changed {color:var(--sidebar-queue)}
+.worktree-ui .wt-state.wt-warn,.worktree-ui .wt-reason {color:var(--sidebar-review)}
+.worktree-ui .wt-changes {white-space:pre;font-size:12px;color:var(--subtle);font-variant-numeric:tabular-nums}
+.worktree-ui .wt-actions {gap:4px;margin-left:auto;flex:none}
+.worktree-ui .wt-actions button {height:28px}
+.worktree-ui button.wt-open {color:var(--link);background:var(--highlight);padding-inline:12px}
+.worktree-ui button.wt-open:hover {background:color-mix(in srgb,var(--highlight) 84%,var(--link))}
+.worktree-ui .wt-middle {gap:16px;margin-top:6px;line-height:20px}
+.worktree-ui .wt-source {color:var(--ink);font-size:13px}
+.worktree-ui .wt-source.wt-unknown {color:var(--muted)}
+.worktree-ui .wt-commit,.worktree-ui .wt-path {
+  color:var(--muted);
+  gap:6px;
+  font-size:12px;
+  line-height:18px;
+  font-variant-numeric:tabular-nums;
+}
+.worktree-ui .wt-commit {flex:none;margin-left:auto;white-space:pre}
+.worktree-ui .wt-path {margin-top:3px}
+.worktree-ui .wt-reason {display:flex;gap:6px;font-size:12px;line-height:18px;margin-top:6px;overflow-wrap:anywhere}
+.worktree-ui .wt-reason svg {margin-top:2px}
+.worktree-ui .wt-list,.worktree-ui .wt-location {user-select:text;-webkit-user-select:text}
+.worktree-ui .wt-footer {
+  flex:none;
+  justify-content:space-between;
+  gap:16px;
+  padding:8px 18px 8px 24px;
+  min-height:46px;
+  border-top:1px solid var(--line);
+  color:var(--muted);
+  font-size:12px;
+}
+.worktree-ui .wt-pagination {gap:8px;font-variant-numeric:tabular-nums}
+.worktree-ui .wt-empty {
+  flex:1;
+  padding:32px;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  justify-content:center;
+  gap:6px;
+  text-align:center;
+  line-height:22px;
+  color:var(--subtle);
+}
+.worktree-ui .wt-empty>svg {width:28px;height:28px;color:var(--muted);margin-bottom:8px;stroke-width:1.5}
+.worktree-ui .wt-empty .wt-hint {max-width:520px;overflow-wrap:anywhere;color:var(--muted);font-size:13px}
+.worktree-ui .wt-patch {
+  flex:1;
+  margin:0;
+  padding:16px 24px;
+  overflow:auto;
+  white-space:pre;
+  tab-size:4;
+  font:13px/20px var(--wt-mono);
+  color:var(--subtle);
+}
+.worktree-ui .wt-patch:focus-visible {outline-offset:-3px}
+.worktree-ui .wt-patch>span {display:inline}
+.worktree-ui .wt-meta {color:var(--sidebar-queue)}
+.worktree-ui .wt-add {color:var(--success)}
+.worktree-ui .wt-del {color:var(--danger)}
+@media (prefers-reduced-motion:no-preference) {
+  .worktree-ui .wt-list[aria-busy=true] .wt-empty>svg {animation:wt-refresh 1.4s linear infinite}
+  @keyframes wt-refresh {to {transform:rotate(360deg)}}
+}
+@media (max-width:760px) {
+  .worktree-ui .wt-top,.worktree-ui .wt-middle {flex-wrap:wrap;row-gap:4px}
+  .worktree-ui .wt-actions {flex-basis:100%;order:3;margin:4px 0 0}
+  .worktree-ui .wt-commit {margin-left:0}
+  .worktree-ui .wt-header,.worktree-ui .wt-toolbar {padding-inline:16px}
+  .worktree-ui .wt-row {margin-inline:16px}
+}
+@media (max-width:500px) {
+  .worktree-ui .wt-toolbar {align-items:stretch;flex-direction:column;gap:8px}
+  .worktree-ui .wt-modes {align-self:flex-start}
+  .worktree-ui .wt-filter {width:100%}
+  .worktree-ui .wt-header {gap:6px}
+  .worktree-ui .wt-emblem {display:none}
+}

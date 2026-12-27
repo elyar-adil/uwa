@@ -1,0 +1,85 @@
+.engine-menu,.engine-review,.engine-manager,#engine-settings,.engine-offer {
+  --engine-tint: color-mix(in srgb,var(--link) 9%,var(--menu));
+  --engine-ring: color-mix(in srgb,var(--link) 19%,var(--menu));
+  font-size:13px;
+}
+:is(.engine-menu,.engine-manager,.engine-review,#engine-settings,.engine-offer) button:focus-visible {
+  outline:2px solid var(--focus-ring);outline-offset:1px;
+}
+dialog.engine-menu {
+  width:min(294px,calc(100vw - 16px)); max-height:calc(100dvh - 16px);
+  margin:0; padding:7px; background:var(--menu); border-radius:15px;
+  overscroll-behavior:contain; box-shadow:var(--popup-shadow); animation:none!important;
+}
+.engine-menu::backdrop {background:transparent;backdrop-filter:none}
+.engine-menu-head,.engine-panel-head,.engine-review-head,.engine-option,.engine-actions,.engine-line,.engine-offer {
+  display:flex;align-items:center;gap:10px;
+}
+.engine-menu-head {padding:8px 10px 5px;font-weight:620;justify-content:space-between}
+.engine-host {display:flex;gap:5px;color:var(--muted);font-size:12px;font-weight:400;align-items:center;overflow-wrap:anywhere;min-width:0}
+.engine-menu-head .engine-host {max-width:60%}
+.engine-host svg {width:13px;height:13px}
+.engine-note,.engine-notice {font-size:12px;line-height:1.65;color:var(--muted);overflow-wrap:anywhere}
+.engine-menu .engine-note {padding:0 10px 7px}
+.engine-option {border-radius:9px;gap:2px;padding-right:6px;min-height:42px;}
+.engine-option:has(.engine-pick:enabled:hover,.engine-pick:focus-visible) {background:var(--hover)}
+.engine-option .engine-pick {flex:1;gap:11px;padding:10px;color:var(--ink);font-weight:520;background:none}
+.engine-pick svg:last-child {color:var(--link);margin-left:auto}
+.engine-pick svg:first-child {color:var(--subtle);margin:0}
+.engine-pick[aria-pressed=true]:enabled,.engine-pick[aria-pressed=true]:enabled svg {color:var(--link)}
+.engine-pick:disabled {color:var(--muted);cursor:default}
+.engine-option > small {font-size:12px;color:var(--muted);margin-right:5px}
+.engine-menu-foot {border-top:1px solid var(--line);margin-top:5px;padding-top:5px}
+.engine-menu-foot button {width:100%;padding:9px 10px;gap:11px}
+:is(.engine-menu,.engine-line,.engine-offer) button.engine-download {
+  border:1px solid var(--engine-ring);border-radius:8px;background:var(--engine-tint);color:var(--link);
+  padding:6px 10px;font-size:12px;font-weight:580;gap:5px;line-height:16px;flex:none;
+}
+.engine-download svg {width:14px;height:14px;stroke-width:2}
+:is(.engine-menu,.engine-line,.engine-offer) button.engine-download:hover {color:var(--on-accent);background:var(--link)}
+.engine-offer {
+  background:var(--menu);border:1px solid var(--line);border-radius:12px;padding:12px 14px;
+  justify-content:space-between;gap:18px;text-align:left;max-width:100%;color:var(--ink);
+}
+.engine-offer small,.engine-line-info small {font-weight:400;line-height:1.5;white-space:normal;font-size:12px;display:block;margin-top:3px;overflow-wrap:anywhere;color:var(--muted)}
+.engine-offer-title {font-weight:600}
+.engine-offer-slot:not([hidden]) {margin-top:10px}
+#modelBar .engine-offer {padding:4px 6px 4px 10px;border:none;gap:8px}
+#modelBar .engine-offer small {display:none}
+.soloArea > .engine-offer {margin:12px auto 0;width:min(346px,100%);box-shadow:var(--shadow)}
+.engine-review-head {gap:13px}
+.engine-review-head h3,.engine-panel-head h3,#engine-settings h3 {font-size:17px;font-weight:640;margin:0 0 5px;line-height:1.35}
+.engine-mark {width:33px;height:33px;flex:none;display:grid;place-items:center;border-radius:10px;color:var(--subtle);background:var(--panel);border:1px solid var(--line)}
+.engine-review-head .engine-mark {width:45px;height:45px;border-radius:13px;background:var(--engine-tint);color:var(--link);border-color:var(--engine-ring)}
+.engine-review-head svg:not(.engine-host svg) {width:22px;height:22px}
+dialog.engine-review {width:min(424px,calc(100vw - 24px));padding:24px;overscroll-behavior:contain}
+.engine-review dl {display:grid;grid-template-columns:78px minmax(0,1fr);gap:10px;margin:20px 0 12px;
+  padding:15px 16px;background:var(--panel);border-radius:12px;line-height:1.55;font-variant-numeric:tabular-nums}
+.engine-review dt {color:var(--muted)}
+.engine-review dd {margin:0;overflow-wrap:anywhere}
+.engine-notice {margin-top:15px}
+.engine-notice.failed,.engine-line-info small.failed {color:var(--danger)}
+.engine-review progress {margin-top:12px;width:100%;height:7px;accent-color:var(--link)}
+.engine-actions {justify-content:flex-end;margin-top:20px}
+.engine-actions button {border-radius:9px;padding:9px 15px}
+.engine-actions .primary {font-weight:570;color:var(--on-accent);background:var(--link)}
+.engine-actions .primary:hover {filter:brightness(1.09)}
+.engine-manager .engine-close {position:absolute;right:12px;top:12px}
+.engine-panel-head {justify-content:space-between}
+.engine-panel-head > div {min-width:0}
+.engine-panel-head button {border:1px solid var(--edge);border-radius:9px;padding:8px 11px;gap:7px;flex:none}
+.engine-manager .engine-panel-head {padding-right:33px}
+.engine-panel-head button:disabled,.engine-actions button:disabled {opacity:.6;cursor:wait}
+.engine-list {margin:15px 0 12px}
+.engine-line {gap:12px;padding:14px 0;border-bottom:1px solid var(--line)}
+.engine-line-info {font-size:14px;font-weight:570;min-width:0;flex:1}
+@media(max-width:690px){
+  dialog.preferences nav:has([aria-controls=engine-settings]) {display:grid;grid-template-columns:repeat(auto-fit,minmax(95px,1fr));gap:3px;overflow-y:auto;max-height:25vh}
+  dialog.preferences nav:has([aria-controls=engine-settings]) button {font-size:12px;padding:8px 3px;margin:0}
+}
+@media(max-width:420px){
+  .engine-line .engine-mark {display:none}
+  .engine-review dl {grid-template-columns:64px minmax(0,1fr);padding:13px 11px}
+  dialog.engine-review {padding:18px}
+  .engine-offer {gap:9px;padding:10px}
+}

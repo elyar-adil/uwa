@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { captureReading, restoreReading, readingId, localReadingId, markReading, createReadingPositions } from "../reading-position.js";
+import { captureReading, restoreReading, readingId, localReadingId, markReading, createReadingPositions, trackReadingBottom } from "../reading-position.js";
 
 // Deterministic geometry for pure helper edge cases. Real production DOM
 // behavior is checked separately by reading-position-desktop.cjs.
@@ -19,6 +19,23 @@ function example(rows, height=100, top=0) {
   return log;
 }
 const rows=[["a",100],["b",100],["c",100],["d",100],["e",100]];
+test("streaming growth before a resize callback preserves intent when switching views",()=>{
+  const log=example(rows,100,400);
+  trackReadingBottom(log,400,400);
+  log.children.at(-1).size+=160;
+  assert.equal(captureReading(log).pinned,true);
+  log.scrollTop=250;
+  assert.equal(captureReading(log).pinned,false,"explicit upward scroll is respected before observers run");
+  trackReadingBottom(log,250,560);
+  log.scrollTop=400;
+  assert.equal(captureReading(log).pinned,false,"a previous bottom is not a permanent bottom");
+  restoreReading(log,{pinned:true});
+  log.children.at(-1).size+=130;
+  assert.equal(captureReading(log).pinned,true);
+  restoreReading(log,{pinned:false,top:230});
+  log.children.at(-1).size+=85;
+  assert.equal(captureReading(log).pinned,false);
+});
 test("reading identity is not text, timestamp, position or another source",()=>{
   const a={body:"same",time:1},b={...a},id=localReadingId(a);
   a.body+=" streaming";

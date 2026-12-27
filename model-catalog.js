@@ -28,6 +28,11 @@ function positionMenu(label, popup) {
 
 const presets = {
   codex: [
+    "gpt-6.3-astra",
+    "gpt-6.2-astra",
+    "gpt-6.2-sol",
+    "gpt-6-astra",
+    "gpt-6-luna",
     "gpt-5.5",
     "gpt-5.4",
     "gpt-5.4-mini",
@@ -75,6 +80,7 @@ export function modelOptions(engine, current, models, query) {
 }
 
 const catalog = new Map();
+export function resetModelCatalog() {catalog.clear();}
 
 export function modelControl(parent, { project, engine, value, change, load }) {
   const dynamic = engine === "opencode";

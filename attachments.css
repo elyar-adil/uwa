@@ -1,0 +1,144 @@
+/* Keep the timeline, composer and modal self-contained in small windows. */
+.attachment-tools {display:flex;gap:2px;align-items:center}
+.attachment-tools button,
+.attachment-heading button,
+.attachment-meta button,
+.attachment-chip .attachment-remove {
+  display:grid;place-items:center;flex:none;width:32px;height:32px;padding:0;
+  color:var(--subtle);border-radius:8px;background:transparent;
+}
+.attachment-tools svg {width:17px;height:17px;stroke-width:1.8}
+.attachment-tools button {border-radius:50%}
+.attachment-tools button:hover:not(:disabled),
+.attachment-heading button:hover,
+.attachment-meta button:hover,
+.attachment-chip .attachment-remove:hover {color:var(--ink);background:var(--hover)}
+.attachment-tools button:disabled {opacity:.46;cursor:default}
+.attachment-tools button:hover:not(:disabled),.attachment-heading button:hover,.attachment-meta button:hover {color:var(--link)}
+:is(.attachment-tools,.attachment-tray,.attachment-view,.message-attachments) button:focus-visible {
+  outline:2px solid var(--focus-ring);outline-offset:1px;
+}
+#compose:has(.attachment-tools) {position:relative}
+.attachment-dropzone {
+  position:absolute;inset:3px;display:flex;align-items:center;justify-content:center;
+  z-index:10;color:var(--link);font-size:14px;font-weight:550;gap:10px;pointer-events:none;
+  border:1.5px dashed currentColor;border-radius:19px;background:color-mix(in srgb,var(--menu) 94%,var(--link));
+}
+.attachment-dropzone svg {width:21px;height:21px}
+.attachment-tray {
+  display:flex;gap:8px;overflow-x:auto;overscroll-behavior-x:contain;
+  padding:1px 3px 9px;scrollbar-width:thin;
+  scrollbar-color:var(--edge) transparent;
+}
+.attachment-loading,.attachment-chip,.attachment-chip-main {
+  display:flex;align-items:center;gap:8px;min-width:0;font-size:12px;color:var(--muted);
+}
+.attachment-loading {flex:none;padding:7px}
+.attachment-loading svg {animation:uwa-processing-spin .85s linear infinite}
+@media (prefers-reduced-motion:reduce) {.attachment-loading svg {animation:none}}
+.attachment-chip {
+  position:relative;flex:0 1 auto;min-width:min(132px,80%);max-width:min(236px,85%);min-height:50px;
+  background:var(--base);border:1px solid var(--line);border-radius:12px;
+  padding:4px;gap:3px;
+}
+.attachment-chip-main {flex:1;padding:0 3px;min-width:0;border-radius:8px;background:none;text-align:left;height:40px}
+button.attachment-chip-main:hover {background:var(--hover)}
+.attachment-chip-main > svg,.attachment-meta > svg {
+  flex:none;color:var(--link);width:32px;height:32px;stroke-width:1.65;
+  background:color-mix(in srgb,var(--link) 9%,transparent);border-radius:8px;padding:6px;
+}
+.attachment-chip-main > img {width:36px;height:36px;object-fit:cover;border-radius:7px;flex:none}
+.attachment-chip .attachment-remove {width:24px;height:24px;color:var(--muted);border-radius:50%}
+.attachment-chip .attachment-remove svg {width:14px;height:14px}
+.attachment-description {display:flex;flex-direction:column;align-items:stretch;gap:1px;min-width:0;flex:1;line-height:1.4;text-align:left}
+.attachment-description strong {font-size:13px;font-weight:550;letter-spacing:normal;color:var(--ink);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.attachment-description small {font-size:11px;color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
+.attachment-chip .attachment-description strong {font-size:12px}
+.attachment-chip-main .attachment-error {max-width:60px;font-size:10px;white-space:normal}
+.message-attachments {
+  display:flex;flex-direction:column;align-items:flex-start;gap:10px;margin:10px 0 4px;
+  max-width:100%;white-space:normal;
+}
+.log .user:has(> .message-attachments) {min-width:min(310px,82%)}
+.log .user:has(> .message-attachments > .photo) {min-width:min(388px,84%)}
+.log .user:has(> .message-attachments > .movie) {min-width:min(512px,84%)}
+.log .user:has(.attachment-gallery,.attachment-documents) {min-width:min(600px,84%)}
+.user .message-attachments {align-items:flex-end}
+.attachment-gallery,.attachment-documents {
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,225px),1fr));
+  align-items:start;gap:10px;width:100%;max-width:740px;
+}
+.attachment-documents {max-width:640px}
+.attachment-card {
+  width:min(100%,300px);min-width:0;overflow:hidden;border:1px solid var(--line);
+  background:var(--menu);border-radius:12px;text-align:left;
+}
+.attachment-card.photo {width:min(100%,360px)}
+.attachment-card.movie {width:min(100%,484px)}
+:is(.attachment-gallery,.attachment-documents) .attachment-card {width:100%}
+.attachment-meta {display:flex;align-items:center;gap:10px;min-width:0;padding:9px 8px 9px 12px}
+.attachment-meta button + button {margin-left:-6px}
+.attachment-meta .attachment-save[title="已保存"] {color:var(--success)}
+.attachment-picture,.attachment-player {
+  display:block;border:0;width:100%;border-radius:0;overflow:hidden;padding:0;
+  background:var(--hover);position:relative;
+}
+.attachment-picture {cursor:zoom-in}
+.attachment-picture:focus-visible {outline-offset:-3px!important}
+.attachment-picture::after {content:"";position:absolute;inset:0;pointer-events:none;box-shadow:inset 0 0 0 1px #00000008}
+.attachment-picture:hover::after {background:#0000000c}
+:is(.attachment-picture,.attachment-player) .attachment-preview {
+  display:block;object-fit:contain;width:100%;height:auto;max-height:300px;
+  padding:0;margin:0;border:0;border-radius:0;min-height:60px;
+}
+.attachment-picture.pending-media img {height:140px;visibility:hidden}
+.attachment-player video {background:#101113;aspect-ratio:16/9}
+.attachment-gallery :is(.attachment-picture,.attachment-player) {aspect-ratio:16/9}
+.attachment-gallery :is(.attachment-picture,.attachment-player) .attachment-preview {height:100%}
+.attachment-picture:has(> .attachment-error),.attachment-player:has(> .attachment-error) {
+  min-height:84px;display:grid;place-items:center;
+}
+:is(.attachment-player,.attachment-picture,.attachment-canvas).pending-media::before {
+  content:"";position:absolute;top:calc(50% - 10px);left:calc(50% - 10px);
+  width:16px;height:16px;border:2px solid #bec1c455;border-top-color:var(--link);
+  border-radius:50%;z-index:1;pointer-events:none;
+  animation:uwa-processing-spin .85s linear infinite;
+}
+@media (prefers-reduced-motion:reduce) {
+  :is(.attachment-player,.attachment-picture,.attachment-canvas).pending-media::before {animation:none}
+}
+.attachment-error {
+  color:var(--muted);padding:10px;display:flex;align-items:center;gap:6px;line-height:1.55;
+  font-size:12px;white-space:normal;text-align:left;max-width:100%;overflow-wrap:anywhere;
+}
+.attachment-error > svg {flex:none}
+:is(.attachment-tools,.attachment-dropzone,.attachment-tray,.attachment-preview)[hidden] {display:none!important}
+dialog.attachment-view {
+  color:var(--ink);background:var(--base);border-radius:18px;border:1px solid var(--edge);
+  padding:0;max-width:94vw;max-height:94vh;overflow:hidden;
+}
+.attachment-heading {
+  display:flex;align-items:center;gap:10px;padding:12px 16px;
+}
+.attachment-heading {border-bottom:1px solid var(--line)}
+.attachment-heading > svg {color:var(--link);flex:none}
+.attachment-heading h2 {
+  flex:1;font-size:15px;text-align:left;line-height:1.4;font-weight:580;
+  min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:0;
+}
+.attachment-heading small {font-size:12px;color:var(--muted)}
+dialog.attachment-view {width:min(1100px,92vw)}
+.attachment-canvas {
+  position:relative;
+  width:100%;height:min(730px,77vh);display:flex;align-items:center;justify-content:center;
+  overflow:auto;background:var(--panel);overscroll-behavior:contain;
+}
+.attachment-canvas :is(img,video) {object-fit:contain;max-width:100%;max-height:100%}
+.attachment-canvas video {width:100%;height:100%;background:#101113}
+.attachment-view.actual-size .attachment-canvas {display:block}
+.attachment-view.actual-size .attachment-canvas img {display:block;max-width:none;max-height:none;margin:auto}
+@media (max-height:680px) {
+  #compose:has(.attachment-chip) #brief {max-height:16vh}
+  #compose:has(.attachment-chip) #sendQueue .queueList {max-height:15vh}
+}
+
