@@ -16,11 +16,37 @@ test("Installed runtime v2 signed leased path and sealed owner transaction, loca
   const manifest=remote.runtimeManifest(),runtimeFiles=Object.fromEntries(Object.keys(manifest).map(n=>[n,fs.readFileSync(path.join(source,n),"utf8")]));
   const rawSize=Object.values(runtimeFiles).reduce((n,v)=>n+Buffer.byteLength(v),0),installJSON=Buffer.byteLength(JSON.stringify({method:"start",manifest,files:runtimeFiles}));
   assert.equal(Object.keys(runtimeFiles).length,16);
-  assert(rawSize<=400*1024,"installed runtime must fit existing raw discovery cap");
+  assert(rawSize<=1024*1024,"installed runtime must fit exact-current discovery and enrolled transfer ceiling");
   assert(installJSON<2*1024*1024,"complete one-shot install JSON must fit existing stdin cap");
   assert(fs.statSync(path.join(source,"remote-bootstrap.py")).size<128*1024,"bootstrap source must fit per-argument budget");
   console.log("Runtime cap guard",rawSize,"raw bytes,",installJSON,"one-shot install JSON bytes");
   const installed=cli("service","start","--ssh","fixture"),key=owner("server","key");
+  const observed={nodeId:key.nodeId,state:"observed",runtime:remote.runtimeFingerprint(manifest)};
+  assert.deepEqual(await remote.inspectInstalledRuntime("fixture",null,key.nodeId),observed);
+  if(rawSize>400*1024){
+    // The old discovery operation must still refuse the real oversized
+    // installation. A separate exact-current request cannot turn any other
+    // oversized runtime into a discovered digest or authenticate it.
+    const bootstrap=fs.readFileSync(path.join(source,"remote-bootstrap.py"),"utf8");
+    const request={manifest,expectedNode:key.nodeId};
+    const probe=(method,extra={})=>JSON.parse(execFileSync("python3",["-c",bootstrap],{
+      input:JSON.stringify({method,...request,...extra}),encoding:"utf8",env:{...process.env,HOME:home},timeout:20000}));
+    const expectedSizes=Object.fromEntries(Object.entries(runtimeFiles).map(([n,v])=>[n,Buffer.byteLength(v)]));
+    assert.match(probe("inspect-installed").error,/exceeds bounded discovery size/);
+    assert.deepEqual(probe("inspect-current",{expectedSizes}).value,observed);
+    assert.match(probe("inspect-current",{expectedSizes:{...expectedSizes,"worker.py":1024*1024}}).error,/Invalid bounded exact current runtime sizes/);
+    assert.match(probe("inspect-current",{expectedSizes,unexpected:true}).error,/requires fixed fields/);
+    const file=path.join(runtimeDir,"worker.py"),bytes=fs.readFileSync(file);
+    try{
+      fs.appendFileSync(file,"\n");
+      await assert.rejects(remote.inspectInstalledRuntime("fixture",null,key.nodeId),/exact current sizes/);
+      const tampered=Buffer.from(bytes);tampered[0]^=1;fs.writeFileSync(file,tampered);
+      await assert.rejects(remote.inspectInstalledRuntime("fixture",null,key.nodeId),/exact current manifest/);
+    }finally{fs.writeFileSync(file,bytes);}
+    assert.deepEqual(await remote.inspectInstalledRuntime("fixture",null,key.nodeId),observed);
+    assert.equal(cli("service","status","--ssh","fixture").pid,installed.pid);
+    assert.deepEqual(owner("server","key"),key);
+  }
   cli("server","trust","--ssh","fixture","--node",key.nodeId,"--fingerprint",key.fingerprint);
   const pin=service("server.lookup",{target:"fixture",nodeId:key.nodeId}),runtime=remote.runtimeFingerprint(),generation="b".repeat(64),exact=["--node",key.nodeId,"--runtime",runtime];
   const denyOwner=(args,re)=>assert.throws(()=>owner(...args),e=>re.test(e.stdout?.toString()||"")||re.test(e.message));

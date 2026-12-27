@@ -129,6 +129,37 @@ for line in Path('/proc/net/tcp').read_text().splitlines()[1:]:
 else:
     raise AssertionError('daemon loopback listener not found')
 PY
+# An actual installed oversized current bundle is observable only as its
+# exact local manifest. The old generic cap and signed proof remain separate.
+node - "$temp" <<'NODE'
+const assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path");
+const remote=require("./remote-daemon.cjs"),channel=require("./remote-channel.cjs");
+const {execFileSync}=require("node:child_process"),base=process.argv[2];
+const first=JSON.parse(fs.readFileSync(path.join(base,"first"))),runtime=path.join(base,"home/.uwa/remote-runtime");
+const owner=(...args)=>JSON.parse(execFileSync(process.execPath,["cli.cjs",...args],{env:{...process.env,HOME:path.join(base,"home"),UWA_STATE_DIR:path.join(base,"home/.uwa/service")},encoding:"utf8"}));
+(async()=>{
+  const manifest=remote.runtimeManifest(),size=Object.keys(manifest).reduce((n,f)=>n+fs.statSync(path.join(runtime,f)).size,0);
+  assert(size<=1024*1024,"current bundle must fit the exact inspection ceiling");
+  const observed={nodeId:first.nodeId,state:"observed",runtime:remote.runtimeFingerprint(manifest)};
+  const key=owner("server","key"),frames=channel.stats.requests;
+  assert.deepEqual(await remote.inspectInstalledRuntime("uwa-ci",null,first.nodeId),observed);
+  if(size>400*1024){
+    const file=path.join(runtime,"worker.py"),before=fs.readFileSync(file);
+    try{
+      fs.appendFileSync(file,"\n");
+      await assert.rejects(remote.inspectInstalledRuntime("uwa-ci",null,first.nodeId),/exact current sizes/);
+      const changed=Buffer.from(before);changed[0]^=1;fs.writeFileSync(file,changed);
+      await assert.rejects(remote.inspectInstalledRuntime("uwa-ci",null,first.nodeId),/exact current manifest/);
+    }finally{fs.writeFileSync(file,before);}
+    assert.deepEqual(await remote.inspectInstalledRuntime("uwa-ci",null,first.nodeId),observed);
+  }
+  assert.equal(channel.stats.requests,frames,"digest inspection cannot send authenticated application frames");
+  assert.equal((await remote.remoteService("status","uwa-ci",null)).pid,first.pid);
+  assert.deepEqual(owner("server","key"),key);
+  console.log("PASS installed runtime exact read-only observation through real SSH",size);
+})().catch(e=>{console.error(e);process.exitCode=1});
+NODE
+if [[ "${UWA_EXACT_DISCOVERY_ONLY:-0}" == 1 ]]; then exit 0; fi
 # A second real SSH listener has a distinct host key and private service HOME.
 # Both can see the same fixture path; their node identities must remain separate.
 mkdir -m 700 "$temp/home2"

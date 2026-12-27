@@ -567,7 +567,22 @@ async function remoteService(method, target, port, expectedInstallNode = undefin
 async function inspectInstalledRuntime(target,port,nodeId){
   // This observation is deliberately not authenticated by the Uwa key. Use
   // only to select a local exact release; never as evidence of health/trust.
-  const value=await exchange(target,port,{method:"inspect-installed",manifest:bundle().manifest,expectedNode:nodeId});
+  const {files,manifest}=bundle();
+  const request={manifest,expectedNode:nodeId};
+  let value;
+  try{value=await exchange(target,port,{method:"inspect-installed",...request});}
+  catch(error){
+    // Preserve the old bounded unknown-runtime discovery. A larger exact
+    // local runtime can use a read-only size/digest-checked observation, not
+    // a larger generic scan, signed frame, or candidate admission.
+    if(error.known!==true||error.message!=="Installed runtime exceeds bounded discovery size")throw error;
+    const expectedSizes=Object.fromEntries(names.map(n=>[n,Buffer.byteLength(files[n])]));
+    const total=Object.values(expectedSizes).reduce((sum,n)=>sum+n,0);
+    if(total<=400*1024||total>1024*1024)throw error;
+    value=await exchange(target,port,{method:"inspect-current",...request,expectedSizes});
+    if(value?.state!=="observed"||value.runtime!==runtimeFingerprint(manifest))
+      throw Error("Installed runtime does not match exact current manifest");
+  }
   if(value?.nodeId!==nodeId||!["observed","missing","unknown-inventory","interrupted"].includes(value.state)||
      (value.state==="observed"?!candidateHex(value.runtime):Object.hasOwn(value,"runtime")))
     throw Error("Invalid installed runtime observation");
