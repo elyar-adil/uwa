@@ -71,6 +71,8 @@
   scrollbar-width:thin;
   scroll-padding-block:16px;
 }
+.execution-inbox-header h2 {white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.execution-inbox .activity-workspace {display:block; margin-top:6px; overflow-wrap:anywhere}
 .activity-history { min-width:0; scroll-margin-top:10px; }
 .activity-history + .activity-history { margin-top:16px; padding-top:11px; border-top:1px solid var(--line); }
 .activity-history [hidden] { display:none!important; }

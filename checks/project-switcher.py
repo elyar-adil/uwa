@@ -49,7 +49,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), partial(Handler, directory="dist")) a
       };
     }""")
     page.goto(f"http://127.0.0.1:{server.server_port}")
-    projects = page.locator("#projectSwitcherList button")
+    projects = page.locator("#projectSwitcherList .project-switcher-item")
     brief = page.locator("#brief")
     add = page.locator("[data-card-id=milo] .newThread")
     next_key = "Control+Shift+ArrowRight"

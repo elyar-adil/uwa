@@ -26,12 +26,12 @@ with ThreadingHTTPServer(
       const profiles = ["Milo","Luna"].map((name,i) => ({
         id:name,name,agent:"codex",inboxRoot:null,color:i,avatar:i
       }));
-      window.sent = [];
+      window.sent = []; window.connections = [];
       window.uwa = {
         onAction(){}, workspace:async()=>"/demo",
         open(q,cb){sent.push(q); window.cb=cb; return "fixture"},
         request:async({op,root,method,data})=>{
-          if(op==="info")return {root,agents:["codex"]};
+          if(op==="info"){connections.push(root);return {root,agents:["codex"]}}
           if(method==="bot.list"||method==="bot.import")return profiles;
           if(method==="primary.ensure"||method==="primary.read")
             return {id:data.root+"-"+data.botId,nodeId:"node",turns:[],messages:[]};
@@ -79,11 +79,32 @@ with ThreadingHTTPServer(
           db.close();
         }""")
         page.wait_for_load_state("networkidle")
+        page.evaluate("""() => {
+          const projects=JSON.parse(localStorage.projects);
+          projects.push({root:"/other"},{root:"/other",target:"another-host"});
+          localStorage.projects=JSON.stringify(projects);
+        }""")
         page.reload()
         page.wait_for_selector("#attention:text('2')")
+        badges = page.locator("#projectSwitcherList .project-activity")
+        assert badges.all_text_contents() == ["1 待处理","1 待处理",""]
+        assert not badges.last.is_visible()
+        page.locator("[data-card-id=Luna] .newThread").click()
+        page.fill("#brief","当前项目的草稿")
+        if os.getenv("UWA_PROJECT_SHOT"):
+            page.screenshot(path=os.environ["UWA_PROJECT_SHOT"])
+        badges.nth(1).click()
+        entries = page.locator(".activity-results button")
+        assert entries.count() == 1 and "复测窄屏" in entries.inner_text()
+        assert page.locator(".activity-workspace").inner_text() == "本地 · /other"
+        assert page.locator(".execution-tree,.bot-message-receipt").count() == 0
+        page.fill(".execution-inbox input", "整理文档")
+        assert entries.count() == 0
+        page.keyboard.press("Escape")
+        assert page.locator("#brief").evaluate("e=>e.value") == "当前项目的草稿"
+        assert page.evaluate("connections") == ["/demo"] and not page.evaluate("sent.length")
         page.click("#inbox")
         page.wait_for_selector(".bot-message-receipt summary")
-        entries = page.locator(".activity-results button")
         assert entries.count() == 3
         assert entries.filter(has_text="整理文档").count() == 1
         assert "已更新 README" in entries.filter(has_text="整理文档").inner_text()
@@ -115,8 +136,11 @@ with ThreadingHTTPServer(
         assert entries.count() == 1
         assert "已暂停" in entries.inner_text()
         assert page.eval_on_selector(".execution-inbox","d=>d.scrollWidth<=d.clientWidth+1")
+        page.keyboard.press("Escape")
+        badges.nth(1).click()
         entries.click()
         page.wait_for_selector(".queueEntry[data-queue-id=pending]:focus")
+        assert page.evaluate("connections") == ["/demo","/other"]
         assert "复测窄屏" in page.inner_text(".queueText")
         assert not page.evaluate("sent.length")
         page.click(".queuePause button:enabled")
@@ -125,6 +149,11 @@ with ThreadingHTTPServer(
         page.fill("#brief","继续检查主页")
         page.click("#dispatch")
         page.wait_for_selector(".queueEntry[data-state=pending]")
+        page.wait_for_selector(".project-activity[data-state=running]")
+        assert "1 项进行中，1 项排队中" in badges.nth(1).get_attribute("aria-label")
+        badges.nth(1).click()
+        assert entries.count() == 2
+        page.keyboard.press("Escape")
         page.click("#inbox")
         page.click("[data-filter=running]")
         assert entries.count() == 1 and "复测窄屏" in entries.inner_text()

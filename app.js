@@ -540,6 +540,21 @@ function sidebar() {
   paint();
 }
 const projectButtons = new WeakMap();
+let projectActivity = new Map();
+function updateProjectBadge(p, badge) {
+  const counts = projectActivity.get(key(p));
+  badge.hidden = !counts;
+  if (!counts) return;
+  const states = [["attention","待处理"], ["running","进行中"], ["queued","排队中"]];
+  const visible = states.filter(([state]) => counts[state]);
+  const [state, label] = visible[0];
+  const text = counts[state] + " " + label;
+  if (badge.textContent !== text) badge.textContent = text;
+  badge.dataset.state = state;
+  const summary = visible.map(([id,title]) => counts[id] + " 项" + title).join("，");
+  badge.title = [name(p), remoteLabel(p), p.root, summary].join(" · ");
+  badge.setAttribute("aria-label", "查看项目活动 · " + badge.title);
+}
 function renderProjectSwitcher() {
   const list = $("#projectSwitcherList");
   const nav = $("#projectSwitcher");
@@ -551,7 +566,9 @@ function renderProjectSwitcher() {
   for (const [i,p] of projectOrder.entries()) {
     let button = projectButtons.get(p);
     if (!button) {
-      button = document.createElement("button");
+      const line = document.createElement("div");
+      line.className = "project-switcher-row";
+      button = el("button", line);
       button.type = "button";
       button.className = "project-switcher-item";
       button.append(icon(p.target ? "monitor" : "folder"));
@@ -560,9 +577,15 @@ function renderProjectSwitcher() {
       el("strong", copy);
       el("small", copy).className = "project-switcher-path";
       button.onclick = () => switchProject(p);
+      const badge = el("button", line);
+      badge.className = "project-activity";
+      badge.setAttribute("aria-haspopup", "dialog");
+      badge.onclick = () => openActivityCenter(p);
+      updateProjectBadge(p, badge);
       projectButtons.set(p, button);
     }
-    if (list.children[i] !== button) list.insertBefore(button, list.children[i] || null);
+    const line = button.parentElement;
+    if (list.children[i] !== line) list.insertBefore(line, list.children[i] || null);
     button.classList.toggle("active", p === current);
     button.setAttribute("aria-current", p === current ? "true" : "false");
     button.title = remoteLabel(p) + " · " + p.root + (projects.length > 1 ? "\n" + projectSwitchHint() : "");
@@ -3381,7 +3404,19 @@ function records(p) {
   }
 
   let attention = 0;
-  for (const entry of centerRows()) if (entry.category === "attention") attention++;
+  // Count the same activities the user can open. No background project connections.
+  projectActivity = new Map();
+  for (const {category,group} of centerRows()) {
+    if (category === "attention") attention++;
+    else if (category !== "running" && category !== "queued") continue;
+    const id = key(group.p);
+    if (!projectActivity.has(id)) projectActivity.set(id, {attention:0, running:0, queued:0});
+    projectActivity.get(id)[category]++;
+  }
+  for (const project of projectOrder) {
+    const button = projectButtons.get(project);
+    if (button) updateProjectBadge(project, button.nextElementSibling);
+  }
   const inboxMessages = typeof botInboxPendingCount === "function" ? botInboxPendingCount() : 0;
   $("#attention").textContent = attention + inboxMessages || "";
   $("#inbox").setAttribute("aria-label", "活动中心与任务收件箱" + (attention ? ` · ${attention} 项需处理` : "") + (inboxMessages ? ` · ${inboxMessages} 条 Bot 消息待处理` : ""));
@@ -7014,24 +7049,34 @@ function* centerRows() {
     busy, primaryTasks:primaryActiveTasks, serviceItems:activityItems, runFor:b=>runs.get(b.id),
   });
 }
-$("#inbox").onclick = () => {
+$("#inbox").onclick = () => openActivityCenter();
+function openActivityCenter(project) {
+  const scope = project && key(project);
+  function* rows() {
+    for (const entry of centerRows()) {
+      if (!scope || key(entry.group.p) === scope) yield entry;
+    }
+  }
   const d = el("dialog", document.body);
   d.className = "inbox execution-inbox";
   const head = row(d, "execution-inbox-header");
-  el("h2", head, "活动中心");
-  small(head, "所有工作区");
+  const title = project ? name(project) + " · 项目活动" : "活动中心";
+  d.setAttribute("aria-label", title);
+  el("h2", head, title);
+  if (project) small(d,remoteLabel(project)+" · "+project.root).className="activity-workspace";
+  else small(head, "所有工作区");
   el("b", head);
-  if(current && !current.target)btn(head,"calendar-clock","定时任务",()=>{d.close();void manageSchedules();});
+  if(!project && current && !current.target)btn(head,"calendar-clock","定时任务",()=>{d.close();void manageSchedules();});
   const close = btn(head, "x", "", () => d.close());
   close.setAttribute("aria-label", "关闭活动中心");
   const search = el("input", d);
   search.maxLength = 256;
-  search.placeholder = "搜索活动、工作群、项目或 Bot";
+  search.placeholder = project ? "搜索此项目的活动、工作群或 Bot" : "搜索活动、工作群、项目或 Bot";
   search.setAttribute("aria-label", search.placeholder);
   const center = el("section", d);
   center.className = "activity-center";
   const drawActivities = mountActivityCenter(center, {
-    rows:centerRows, icon, workspace:p => p.target ? remoteLabel(p) + " / " + name(p) : name(p),
+    rows, icon, workspace:p => p.target ? remoteLabel(p) + " / " + name(p) : name(p),
     async open({group:g, member, entryId, activityId, decisionId, scheduleId}) {
       if (!d.open || !groups.includes(g)) return;
       d.close();
@@ -7067,17 +7112,17 @@ $("#inbox").onclick = () => {
       } catch (err) { notice(err); }
     },
   });
-  const drawService = mountServiceHistory(d, {
+  const drawService = project ? null : mountServiceHistory(d, {
     search, serviceRequest, profiles, current:()=>current, groups:projectGroups,
     editBot, icon, notice, confirmOwner,
     openRecord:openServiceRecord,
   });
-  const refresh = () => { drawActivities(search.value); void drawService(); };
+  const refresh = () => { drawActivities(search.value); void drawService?.(); };
   let pendingSearch;
   search.oninput = () => {
     drawActivities(search.value);
     clearTimeout(pendingSearch);
-    pendingSearch = setTimeout(drawService, 150);
+    if (drawService) pendingSearch = setTimeout(drawService, 150);
   };
   d.showModal();
   refresh();
@@ -7087,7 +7132,7 @@ $("#inbox").onclick = () => {
     clearTimeout(pendingSearch);
     d.remove();
   };
-};
+}
 async function openServiceRecord({taskId,sessionId,botId,root,messageId,section},{handoff=false}={}){
   const p=current;
   const g=p && !p.target && (!root || root===p.root) &&

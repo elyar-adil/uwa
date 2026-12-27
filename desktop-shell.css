@@ -301,6 +301,15 @@ body > aside .project-switcher-heading button {width: 23px; height: 23px; margin
 body > aside .project-switcher-heading button:hover {color: var(--ink); background: var(--sidebar-action-bg)}
 body > aside .project-switcher-heading button svg {width: 14px; height: 14px}
 body > aside #projectSwitcherList {display: grid; grid-template-columns: minmax(0,1fr); gap: 3px; max-height: min(26vh, 150px); overflow: auto; scrollbar-width: thin}
+body > aside .project-switcher-row {display: flex; align-items: center; gap: 3px; min-width: 0}
+body > aside .project-activity {
+  flex: none; font-size: 11px; font-weight: 550; padding: 6px;
+  color: var(--sidebar-run); background: color-mix(in srgb, currentColor 9%, transparent);
+  font-variant-numeric: tabular-nums;
+}
+body > aside .project-activity[data-state=attention] {color: var(--sidebar-review)}
+body > aside .project-activity[data-state=queued] {color: var(--sidebar-queue)}
+body > aside .project-activity:hover {background: color-mix(in srgb, currentColor 16%, transparent)}
 body > aside .project-switcher button:focus-visible {outline: 2px solid var(--focus-ring); outline-offset: -2px}
 body > aside .project-switcher-item {width: 100%; min-width: 0; min-height: 43px; display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid transparent; border-radius: 8px; text-align: left; color: var(--sidebar-dim); background: transparent}
 body > aside .project-switcher-item:hover {background: var(--sidebar-action-bg); color: var(--ink)}
