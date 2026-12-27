@@ -9,6 +9,7 @@
 - 桌面聊天行首输入 `/`，详见 [README 常用操作](../README.md#常用操作)。`/clear` 新建独立上下文，保留原对话和草稿。`/effort` 涉及 `effort.js`、`effort-ui.js`、`draft-tabs.js`、`chat-queue.js` 和 `bots.cjs`。未设置时不传参数。OpenCode 先选模型，使用显式强度时按 1.x 或 2.x 适配。
 - `bot-questions.js` 和 `rich.js` 已处理提问块后还有文字的真实情况。自动恢复只针对符合条件的最新成功回复。用户提交前，推荐选项不能自动选中或触发工具。
 - 本机 Bot 的活动列在主会话下方。侧栏、顶部进度条和活动中心按同一活动 ID 打开聊天标签。打开时只保存聊天，首次发送才建立独立的引擎会话。主会话仍在执行该活动时，补充要求先排队。相关实现见 `bot-activities.js`、`app.js`、`activity-center.js` 和 `chat-queue.js`，回归见 `checks/live-activities.py` 与 `checks/activity-tasks.py`。
+- 第 39 项将活动管理交给 Bot。只有明确的 `uwa-activities` 报告或 Codex 独立的「【活动】」消息可以声明目标。执行记录和进度单独保留，不按用户的措辞、列表或工具事件猜测活动。桌面和本地 CLI 共用 `bot-activities.js` 中的指引，续聊复用已有活动 ID。
 - 本机后台已核对空闲状态并正常切换。运行中改动后台代码可能触发指纹变化，检查方式见 [服务说明](services.md)。不要中止正在执行的任务或自动重发。手机监听默认关闭，公网穿透独立确认，不主动开启。
 - Windows 包位于 `release/Uwa-win32-x64.zip`，尚未签名或发布。页面构建和回归结果在 TODO 中。没有同等条件下的竞品性能结果，仍需实机、SSH、模型账号和长时间负载验证。
 

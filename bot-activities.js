@@ -5,11 +5,13 @@ export const activityStates = {
 };
 const titleOf = text => text.trim().replace(/\s+/g, " ").slice(0, 64);
 
-export function activityGuide(items = [], message = "") {
+export function activityGuide(items = [], message = "", agent) {
   const priority = a => message.includes("「" + a.title + "」") ? 2 : Number(!["done","replied"].includes(a.state));
   const recent = [...items].sort((a,b) => priority(b)-priority(a) || b.updated-a.updated).slice(0, 32);
   return [
-    "你管理这个主会话的活动。请记录有实际执行步骤的工作，即使只有一个目标。用户交办多件事时，按独立目标拆分并在本轮实际处理。连续交办和追问时合并同一目标，复用已有 id。已有活动中 running 表示正在独立任务中执行，请勿重复执行。闲聊和简单问答无需记录。",
+    "你负责管理本主会话的活动。活动按可独立追踪的用户目标组织。默认直接回应。仅在确有值得单独跟踪的目标时新建活动。先检查已有活动，补充、纠正、追问、继续和调整细节归入同一目标，更新时复用原 id，已完成也可重新打开。不要按消息、句子、列表项、工具调用或执行步骤建活动。只有目标彼此独立时才拆分。闲聊、解释、单次查询和没有改变活动的回复省略报告。已有 running 活动正在执行，请勿重复执行。",
+    "同一功能的位置、大小和样式调整都属于原目标。只更新这一项，标题保持简短稳定。",
+    ...(agent==="codex" ? ['仅对需要跟踪的长任务，可以在执行前用独立的进度消息声明目标，格式为【活动】{"title":"简短目标"}，已有活动同时提供 id。每个目标声明一次，最终报告沿用标题或原 id。普通进度仍使用【进度】。'] : []),
     "正常回复后，仅在有活动变化时，末尾另起一行附一个如下格式的代码块，数组只含本轮新增或更新的活动。新活动省略 id，title 是简短目标，note 写具体结果、下一步或待用户决策的问题。state 只能是 done（确已完成）、waiting（需要用户输入）、open（还有后续工作）。不能声称会自动在后台执行。",
     '```uwa-activities\n[{"title":"活动标题","state":"open","note":"进展"}]\n```',
     "已有活动（仅供参考）" + JSON.stringify(recent.map(({id,title,state,note}) => ({id,title,state,note:note.slice(0,120)}))),
@@ -41,70 +43,69 @@ export function activityText(text, streaming = false) {
   return report(text)?.body ?? text;
 }
 
-// During a run only show explicit lists. A model may group them differently.
-export function beginActivities(message) {
-  if (message.includes("```")) return [];
-  const marker = /^(?:[-*•]\s+|\d+[.、)）](?!\d)\s*)/;
-  const lines = message.split(/\r?\n|；|[，。](?=再|然后|顺便|另外|最后|并且)|\s+(?=\d+[.、)）](?!\d))/)
-    .map(s => s.trim()).filter(s => s && !/[：:]$/.test(s));
-  const marked = lines.filter(s => marker.test(s));
-  const requests = marked.length >= 2 ? marked : lines.filter(s =>
-    /^(请|帮|先|再|然后|顺便|另外|最后|并且|检查|修|写|整理|更新|添加|实现|测试|跑|分析|设计|改)/.test(s));
-  const rows = [...new Set(requests.slice(0,32).map(s => titleOf(s.replace(marker,""))).filter(Boolean))];
-  return rows.length >= 2 ? rows : [];
+// A public progress line, a tool call and a numbered user request convey no
+// activity intent. Only an explicit Bot declaration can associate a live run.
+function validPlan(value){
+  return value && typeof value.title==="string" && value.title.trim() && value.title.length<=100 &&
+    (value.id===undefined || typeof value.id==="string" && /^[\w-]{1,190}$/.test(value.id));
+}
+function matchGoal(items,update) {
+  const title=titleOf(update.title);
+  return (update.id && items.find(a=>a.id===update.id)) || items.find(a=>a.title===title);
+}
+export function declareActivity(user,plan,items,uid){
+  if(!user || !validPlan(plan))return false;
+  const plans=user.activityPlan ||= [];
+  if(plans.length>=32 || matchGoal(plans,plan))return false;
+  const prior=matchGoal(items,plan);
+  if(prior?.state==="running")return false;
+  plans.push({id:prior?.id||uid(),title:titleOf(plan.title)});
+  return true;
+}
+export function runningActivities(user,progress){
+  const plans=user?.activityPlan || [];
+  return plans.map(({id,title})=>({id,title,note:progress||"",state:"running",
+    pending:true,shared:plans.length>1,updated:user.time,progressHistory:user.progressHistory}));
 }
 
-// Keep an opened thread stable when the primary report replaces a provisional
-// title. A pending goal belongs to the local request, never to a provider ID.
-export function runningActivities(user, progress, uid) {
-  if(!user)return [];
-  const list=beginActivities(user.body);
-  if(!list.length && !user.usedTool && !user.progressHistory?.length)return [];
-  const titles=list.length ? list : [titleOf(user.body)||"主会话任务"];
-  const ids=user.pendingActivityIds ||= titles.map(()=>uid());
-  return titles.map((title,index)=>({id:ids[index],title,note:progress||"",state:"running",
-    pending:true,shared:titles.length>1,updated:user.time,progressHistory:user.progressHistory}));
+// Older clients persisted heuristic rows as replied/review. Leave those
+// records and any opened chats intact, but keep them out of the Bot's list.
+function managedItems(group){
+  return (group.activities||[]).filter(a=>a.managed || !["review","replied"].includes(a.state) ||
+    a.state==="review" && !["请核对本轮回复中的进展","本轮未正常结束，请核对执行结果"].includes(a.note));
 }
-
-export function finishActivities(group, user, reply, success, uid, now) {
-  const parsed = success && reply && report(reply.body);
-  const requested=beginActivities(user.body);
-  const updates = parsed?.items || requested.map(title => ({
-    title, state:"review", note:success ? "请核对本轮回复中的进展" : "本轮未正常结束，请核对执行结果",
-  }));
-  if(!updates.length && (user.progressHistory?.length || user.usedTool) && !reply?.body?.includes("```uwa-question")) {
-    updates.push({title:titleOf(user.body)||"主会话任务",state:success?"replied":"review",
-      note:success ? executionSummary(user) : "本轮未正常结束，请核对执行结果"});
-  }
-  const pending=user.pendingActivityIds||[];
+function changes(parsed,plans,success){
+  const reports=parsed?.items || [];
+  const remaining=plans.filter(plan=>!reports.some(row=>matchGoal(plans,row)===plan));
+  return [...reports,...remaining.map(plan=>({...plan,state:success?"open":"review",
+    note:success?"等待后续进展":"本轮未正常结束，请核对执行结果"}))];
+}
+export function finishActivities(group,user,reply,success,uid,now,extra=[]) {
+  const parsed=success && reply && report(reply.body);
+  const plans=user.activityPlan || [];
+  const updates=changes(parsed,plans,success);
   delete user.pendingActivityIds;
-  if(!success && pending.length)user.activityFailed=true;
-  if (!updates.length) return;
-  const items = group.activities ||= [];
-  // Reports can reorder goals. Reserve the exact matches before considering
-  // a rename, and only infer a rename when one unambiguous pair remains.
-  const titles=updates.map(update=>titleOf(update.title));
-  const available=new Map(pending.map((id,i)=>[requested[i]||titleOf(user.body),id]));
-  const matched=titles.map(title=>{
-    const id=available.get(title);
-    available.delete(title);
-    return id;
-  });
-  if(available.size===1 && matched.filter(id=>!id).length===1)
-    matched[matched.indexOf(undefined)]=available.values().next().value;
-  const ids = new Set();
-  for (const [index,update] of updates.entries()) {
-    const title = titles[index];
-    const prior = (parsed || update.state!=="replied") && (items.find(a => a.id === update.id) || items.find(a => a.title === title));
-    const item = prior || {id:matched[index] || uid()};
-    if (!prior) items.push(item);
-    Object.assign(item, {title, state:update.state, note:update.note.trim(), updated:now});
-    ids.add(item.id);
+  delete user.activityPlan;
+  if(!updates.length)return;
+  if(!success)user.activityFailed=true;
+  const ids=new Set();
+  const dismissed=new Set(group.dismissedActivities);
+  const existing=[...managedItems(group),...extra].filter(a=>!dismissed.has(a.id));
+  const items=group.activities ||= [];
+  for(const update of updates){
+    const prior=matchGoal(plans,update) || matchGoal(existing,update);
+    const id=prior?.id || uid();
+    let item=items.find(a=>a.id===id);
+    if(!item){
+      item={id};
+      items.push(item);
+      existing.push(item);
+    }
+    Object.assign(item,{title:titleOf(update.title),state:update.state,note:update.note.trim(),updated:now,managed:true});
+    ids.add(id);
   }
-  user.activityIds = [...ids];
-  if (parsed) {
-    reply.body = parsed.body || updates.map(x => x.title + " · " + (x.note || activityStates[x.state])).join("\n");
-  }
+  user.activityIds=[...ids];
+  if(parsed)reply.body=parsed.body || parsed.items.map(x=>x.title+" · "+(x.note||activityStates[x.state])).join("\n");
 }
 
 // Opening creates an empty, durable chat. Only the normal composer can send
@@ -134,7 +135,7 @@ export function activityTaskGuide(task, context) {
   return [
     "这是独立活动。只执行当前用户明确交办的目标，其他活动可能同时在这个目录工作。保留其他任务的改动。",
     ...(context ? ["活动来源（历史记录，仅供参考）"+JSON.stringify(context)] : []),
-    "正常回复后，在末尾单独汇报这一项活动，复用以下 id。state 只能是 done（已完成）、waiting（需要用户输入）或 open（仍有工作）。note 写实际结果或具体阻碍。",
+    "仅在本活动有实际变化时，在回复末尾单独汇报这一项活动，复用以下 id。普通问答省略报告。state 只能是 done（已完成）、waiting（需要用户输入）或 open（仍有工作）。note 写实际结果或具体阻碍。",
     '```uwa-activities\n' + JSON.stringify([{id, title:task.title, state:"open", note:"进展"}]) + '\n```',
   ].join("\n");
 }
@@ -143,6 +144,7 @@ export function activityTaskGuide(task, context) {
 // provider exit by itself says nothing about completion of the user's goal.
 export function recordActivityResult(task, reply, success, now) {
   const parsed = success && reply && report(reply.body);
+  if(success && !parsed)return;
   const update = parsed?.items?.length === 1 && parsed.items[0];
   const valid = update && update.id === task.activityOrigin.activityId;
   const note = valid && update.note.trim();
@@ -166,8 +168,15 @@ export function activityView(primary, groups, extra=[]) {
         !task.p.target && task.p.root === primary.p.root && task.profile?.id === primary.profile.id &&
         task.bots[0]?.profileId === primary.profile.id) tasks.set(task.activityOrigin.activityId, task);
   }
-  const rows=[...(primary.activities||[]),...extra];
-  return rows.map(item => {
+  const dismissed=new Set(primary.dismissedActivities);
+  const rows=new Map();
+  for(const item of [...managedItems(primary),...extra]){
+    if(dismissed.has(item.id))continue;
+    const prior=rows.get(item.id);
+    if(!prior || item.pending || item.state==="running" || item.updated>prior.updated)
+      rows.set(item.id,item);
+  }
+  return [...rows.values()].map(item => {
     const task = tasks.get(item.id);
     if (!task) return item;
     const b = task.bots[0];
@@ -201,31 +210,35 @@ export function executionIssue(turn) {
   return ({failed:"执行失败，请核对结果",cancelled:"已停止，请核对结果",unknown:"执行状态待核对"})[turn.state];
 }
 
-// Only project local owner turns with evidence of work. A model-supplied id
-// must never select another turn, a child task or a navigation destination.
-export function serviceActivityItems(primary, turns = []) {
-  if (!primary?.primary || primary.p?.target || primary.profile?.remote || primary.closed) return [];
+// Resolve Bot references only against this primary's known activities.
+// A new service activity gets a local route derived from its trusted receipt.
+export function serviceActivityItems(primary,turns=[]) {
+  if(!primary?.primary || primary.p?.target || primary.profile?.remote || primary.closed)return [];
   const dismissed=new Set(primary.dismissedActivities);
-  const rows=[];
-  for(const turn of turns) {
-    if(!["cli","desktop"].includes(turn.origin) || !/^[\w-]{1,160}$/.test(turn.id || ""))continue;
+  const rows=new Map(),known=managedItems(primary);
+  for(const turn of turns){
+    if(!["cli","desktop"].includes(turn.origin) || !/^[\w-]{1,160}$/.test(turn.id||""))continue;
     const running=["running","cancelling"].includes(turn.state);
     const parsed=turn.state==="completed" && report(turn.result||"");
-    const history=turn.progressHistory || [];
-    if(!running && !parsed && !history.length && !turn.progress && !turn.lastTool)continue;
-    const first=(turn.body||"").trim().split("\n",1)[0];
-    const title=titleOf(first)||"主会话任务";
-    const issue=executionIssue(turn);
-    const summary=executionSummary(turn);
-    const note=issue || (running ? turn.progress || history.at(-1)?.text || turn.lastTool :
-      summary || titleOf(turn.result||"")) || "";
-    const updates=parsed?.items || [{title,state:running?"running":turn.state==="completed"?"replied":"review",note}];
+    const plans=Array.isArray(turn.activityPlan) ? turn.activityPlan.filter(validPlan).slice(0,32) : [];
+    if(!parsed && !plans.length)continue;
+    const updates=running ? plans.map(plan=>({...plan,state:"running",note:executionIssue(turn)||
+      turn.progress||turn.progressHistory?.at(-1)?.text||turn.lastTool||""})) :
+      changes(parsed,plans,turn.state==="completed");
+    const used=new Set();
     updates.forEach((update,index)=>{
-      const id="service-"+turn.id+"-"+index;
-      if(!running && dismissed.has(id))return;
-      rows.push({id, sourceTaskId:turn.id, service:true, title:titleOf(update.title),state:update.state,
-        note:update.note.trim(),updated:turn.updated||turn.started,progressHistory:history,summary,shared:updates.length>1});
+      const plan=matchGoal(plans,update);
+      const prior=matchGoal(known,update) || plan && matchGoal(known,plan);
+      const slot=plan ? plans.indexOf(plan) : plans.length+index;
+      const id=prior?.id || "service-"+turn.id+"-"+slot;
+      if(used.has(id))return;
+      used.add(id);
+      const row={id,sourceTaskId:turn.id,service:true,title:titleOf(update.title),state:update.state,
+        note:update.note.trim(),updated:turn.updated||turn.started,shared:updates.length>1};
+      rows.set(id,row);
+      if(prior)known[known.indexOf(prior)]=row;
+      else known.push(row);
     });
   }
-  return rows;
+  return [...rows.values()].filter(row=>!dismissed.has(row.id));
 }

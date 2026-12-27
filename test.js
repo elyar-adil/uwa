@@ -275,19 +275,15 @@ test("Model menus keep defaults, isolate engines and preserve previous IDs", asy
 });
 
 test("Primary activities merge follow-ups, preserve results and never infer success from a list", async () => {
-  const { beginActivities, finishActivities, activityGuide, activityText } = await import("./bot-activities.js");
+  const { runningActivities, finishActivities, activityGuide, activityText } = await import("./bot-activities.js");
   const group = {};
   let n = 0;
   const uid = () => String(++n);
   const user = {body:"今天做两件事：\n1. 看代码\n2. 更新文档"};
-  assert.deepEqual(beginActivities(user.body), ["看代码","更新文档"]);
-  assert.deepEqual(beginActivities("先写测试，然后补文档"), ["先写测试","然后补文档"]);
+  assert.deepEqual(runningActivities(user),[]);
   assert.equal(activityText("回答\n```uwa-activities\n[{",true),"回答");
-  assert.deepEqual(beginActivities("你好\n很高兴认识你"), []);
-  assert.deepEqual(beginActivities("升级到 2.0.1"), []);
-  assert.deepEqual(beginActivities("```js\na(); b();\n```"), []);
   finishActivities(group,user,{body:"普通回复"},true,uid,1);
-  assert.deepEqual(group.activities.map(x => x.state),["review","review"]);
+  assert.equal(group.activities,undefined);
   const report = data => "已检查。\n```uwa-activities\n"+JSON.stringify(data)+"\n```";
   const answer = {body:report([
     {id:"1",title:"审查代码",state:"done",note:"测试通过"},

@@ -85,17 +85,20 @@ with ThreadingHTTPServer(
         assert page.eval_on_selector("#brief","el=>el.value") == "保留草稿"
         model.click()
         page.get_by_role("button", name="demo/chat").click()
-        q = send("1. 梳理入口\n2. 改界面")
+        q = send("1. 梳理入口\n2. 加下载按钮")
         assert q["agent"] == "opencode" and q["model"] == "demo/chat"
         assert q["botId"] == "bot0" and q["sessionId"] == "main-bot0" and not q.get("session")
-        assert page.locator(".activity-thread").count() == 2
-        assert page.locator(".activity-thread .processing-spinner").count()==2
+        assert not page.locator(".activity-thread,.activity-bar").count()
+        page.evaluate('cb({progress:"正在查看界面结构。"})')
+        page.locator(".primary-progress",has_text="正在查看界面结构").wait_for()
+        assert not page.locator(".activity-thread,.activity-bar").count()
         report = [
             {"title":"梳理入口", "state":"done", "note":"入口在 app.js"},
-            {"title":"改界面", "state":"waiting", "note":"确认配色"},
+            {"title":"加下载按钮", "state":"waiting", "note":"确认配色"},
         ]
         finish("已梳理入口。\n```uwa-activities\n" + json.dumps(report) + "\n```")
-        page.locator(".activity-open",has_text="改界面").click()
+        assert page.locator(".activity-thread").count()==2
+        page.locator(".activity-open",has_text="加下载按钮").click()
         page.wait_for_selector(".activity-context")
         assert page.eval_on_selector("#brief","el=>el.value") == ""
         assert "确认配色" in page.inner_text(".log") and "梳理入口" not in page.inner_text(".log")
@@ -109,7 +112,7 @@ with ThreadingHTTPServer(
         page.emulate_media(color_scheme="dark")
         page.locator("[data-card-id=bot1] .primary-thread button").click()
         assert harness.input_value() == "claude" and page.locator(".activity-bar").count() == 0
-        first.locator(".activity-open",has_text="改界面").click()
+        first.locator(".activity-open",has_text="加下载按钮").click()
         page.click(".activity-context button")
         page.wait_for_selector(".msg.user:focus")
         for agent in ["gemini", "claude", "codex"]:
@@ -117,11 +120,27 @@ with ThreadingHTTPServer(
             assert model.inner_text() == "默认模型"
         harness.select_option("opencode")
         assert model.inner_text() == "demo/chat"
-        assert "确认配色" in send("关于「改界面」，用蓝色")["prompt"]
+        assert "确认配色" in send("关于「加下载按钮」，用蓝色")["prompt"]
         finish("已更新。\n```uwa-activities\n" + json.dumps([
-            {"title":"改界面", "state":"done", "note":"已换成蓝色"}
+            {"title":"加下载按钮", "state":"done", "note":"已换成蓝色"}
         ]) + "\n```")
         assert "2/2" in page.inner_text(".activity-bar")
+        assert page.locator(".activity-thread").count()==2
+        for detail in ["按钮放到 OpenCode 旁边","图标再小一点"]:
+            q2=send(detail)
+            known=json.JSONDecoder().raw_decode(q2["prompt"].split("已有活动（仅供参考）",1)[1])[0]
+            item=next(row for row in known if row["title"]=="加下载按钮")
+            page.evaluate('row=>cb({activityPlan:{id:row.id,title:row.title},progress:"核对布局"})',item)
+            page.locator(".activity-open",has_text="核对布局").wait_for()
+            assert page.locator(".activity-thread").count()==2
+            finish("已调整。\n```uwa-activities\n"+json.dumps([{**item,"note":detail}])+"\n```")
+            assert page.locator(".activity-thread").count()==2
+        first.locator(".activity-open",has_text="加下载按钮").click()
+        page.wait_for_selector(".activity-context")
+        assert page.eval_on_selector("#brief","el=>el.value")=="活动草稿"
+        assert page.locator(".tabItem").count()==3
+        page.click(".activity-context button")
+        page.wait_for_selector(".msg.user:focus")
         first.locator(".newThread").click()
         assert harness.input_value() == "codex"
         harness.select_option("claude")

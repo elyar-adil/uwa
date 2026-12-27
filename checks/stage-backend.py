@@ -14,7 +14,7 @@ SHARED = (
     "remote-daemon.cjs", "remote-bootstrap.py", "nodes.cjs", "cli.cjs", "worker.py",
     "attachments.cjs", "extensions.cjs", "extensions-mcp.cjs", "diagnostics.cjs",
     "open-code-install.cjs", "open-code-install.py", "engine-manager.cjs", "engine-worker.py",
-    "schedules.cjs", "schedule-rule.mjs", "mobile.cjs", "mobile-tunnel.cjs",
+    "schedules.cjs", "schedule-rule.mjs", "bot-activities.js", "mobile.cjs", "mobile-tunnel.cjs",
 )
 MOBILE = (
     "index.html", "phone.css", "phone.js", "connect.js", "manifest.webmanifest",

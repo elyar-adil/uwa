@@ -20,7 +20,7 @@ if(!process.versions.electron){
       'service("bot.create",{name:"Aria",agent:"codex"});',
       'const sessionId=service("primary.ensure",{botId,root}).id;',
       'const task=trackedRun({root,botId,agent:"codex",model:"test-model",effort:"xhigh",origin:"cli",sessionId,primary:true,primaryInput:"移交项目",prompt:"PRIVATE-INPUT"},()=>{},(q,emit)=>{',
-      'emit({progress:"已定位入口"});emit({text:"已接手"});emit({done:true});});',
+      'emit({activityPlan:{title:"移交项目"}});emit({progress:"已定位入口"});emit({text:"已接手"});emit({done:true});});',
       'console.log(task.id);',
     ].join("\n"),repo],{cwd:path.join(__dirname,".."),env,encoding:"utf8",windowsHide:true});
     assert.equal(init.status,0,init.stderr);

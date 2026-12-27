@@ -10,7 +10,7 @@ function sameItems(first,second){
     const b=second[i];
     if(a===b)return true;
     return Object.keys(a).length===Object.keys(b).length && Object.keys(a).every(k=>
-      k === "progressHistory" ? JSON.stringify(a[k]) === JSON.stringify(b[k]) : a[k]===b[k]);
+      k === "progressHistory" || k === "activityPlan" ? JSON.stringify(a[k]) === JSON.stringify(b[k]) : a[k]===b[k]);
   });
 }
 export function combineHistory(previous,page,earlier,local){

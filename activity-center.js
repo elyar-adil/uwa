@@ -15,7 +15,7 @@ const paused = owner => owner.queuePaused && !waitingForBot(owner.queuePaused);
 // identity in activityView, then suppress only that exact standalone row.
 export function* activityRows(groups, { archived, busy, primaryTasks, serviceItems, runFor }) {
   const children = new Map(), linked = new Set();
-  const projected = new Set(), hasActivities = new Set(), liveGoals = new Set();
+  const projected = new Set(), liveGoals = new Set();
   const executions = new Map(primaryTasks.map(t => [t.sessionId, t]));
   for (const g of groups) {
     const id = g.activityOrigin?.primaryId;
@@ -27,7 +27,6 @@ export function* activityRows(groups, { archived, busy, primaryTasks, serviceIte
     if (!group.primary || archived(group)) continue;
     const service = serviceItems?.(group) || [];
     if (!group.activities?.length && !service.length) continue;
-    hasActivities.add(group);
     for (const item of activityView(group, children.get(group.id) || [],service)) {
       if(item.sourceTaskId)projected.add(item.sourceTaskId);
       if(item.pending)liveGoals.add(group);
@@ -89,7 +88,7 @@ export function* activityRows(groups, { archived, busy, primaryTasks, serviceIte
       yield {...row, category:"attention", label:"待确认分工"};
     } else if (!liveGoals.has(group) && (working || (execution && execution.state !== "unknown"))) {
       yield {...row, category:"running", label:"进行中", member:working,
-        title:flow ? row.title : working?.retry?.message || row.title,
+        title:group.primary ? "主会话" : flow ? row.title : working?.retry?.message || row.title,
         note:(working && runFor?.(working)?.progress) || bots.filter(busy).map(b=>b.name).join("、")};
     } else if (flow) {
       const member=flow.first && stepMember(group,flow.first);
@@ -98,10 +97,10 @@ export function* activityRows(groups, { archived, busy, primaryTasks, serviceIte
     } else if (!unknown && (problem || execution?.state === "unknown")) {
       yield {...row, category:"attention", label:problem?.state === "失败" ? "执行失败" : "待核对",
         member:problem, note:problem?.name};
-    } else if (!questions && !pending && !hasActivities.has(group)) {
+    } else if (!group.primary && !questions && !pending) {
       const participants = bots.filter(b => !b.leftRoom && b.log.length);
       if (!participants.length) continue;
-      if (group.mode === "room" || group.primary) {
+      if (group.mode === "room") {
         const replied = participants.every(b => b.state === "已完成");
         yield {...row, category:replied ? "done" : "open",
           label:replied ? "已回复" : participants.some(b => b.state === "已停止") ? "已停止" : "待继续"};

@@ -46,7 +46,7 @@ import { workspaceKey as key, remoteLabel, revisionChanged } from "./workspace-i
 import "./style.css";
 import "./desktop-shell.css";
 import "./conversation.css";
-import { activityGuide, runningActivities, finishActivities, activityText, activityStates,
+import { activityGuide, declareActivity, runningActivities, finishActivities, activityText, activityStates,
   activityTaskGuide, createActivityChat, recordActivityResult, activityView, serviceActivityItems,
   executionSummary, executionIssue } from "./bot-activities.js";
 import { registerPlugin } from "./plugins.js";
@@ -244,6 +244,11 @@ function newHost() {
   paint();
 }
 $("#ssh").onclick = () => sshList();
+$("#projectSwitcherManage").onclick = () => {
+  const menu = $("#project-menu");
+  menu.open = true;
+  menu.querySelector("summary")?.focus();
+};
 async function pick() {
   const root = await window.uwa.pick();
   if (root) await connect({ root });
@@ -483,6 +488,7 @@ async function connect(config,options={}) {
 }
 
 function sidebar() {
+  renderProjectSwitcher();
   const list = $("#projects");
   if (!current) $("#openTabs").replaceChildren();
   list.replaceChildren();
@@ -511,6 +517,34 @@ function sidebar() {
   }
   if (current) drawTabs(current);
   paint();
+}
+function renderProjectSwitcher() {
+  const list = $("#projectSwitcherList");
+  if (!list) return;
+  list.replaceChildren();
+  const count = $("#projectSwitcherCount");
+  count.textContent = projects.length ? String(projects.length) : "";
+  for (const p of projects) {
+    const button = el("button", list);
+    button.type = "button";
+    button.className = "project-switcher-item" + (p === current ? " active" : "");
+    button.setAttribute("aria-current", p === current ? "true" : "false");
+    button.title = p.defaultWorkspace ? "默认工作区" : remoteLabel(p) + " · " + p.root;
+    button.append(icon(p.target ? "monitor" : "folder"));
+    const copy = el("span", button);
+    copy.className = "project-switcher-copy";
+    el("strong", copy, name(p));
+    const path = el("small", copy, p.defaultWorkspace ? "默认工作区" : p.root);
+    path.className = "project-switcher-path";
+    const mark = el("span", button);
+    mark.className = "project-switcher-mark";
+    mark.setAttribute("aria-hidden", "true");
+    button.onclick = () => {
+      if (p === current) return;
+      connect(p, p.target ? { interactive: true, autoServer: !p.sshCompatibility } : {});
+    };
+  }
+  list.classList.toggle("empty", projects.length === 0);
 }
 function show(p, t) {
   if (!p) return;
@@ -2317,16 +2351,16 @@ function serviceActivities(g) {
   if(!turns?.length)return [];
   const cached=serviceActivityCache.get(g);
   const dismissed=g.dismissedActivities?.length || 0;
-  if(cached?.turns===turns && cached.dismissed===dismissed)return cached.items;
+  if(cached?.turns===turns && cached.dismissed===dismissed && cached.local===g.activities)return cached.items;
   const items=serviceActivityItems(g,turns);
-  serviceActivityCache.set(g,{turns,dismissed,items});
+  serviceActivityCache.set(g,{turns,dismissed,items,local:g.activities});
   return items;
 }
 const serviceActivityCache=new WeakMap();
 function activityItems(g) {
   const run=runs.get(g.bots[0].id);
   if(!run)return serviceActivities(g);
-  return [...serviceActivities(g),...runningActivities(run.user,executionIssue(run)||run.progress,uid)];
+  return [...serviceActivities(g),...runningActivities(run.user,executionIssue(run)||run.progress||run.lastTool)];
 }
 function visibleActivities(g,children=groups) {
   return activityView(g,children,activityItems(g));
@@ -3441,11 +3475,22 @@ function records(p) {
         return tag;
       };
       const primaryExecution=g.primary&&primaryActiveTasks.find(t=>t.sessionId===g.id);
+      const execution=g.primary && (runs.get(g.bots[0].id) ||
+        primaryViews.get(g.id)?.turns.findLast(t=>["cli","desktop"].includes(t.origin) && ["running","cancelling"].includes(t.state)));
       if (c.agent && g.bots[0].agent !== c.agent) {
         states.push(engines[g.bots[0].agent]);
         stateLabel(engines[g.bots[0].agent], "thread-engine");
       }
-      if (primaryExecution && !g.bots.some(busy)) {
+      if (execution && !execution.user?.activityPlan?.length && !execution.activityPlan?.length &&
+          (execution.progress||execution.lastTool||execution.connection==="retrying")){
+        const note=executionIssue(execution)||execution.progress||execution.lastTool;
+        const preview=stateLabel("", "primary-progress");
+        el("span",preview).className="processing-spinner";
+        el("span",preview,note);
+        button.title=title+" · "+note;
+        states.push("运行中",note);
+        line.classList.add("thread-running");
+      } else if (primaryExecution && !g.bots.some(busy)) {
         const label=primaryExecution.state==="unknown"?"状态未知":primaryExecution.state==="cancelling"?"取消中":
           primaryExecution.origin==="bot-inbox"?"收件箱处理中":"运行中";
         states.push(label);
@@ -4731,7 +4776,7 @@ function run(g, b, message, taskType = "chat", room, resume = false, attachments
         " 委派，并用 uwa delegate wait ID 等待真实结果，汇报 diff、SHA、验证命令和退出码。子任务仅操作独立 Git 快照，不自动合并或推送。"
       : null,
     casual ? richGuide : null,
-    g.primary ? activityGuide(activityView(g, groups), message) : null,
+    g.primary ? activityGuide(visibleActivities(g), message, b.agent) : null,
     g.activityOrigin ? activityTaskGuide(g,!b.session && activityContext(g)?.reference) : null,
     g.mode === "solo" && !g.p.target ? proposalGuide : null,
     g.mode === "solo" && !g.p.target ? questionGuide : null,
@@ -4834,7 +4879,10 @@ function run(g, b, message, taskType = "chat", room, resume = false, attachments
         if (user?.kind === "user") {
           const answer = b.log.slice(start + 1).findLast(x => x.kind === "reply");
           if((g.primary||g.activityOrigin) && answer && user.progressHistory?.length)answer.progressHistory=user.progressHistory;
-          if (g.primary) finishActivities(g, user, answer, result === "success", uid, now());
+          if (g.primary) {
+            finishActivities(g,user,answer,result==="success",uid,now(),serviceActivities(g));
+            serviceActivityCache.delete(g);
+          }
           if (g.activityOrigin) recordActivityResult(g, answer, result === "success", now());
           if (answer && result === "success") {
             const schedule=botId && readSchedule(answer.body,()=>crypto.randomUUID());
@@ -4886,6 +4934,8 @@ function run(g, b, message, taskType = "chat", room, resume = false, attachments
         token.connection=e.connection;
         toolsChanged=activityChanged=true;
       }
+      if(g.primary && !g.p.target && e.activityPlan && declareActivity(user,e.activityPlan,visibleActivities(g),uid))
+        activityChanged=true;
       if (typeof e.progress==="string" && e.progress.trim()) {
         token.progress=e.progress.trim().slice(0,180);
         if(user){
@@ -4898,7 +4948,6 @@ function run(g, b, message, taskType = "chat", room, resume = false, attachments
       if (e.tokens) b.tokens = (b.tokens || 0) + e.tokens;
       if (e.tool) {
         toolsChanged = true;
-        if(user && !user.usedTool)user.usedTool=activityChanged=true;
         recordTool(b.log, calls, e.tool);
         if(e.tool.name && token.lastTool!==e.tool.name) {
           token.lastTool=e.tool.name;
@@ -4927,7 +4976,7 @@ function run(g, b, message, taskType = "chat", room, resume = false, attachments
       // matching event cursor are checkpointed together, including on finish.
       if (firstReceipt) saveGroup(g);
       else checkpointStream(g);
-      if (!update && (e.text || e.tool || e.progress || e.connection))
+      if (!update && (e.text || e.tool || e.progress || e.connection || e.activityPlan))
         update = setTimeout(() => {
           update = null;
           if (live(g) && (toolsChanged || !updateStreamingReply(g, b, reply))) {
@@ -5317,8 +5366,7 @@ function activityThreads(host,parent,chats,control,linked){
     const queued=task && pendingMessages(task).length;
     const questions=member && unanswered(member).length;
     const state=questions ? "待回答" : queued ? queued+" 排队" : activityStates[item.state];
-    const note=token ? executionIssue(token)||token.progress||token.lastTool||"" :
-      item.pending ? item.note||runs.get(parent.bots[0].id)?.lastTool : item.note;
+    const note=token ? executionIssue(token)||token.progress||token.lastTool||"" : item.note;
     button.setAttribute("aria-current",String(selected));
     button.setAttribute("aria-label",item.title+" · "+state);
     button.title=[item.title,state,note].filter(Boolean).join("\n");
@@ -5359,8 +5407,7 @@ function activityThreads(host,parent,chats,control,linked){
 function dismissActivity(parent,id){
   const item=visibleActivities(parent).find(row=>row.id===id);
   if(!item || item.state==="running" || (item.task && (admissions.has(item.task.id)||queueRows(item.task).length)))return;
-  if(item.service)(parent.dismissedActivities ||= []).push(item.id);
-  else parent.activities=parent.activities.filter(a=>a.id!==id);
+  (parent.dismissedActivities ||= []).push(item.id);
   refresh(parent);
 }
 
@@ -5407,12 +5454,13 @@ function activityContext(chat){
   if(!parent)return;
   const id=origin.activityId,bot=parent.bots[0],run=runs.get(bot.id);
   const item=visibleActivities(parent,[chat]).find(a=>a.id===id);
-  const service=origin.sourceTaskId && primaryViews.get(parent.id)?.turns.find(t=>t.id===origin.sourceTaskId);
-  const source=!origin.sourceTaskId && bot.log.findLast(m=>m.kind==="user" &&
-    (m.activityIds?.includes(id)||m.pendingActivityIds?.includes(id)));
-  const original=service ? serviceActivityItems({...parent,dismissedActivities:[]},[service]).find(a=>a.id===id) :
+  const original=item?.pending ? item : item?.service ? serviceActivities(parent).find(a=>a.id===id) :
     parent.activities?.find(a=>a.id===id);
-  const single=service ? !(original?.shared ?? origin.shared) : (source?.activityIds||source?.pendingActivityIds)?.length===1;
+  const sourceId=original ? original.sourceTaskId : origin.sourceTaskId;
+  const service=sourceId && primaryViews.get(parent.id)?.turns.find(t=>t.id===sourceId);
+  const source=!sourceId && bot.log.findLast(m=>m.kind==="user" &&
+    (m.activityIds?.includes(id)||m.activityPlan?.some(a=>a.id===id)));
+  const single=service ? !(original?.shared ?? origin.shared) : (source?.activityIds||source?.activityPlan)?.length===1;
   const liveSource=!!source && source===run?.user;
   const execution=service && ["running","cancelling"].includes(service.state) ? service : null;
   const note=original?.note || origin.note;
@@ -5504,7 +5552,7 @@ function activityBar(g) {
     spinner.setAttribute("aria-hidden","true");
     bar.firstElementChild.replaceWith(spinner);
     small(bar,running+" 进行中");
-    caption=(target.pending && run && (executionIssue(run)||run.progress)) ||
+    caption=(target.pending && run && (executionIssue(run)||run.progress||run.lastTool)) ||
       (target.task && runs.get(target.task.bots[0].id)?.progress) || (target.service && target.note) || target.title;
   } else {
     const goals=items.length-count("replied");
@@ -6476,10 +6524,9 @@ function scheduleQueues(g) {
 function activityInProgress(g) {
   const origin=g?.activityOrigin;
   if(!origin)return false;
-  if(!origin.sourceTaskId)return !!runs.get(origin.primaryId)?.user?.pendingActivityIds?.includes(origin.activityId);
-  const turn=primaryViews.get(origin.primaryId)?.turns.find(t=>t.id===origin.sourceTaskId);
-  return ["running","cancelling"].includes(turn?.state) ||
-    primaryActiveTasks.some(t=>t.id===origin.sourceTaskId && t.state!=="unknown");
+  if(runs.get(origin.primaryId)?.user?.activityPlan?.some(a=>a.id===origin.activityId))return true;
+  const parent=groups.find(p=>p.id===origin.primaryId && p.primary);
+  return !!parent && serviceActivities(parent).some(a=>a.id===origin.activityId && a.state==="running");
 }
 async function inboxConflict(g,recipients) {
   if(g.p.target)return null;
@@ -6488,14 +6535,14 @@ async function inboxConflict(g,recipients) {
   const tasks=await serviceRequest("task.list",{sidebar:true});
   const origin=g.activityOrigin;
   if(origin){
-    const active=origin.sourceTaskId && tasks.find(task=>task.id===origin.sourceTaskId &&
+    const context=activityContext(g);
+    const sourceId=context?.service?.id || origin.sourceTaskId;
+    const active=sourceId && tasks.find(task=>task.id===sourceId &&
       task.sessionId===origin.primaryId && ids.has(task.botId));
     if(active?.state==="unknown")return "unknown";
     if(["running","cancelling"].includes(active?.state))return "activity";
-    if(origin.sourceTaskId){
-      const context=activityContext(g);
-      if(context && (!context.service || context.execution))
-        await refreshPrimary(context.parent,{taskId:origin.sourceTaskId});
+    if(sourceId && context && (!context.service || context.execution)){
+      await refreshPrimary(context.parent,{taskId:sourceId});
     }
     if(activityInProgress(g))return "activity";
   }

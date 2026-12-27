@@ -294,6 +294,24 @@ body > aside #newMenu summary#new:hover,
 body > aside #newMenu[open] summary#new {background: var(--highlight);color: var(--sidebar-accent)}
 body > aside #newMenu summary:focus-visible,
 body > aside #project-menu summary:focus-visible {outline: 2px solid var(--focus-ring);outline-offset: 2px}
+body > aside .project-switcher {flex: none; padding: 0 8px 9px; border-bottom: 1px solid var(--line)}
+body > aside .project-switcher-heading {height: 27px; display: flex; align-items: center; gap: 6px; color: var(--sidebar-dim); font-size: 11px; font-weight: 600; letter-spacing: .02em}
+body > aside .project-switcher-heading small {min-width: 16px; height: 16px; display: inline-grid; place-items: center; padding: 0 4px; border-radius: 8px; background: var(--sidebar-thread-selected); color: var(--sidebar-dim); font-size: 10px; font-variant-numeric: tabular-nums}
+body > aside .project-switcher-heading button {width: 23px; height: 23px; margin-left: auto; display: grid; place-items: center; padding: 0; border-radius: 5px; color: var(--sidebar-action); background: transparent}
+body > aside .project-switcher-heading button:hover {color: var(--ink); background: var(--sidebar-action-bg)}
+body > aside .project-switcher-heading button svg {width: 14px; height: 14px}
+body > aside #projectSwitcherList {display: grid; gap: 3px; max-height: 154px; overflow: auto; scrollbar-width: thin}
+body > aside .project-switcher-item {width: 100%; min-width: 0; min-height: 43px; display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid transparent; border-radius: 8px; text-align: left; color: var(--sidebar-dim); background: transparent}
+body > aside .project-switcher-item:hover {background: var(--sidebar-action-bg); color: var(--ink)}
+body > aside .project-switcher-item.active {border-color: color-mix(in srgb, var(--sidebar-accent) 35%, transparent); background: var(--sidebar-thread-selected); color: var(--ink)}
+body > aside .project-switcher-item > svg {width: 15px; height: 15px; flex: 0 0 15px; color: var(--sidebar-action)}
+body > aside .project-switcher-item.active > svg {color: var(--sidebar-accent)}
+body > aside .project-switcher-copy {min-width: 0; display: grid; gap: 2px; flex: 1}
+body > aside .project-switcher-copy strong {min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: inherit; font-size: 12px; font-weight: 600}
+body > aside .project-switcher-path {min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--sidebar-dim); font: 10px/13px ui-monospace, SFMono-Regular, Consolas, monospace}
+body > aside .project-switcher-mark {width: 6px; height: 6px; flex: 0 0 6px; border-radius: 50%; background: transparent}
+body > aside .project-switcher-item.active .project-switcher-mark {background: var(--sidebar-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--sidebar-accent) 15%, transparent)}
+body > aside #projectSwitcherList.empty::after {content: "打开项目后可在这里快速切换"; padding: 4px 8px 2px; color: var(--sidebar-dim); font-size: 10px; line-height: 14px}
 body > aside .sidebar-overview {
   flex: none;
   display: flex;
@@ -503,6 +521,11 @@ body > aside #records {
   gap: 3px;
 }
 #records .card-threads .threadLine button.thread .running {color: var(--sidebar-run)}
+#records .card-threads .threadLine button.thread .primary-progress {
+  min-width: 0; max-width: 100%; gap: 5px; font-size: 11px; line-height: 16px; font-weight: 450;
+}
+#records .primary-progress .processing-spinner {flex: 0 0 11px; width: 11px; height: 11px; color: var(--sidebar-run)}
+#records .primary-progress span:last-child {overflow: hidden; text-overflow: ellipsis; white-space: nowrap}
 #records .card-threads .threadLine button.thread .running::before {width: 4px;height: 4px;flex-basis: 4px}
 #records .card-threads .threadLine button.thread .thread-queue {color: var(--sidebar-queue)}
 #records .card-threads .threadLine button.thread .failed {color: var(--danger)}

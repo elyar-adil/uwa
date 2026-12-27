@@ -98,6 +98,36 @@ test("public progress is bounded, separate from the final answer and private too
   assert.equal(service("bot.get",{id:botId}).agent,"opencode");
 });
 
+test("CLI primary exposes only declared goals, and supplies their existing IDs on resume",t=>{
+  const root=fixture(t),botId=service("bot.create",{name:"Luna",agent:"codex"}).id;
+  const sessionId=service("primary.ensure",{root,botId}).id;
+  const q={botId,root,sessionId,agent:"codex",origin:"cli",primary:true,prompt:"添加入口"};
+  const message=text=>({type:"item.completed",item:{type:"agent_message",phase:"commentary",text}});
+  let emit,initial;
+  const run=trackedRun(q,()=>{},(data,send)=>{initial=data;emit=send});
+  assert.match(initial.prompt,/复用原 id/);
+  const read=()=>service("primary.read",{root,botId,execution:true}).turns.at(-1);
+  parseEvent(message("【进度】查找入口"),emit,true);
+  assert.equal(read().activityPlan,undefined);
+  const declaration=message('【活动】{"title":"引擎安装入口","hidden":"PRIVATE"}');
+  parseEvent(declaration,emit,true);
+  parseEvent(declaration,emit,true);
+  assert.deepEqual(read().activityPlan,[{title:"引擎安装入口"}]);
+  assert.doesNotMatch(JSON.stringify(read()),/PRIVATE|【活动】/);
+  assert.equal(service("primary.read",{root,botId}).turns.at(-1).activityPlan,undefined);
+  emit({session:"bot-session"});
+  emit({text:'已添加。\n```uwa-activities\n[{"title":"引擎安装入口","note":"已添加","state":"done"}]\n```'});
+  emit({done:true});
+  let next;
+  trackedRun({...q,prompt:"图标再小一点"},()=>{},(data,send)=>{next=data;send({text:"已调整"});send({done:true})});
+  assert.equal(next.session,"bot-session");
+  assert.ok(next.prompt.includes("service-"+run.id+"-0"));
+  assert.ok(next.prompt.includes("引擎安装入口"));
+  const other=[];
+  parseEvent(declaration,event=>other.push(event));
+  assert.ok(!other.some(e=>e.activityPlan));
+});
+
 test("Codex retry notices only resolve on a completed turn with a reply and normal exit", {timeout:30000},async t=>{
   const dir=fixture(t);
   const adapter=path.join(dir,"fake.cjs");

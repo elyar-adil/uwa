@@ -146,7 +146,7 @@ function invocation(q, openCodeMajor=2) {
   }
   return [agent==="opencode" ? require("./local.cjs").managedOpenCode()||agent : agent, args, input];
 }
-function parseEvent(e, emit) {
+function parseEvent(e, emit, primary=false) {
   const session = e.thread_id || e.session_id || e.sessionID;
   if (session) emit({ session });
   const text = (body) => {
@@ -219,6 +219,13 @@ function parseEvent(e, emit) {
     const a = e.item;
     const done = e.type === "item.completed";
     if (a.type === "agent_message" && done && typeof a.text==="string") {
+      if(primary && a.text.length<=512 && a.text.trimStart().startsWith("【活动】")){
+        let plan;
+        try { plan=JSON.parse(a.text.trim().slice(4)); } catch {}
+        if(typeof plan?.title==="string" && plan.title.trim() && plan.title.length<=100 &&
+           (plan.id===undefined || typeof plan.id==="string" && /^[\w-]{1,190}$/.test(plan.id)))
+          return emit({activityPlan:{title:plan.title.trim(),id:plan.id}});
+      }
       const status=/^【进度】[ \t]*([^\r\n]{1,180})(?:\r?\n|$)/.exec(a.text.trimStart());
       if (status && status[1].trim()) {
         emit({progress:status[1].trim()});
@@ -393,10 +400,6 @@ function runBot(q, output) {
   }};
 }
 function launchBot(q, output, openCodeMajor) {
-  if (q.primary && q.origin==="cli" && !q.target) {
-    const guide="在 Uwa 主会话中，执行实质性工作后请在正常回复末尾另起一行附上活动报告。每个目标用简明标题、实际结果或阻碍、真实状态。done 仅用于确已完成，仍需工作用 open，需用户决定用 waiting。普通问答无需报告。格式如下\n```uwa-activities\n[{\"title\":\"目标\",\"state\":\"open\",\"note\":\"进展\"}]\n```";
-    if(q.prompt?.trim() && q.prompt.length+guide.length<99998)q={...q,prompt:guide+"\n\n"+q.prompt};
-  }
   if(q.agent==="codex" && !q.target && ["desktop","cli"].includes(q.origin||"desktop")) {
     const guide="较长任务需要调用工具时，请在开始和每次重要进展时向用户发一条简短、具体的状态更新。内容由你根据当前实际工作决定。每条更新单独成行，以【进度】开头，限 90 字。只描述可公开的进展，不含内部推理、命令、密钥或敏感内容。最终回复和普通问答不加该标记。";
     if(q.prompt?.trim() && q.prompt.length+guide.length<99998)q={...q,prompt:guide+"\n\n"+q.prompt};
@@ -456,7 +459,7 @@ function launchBot(q, output, openCodeMajor) {
         reconnecting=false;
         send({connection:"restored"});
       }
-      parseEvent(event, send);
+      parseEvent(event, send, q.primary===true && !q.target && !q.expectedNode && ["cli","desktop"].includes(q.origin||"desktop"));
     } catch {
       if (line.trim()) send({ tool: line.slice(0, 500) });
     }

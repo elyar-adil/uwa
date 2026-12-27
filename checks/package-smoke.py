@@ -14,7 +14,7 @@ with tempfile.TemporaryDirectory(prefix="uwa-package-") as directory, zipfile.Zi
     src.extractall(directory)
     staged = root / "Uwa" / "resources" / "app"
     shared = ["main.cjs", "preload.cjs", "preview.cjs", "preview-electron.cjs", "schedules.cjs",
-              "schedule-rule.mjs", "mobile.cjs", "mobile-tunnel.cjs", "mobile/phone.js",
+              "schedule-rule.mjs", "bot-activities.js", "mobile.cjs", "mobile-tunnel.cjs", "mobile/phone.js",
               "mobile/vendor/jsQR.js", "attachments.cjs", "attachments-electron.cjs",
               "extensions.cjs", "extensions-mcp.cjs", "diagnostics.cjs", "service.cjs", "dist/index.html"]
     shared.extend(["engine-manager.cjs", "engine-worker.py", "open-code-install.cjs", "open-code-install.py",

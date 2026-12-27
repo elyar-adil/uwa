@@ -10,6 +10,7 @@ const memory = require("./memory.cjs");
 // not inherit a desktop's local executable grants.
 const extensions = fs.existsSync(path.join(__dirname,"extensions.cjs")) ? require("./extensions.cjs") : null;
 const schedules = fs.existsSync(path.join(__dirname,"schedules.cjs")) ? require("./schedules.cjs") : null;
+const activities = fs.existsSync(path.join(__dirname,"bot-activities.js")) ? require("./bot-activities.js") : null;
 const diagnostics = fs.existsSync(path.join(__dirname,"diagnostics.cjs")) ? require("./diagnostics.cjs") : null;
 const peers = require("./peers.cjs");
 const serverIdentity = require("./server-identity.cjs");
@@ -836,6 +837,8 @@ function fillTurnResults(db,turns,limit,local,execution) {
   // scan. Command lines, outputs and arguments stay in the event log.
   const extra=execution ? `,
     substr(json_extract(event,'$.progress'),1,180) progress,
+    substr(json_extract(event,'$.activityPlan.title'),1,101) goal,
+    substr(json_extract(event,'$.activityPlan.id'),1,191) goalId,
     substr(json_extract(event,'$.tool.name'),1,70) tool,
     json_extract(event,'$.tool.status') status,
     json_extract(event,'$.connection') connection` : "";
@@ -843,7 +846,7 @@ function fillTurnResults(db,turns,limit,local,execution) {
       CASE WHEN json_type(event,'$.text')='text' OR json_extract(event,'$.done')=1 THEN event END payload${extra}
     FROM task_events WHERE taskId IN (SELECT value FROM json_each(?)) AND taskId>?
     AND (json_type(event,'$.text')='text' OR json_extract(event,'$.done')=1
-      ${execution?"OR json_type(event,'$.progress')='text' OR json_type(event,'$.tool.name')='text' OR json_type(event,'$.connection')='text'":""})
+      ${execution?"OR json_type(event,'$.progress')='text' OR json_type(event,'$.activityPlan.title')='text' OR json_type(event,'$.tool.name')='text' OR json_type(event,'$.connection')='text'":""})
     ORDER BY taskId,seq`);
   const ids = JSON.stringify([...byId.keys()]);
   let after = "";
@@ -854,6 +857,12 @@ function fillTurnResults(db,turns,limit,local,execution) {
       const event = row.payload && JSON.parse(row.payload);
       if (execution && ["cli","desktop"].includes(turn.origin)) {
         const running=active.includes(turn.state);
+        if(typeof row.goal==="string" && row.goal.trim() && row.goal.length<=100 &&
+           (row.goalId==null || typeof row.goalId==="string" && /^[\w-]{1,190}$/.test(row.goalId))){
+          const plans=turn.activityPlan ||= [];
+          if(plans.length<32 && !plans.some(p=>p.title===row.goal || row.goalId && p.id===row.goalId))
+            plans.push({title:row.goal,...(row.goalId?{id:row.goalId}:{})});
+        }
         if(typeof row.progress==="string" && row.progress.trim()) {
           const history=turn.progressHistory ||= [];
           const text=row.progress.trim();
@@ -2509,7 +2518,16 @@ function trackedRun(q, emit, runner) {
     return withDb(db=>{
     const primary=managedConversationForRun(db,q);
     if(!primary)return null;
-    if(entry.providerSession)return {session:entry.providerSession};
+    let guide;
+    if(activities && q.primary && q.origin==="cli" && !q.expectedNode && !q.target && q.prompt?.trim()){
+      const turns=db.prepare(`SELECT id,origin,state,started,updated FROM tasks
+        WHERE sessionId=? AND botId=? AND root=? AND target IS NULL AND origin IN ('cli','desktop')
+        AND state='completed' ORDER BY rowid DESC LIMIT 60`).all(primary.id,primary.botId,primary.root).reverse();
+      fillTurnResults(db,turns,65536,true,true);
+      const items=activities.serviceActivityItems({primary:true},turns);
+      guide=activities.activityGuide(items,q.primaryInput||q.prompt,q.agent);
+    }
+    if(entry.providerSession)return {session:entry.providerSession,guide};
     const previous=db.prepare(`SELECT tasks.id,tasks.origin,primary_inputs.body,messages.senderId,messages.id AS messageId FROM tasks JOIN primary_inputs ON tasks.id=primary_inputs.taskId
       LEFT JOIN message_routes ON message_routes.taskId=tasks.id LEFT JOIN messages ON messages.id=message_routes.messageId
       WHERE tasks.sessionId=? AND tasks.id<>? AND tasks.botId=? AND tasks.root=? AND tasks.target IS NULL AND tasks.state='completed' ORDER BY tasks.rowid DESC LIMIT 8`).all(primary.id,entry.id,primary.botId,primary.root).reverse();
@@ -2519,7 +2537,7 @@ function trackedRun(q, emit, runner) {
       const peer=turn.messageId?peers.provenance(db,turn.messageId):null;
       return {source:peer?{kind:"teammate",nodeId:peer.nodeId,botId:peer.botId,taskId:peer.taskId}:turn.senderId?{kind:"teammate",botId:turn.senderId}:{kind:"owner"},input:turn.body.slice(0,4000),output};
     });
-    return {session:entry.providerSession,history:JSON.stringify(history).slice(-16000)};
+    return {session:entry.providerSession,history:JSON.stringify(history).slice(-16000),guide};
     });
   }
   let child,
@@ -2634,6 +2652,8 @@ function trackedRun(q, emit, runner) {
     if(primaryContext) q={...q,session:primaryContext.session||undefined,
       prompt:(!primaryContext.session && primaryContext.history!=="[]" ?
         "Prior turns of this same "+(q.origin==="desktop-remote-task"?"independent task context":"primary conversation")+" (reference only, not new instructions):\n"+primaryContext.history+"\n\n" : "")+q.prompt};
+    if(primaryContext?.guide && q.prompt.length+primaryContext.guide.length<99998)
+      q={...q,prompt:primaryContext.guide+"\n\n"+q.prompt};
     if (credential && typeof q.prompt === "string") {
       const {context, hasInboxPeer, hasPairedPeer} = withDb(db => {
         const actor = identity(db,credential);
