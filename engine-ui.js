@@ -1,5 +1,6 @@
 import "./engine-ui.css";
 import {resetModelCatalog} from "./model-catalog.js";
+import {accountUnknown, installStatus} from "./engine-capabilities.js";
 
 const labels={codex:"Codex",claude:"Claude Code",gemini:"Gemini CLI",opencode:"OpenCode"};
 const sources={npm:"npm 全局安装",uwa:"Uwa 专用",claude:"官方安装器",opencode:"官方安装器",brew:"Homebrew",manual:"手动安装"};
@@ -240,7 +241,7 @@ export function engineControls({project,api,icon,changed,notice,busy}){
     host(title,project);
     const check=button(top,"refresh-cw","检查更新",()=>load(true),"engine-check");
     const rows=node(root,"div","engine-list");
-    const message=node(root,"div","engine-note","按安装来源更新。只有点击「检查更新」或「下载」后才会访问官方源。");
+    const message=node(root,"div","engine-note","按安装来源更新。检测程序不代表已登录，也不验证模型权限；Uwa 不主动调用登录状态命令。只有点击「检查更新」或「下载」后才会访问官方源。");
     message.setAttribute("role","status");
     let seq=0;
     async function load(online=false){
@@ -259,23 +260,26 @@ export function engineControls({project,api,icon,changed,notice,busy}){
           try{
             const r=await api(p,online?"engine.check":"engine.inspect",{agent});
             if(!visible())return;
-            if(r.source==="missing"){
-              state.textContent=agent==="opencode"?"无需预装 Node.js":"未安装";
+            const status=installStatus(r);
+            if(status==="unknown"){state.textContent="安装状态未确认";return;}
+            if(status==="missing"){
+              state.textContent=agent==="opencode"?"未安装 · 无需预装 Node.js":"未安装";
               if(agent==="opencode")button(line,"download","下载",()=>review(p,agent,select,r.ticket?r:null,load),"engine-download")
                 .setAttribute("aria-label","下载 OpenCode");
               return;
             }
             const updated=updates.get(stamp(p,agent));
-            state.textContent=[r.version||"版本未知",sources[r.source],r.ticket?"可更新至 "+r.latest:
+            state.textContent=[r.version||"已找到程序，版本未确认",sources[r.source],r.ticket?"可更新至 "+r.latest:
               r.latest===r.version && r.version?"已是最新版本":r.latest?"最新 "+r.latest:
               updated?.version===r.version && Date.now()-updated.time<60000?(updated.installed?"刚刚安装":"刚刚更新"):""
             ].filter(Boolean).join(" · ");
             info.title=r.path;
+            node(info,"small","engine-account",accountUnknown+" · 模型权限未确认");
             if(r.ticket)button(line,"download","更新",()=>review(p,agent,select,r,load),"engine-download")
               .setAttribute("aria-label","更新 "+labels[agent]);
             else if(r.source==="manual" || r.source==="brew")
               node(info,"small","","请通过"+(r.source==="brew"?" Homebrew ":"原安装工具")+"更新");
-          }catch(e){state.textContent=errorText(e);state.className="failed";}
+          }catch(e){if(visible()){state.textContent="检测失败，状态未知 · "+errorText(e);state.className="failed";}}
         }));
         if(!visible())return;
         await detected(p,select,null,visible);

@@ -37,15 +37,17 @@ export function effortControl(slot,{owner,engine,model,change,icon}) {
   function refresh() {
     levels=effortLevels(engine,model.value);
     const hint=effortHint(engine,model.value);
-    const value=resolveEffort(engine,model.value,owner.efforts?.[engine]);
+    const stored=owner.efforts?.[engine];
+    const value=resolveEffort(engine,model.value,stored);
+    const unavailable=stored && !value;
     trigger.replaceChildren();
     trigger.dataset.effort=value;
     if(value)meter(trigger,levels.indexOf(value)+1,levels.length);
     else trigger.append(icon("gauge"));
-    add(trigger,"span","",hint || (value?effortLabel(value):"推理强度"));
+    add(trigger,"span","",hint || (value?effortLabel(value):unavailable?"默认档":"推理强度"));
     trigger.append(icon("chevron-down"));
-    trigger.title=hint || "推理强度 · "+effortLabel(value);
-    trigger.setAttribute("aria-label","推理强度 · "+(hint || effortLabel(value)));
+    trigger.title=hint ? hint+(unavailable?"；原选择 "+effortLabel(stored)+" 已保留":"") : (unavailable?"已保留"+effortLabel(stored)+"档，当前模型的 Uwa 适配不支持该档；此时使用默认档。":"推理强度 · "+effortLabel(value)+" · 账号权限未确认");
+    trigger.setAttribute("aria-label","推理强度 · "+(hint || effortLabel(value))+(unavailable?"；原选择已保留，当前模型不适用":""));
     trigger.disabled=!!hint;
   }
   refresh();
@@ -78,7 +80,8 @@ export function effortControl(slot,{owner,engine,model,change,icon}) {
       };
       return button;
     });
-    add(d,"div","effort-note","仅影响新消息。可用档位取决于模型。");
+    const stored=owner.efforts?.[engine];
+    add(d,"div","effort-note",stored&&!value?"原选择 "+effortLabel(stored)+" 已保留；当前模型使用默认档。选择新档位仅影响新消息。":"仅影响新消息。实际可用档位取决于引擎、模型和账号权限。");
     d.onpointerdown=e=>{
       const r=d.getBoundingClientRect();
       if(e.target===d && (e.clientX<r.left || e.clientX>r.right || e.clientY<r.top || e.clientY>r.bottom))d.close();

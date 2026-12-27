@@ -42,6 +42,7 @@ import { renderReply, richGuide } from "./rich.js";
 import { modelControl } from "./model-catalog.js";
 import {primaryHistory} from "./primary-history.js";
 import {engineControls} from "./engine-ui.js";
+import {reportedFailure, failureHint} from "./engine-capabilities.js";
 import { workspaceKey as key, remoteLabel, revisionChanged } from "./workspace-identity.js";
 import "./style.css";
 import "./desktop-shell.css";
@@ -4035,7 +4036,11 @@ function roomLog(g, currentTurnOnly = false) {
     if (m.kind === "reply") {
       drawReply(block, m.source, m.sender, false, g.bots);
     } else if (m.kind === "user") appendMentions(block, m.body, g.bots);
-    else block.textContent = m.body;
+    else {
+      const hint=m.kind==="error" && failureHint(m.source?.engineFailure);
+      if(hint)el("div",block,hint).className="engine-failure-hint";
+      block.append(m.body);
+    }
     files.render(block,m,g.p);
   }
   for (const b of g.bots.filter(busy)) liveProgress(log,b,g,b.name);
@@ -4976,7 +4981,10 @@ function run(g, b, message, taskType = "chat", room, resume = false, attachments
         },()=>{b.queuePaused="保存失败，请重新确认";refresh(g);resolve(false);});
         return;
       }
-      if (error && !stop) remember(b, "error", String(error));
+      if (error && !stop) {
+        const reason=unknown?"":reportedFailure(error);
+        remember(b, "error", String(error),reason?{engineFailure:reason}:{});
+      }
       const result=unknown?"unknown":stop?"cancelled":error?"failed":"success";
       if(step)finishStep(g,step,result,now());
       if (g.mode === "solo" && !g.p.target && !unknown) {
@@ -5914,7 +5922,11 @@ function renderLog(b, currentTurnOnly = false, initialWorkflowLane = false) {
     const block = el("div", log);
     block.className = "msg " + m.kind;
     markReading(block,m.readingId || localReadingId(m));
-    if (m.kind === "error") block.classList.add("failed");
+    if (m.kind === "error") {
+      block.classList.add("failed");
+      const hint=failureHint(m.engineFailure);
+      if(hint)el("div",block,hint).className="engine-failure-hint";
+    }
 
     if (m.kind === "reply") {
       drawReply(block, m, b, g);

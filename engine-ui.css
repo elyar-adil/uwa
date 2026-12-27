@@ -83,3 +83,4 @@ dialog.engine-review {width:min(424px,calc(100vw - 24px));padding:24px;overscrol
   dialog.engine-review {padding:18px}
   .engine-offer {gap:9px;padding:10px}
 }
+.engine-failure-hint {font-size:12px;font-weight:600;margin-bottom:4px;overflow-wrap:anywhere}

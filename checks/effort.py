@@ -2,6 +2,7 @@
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import os
+import re
 from pathlib import Path
 import shutil
 from threading import Thread
@@ -83,6 +84,11 @@ def run(page):
     expect(trigger).to_have_attribute("data-effort", "ultra")
     pick_model("gpt-5.5")
     expect(trigger).to_have_attribute("data-effort", "")
+    expect(trigger).to_contain_text("默认档")
+    expect(trigger).to_have_attribute("title", re.compile("已保留超强"))
+    trigger.click()
+    expect(menu).to_contain_text("原选择 超强 已保留")
+    kb.press("Escape")
     pick_model("gpt-6.3-astra")
     expect(trigger).to_have_attribute("data-effort", "ultra")
     choose("xhigh")
@@ -106,6 +112,21 @@ def run(page):
     page.locator("#soloModel summary").click()
     page.get_by_role("button", name="provider/model", exact=True).click()
     choose("high")
+    model=page.locator("#soloModel")
+    model.locator("summary").click()
+    page.evaluate("window.modelResult=[]")
+    model.get_by_role("button",name="刷新模型").click()
+    expect(model.locator(".hint")).to_contain_text("当前模型未列出，保留原设置")
+    expect(model.locator("summary")).to_have_text("provider/model")
+    page.evaluate("window.modelFailure=true")
+    model.get_by_role("button",name="刷新模型").click()
+    expect(model.locator(".hint")).to_contain_text("模型读取失败")
+    expect(model.locator("summary")).to_have_text("provider/model")
+    page.evaluate("window.modelFailure=false;window.modelResult=['provider/model']")
+    model.get_by_role("button",name="刷新模型").click()
+    expect(model.locator(".hint")).to_contain_text("目录已读取")
+    kb.press("Escape")
+    expect(trigger).to_have_attribute("data-effort","high")
     engine.select_option("claude")
     expect(trigger).to_have_attribute("data-effort", "max")
     engine.select_option("codex")
@@ -166,6 +187,16 @@ def run(page):
     expect(team.last).to_have_attribute("data-effort", "")
     page.reload()
     expect(team.first).to_have_attribute("data-effort", "medium")
+    add.click()
+    choose("high")
+    send("引擎认证拒绝")
+    reached(1)
+    send("保留下一条")
+    page.evaluate("""callbacks.shift()({done:true,state:"failed",error:JSON.stringify({type:"error",error:{code:"invalid_api_key"}})})""")
+    expect(page.locator(".engine-failure-hint")).to_contain_text("认证失败")
+    expect(page.locator(".queueEntry[data-state=pending]")).to_have_count(1)
+    assert page.evaluate("calls.length===1"), "A failed execution must not auto-send the next entry"
+    expect(trigger).to_have_attribute("data-effort","high")
     assert page.evaluate("[...document.querySelectorAll('.role')].every(n=>n.scrollWidth<=n.clientWidth+1)")
 
 
@@ -178,13 +209,13 @@ with ThreadingHTTPServer(("127.0.0.1", 0), partial(Handler, directory=os.getenv(
     page.set_default_timeout(9000)
     page.add_init_script("""if(window===top) {
       const bots=["Milo","Luna"].map((name,i)=>({name,id:"b"+i,agent:"codex",color:i,avatar:i,inboxRoot:null}));
-      window.calls=[];window.callbacks=[];
+      window.calls=[];window.callbacks=[];window.modelResult=["provider/model"];window.modelFailure=false;
       window.uwa={
         workspace:async()=>"/demo",onAction(){},
         open(q,cb){calls.push(q);callbacks.push(cb);return "fixture"+calls.length},
         async request({op,method,root,data}){
           if(op==="info")return {root,agents:["codex","claude","gemini","opencode"]};
-          if(op==="opencodeModels")return ["provider/model"];
+          if(op==="opencodeModels"){if(modelFailure)throw Error("fixture timeout");return modelResult;}
           if(method==="bot.import" || method==="bot.list")return bots;
           if(method==="primary.ensure"||method==="primary.read")
             return {id:data.root+"-"+data.botId,nodeId:"node",messages:[],turns:[]};

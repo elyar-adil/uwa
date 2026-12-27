@@ -1,3 +1,4 @@
+import {modelStatus} from "./engine-capabilities.js";
 import { autoUpdate, computePosition, flip, offset, shift, size } from "@floating-ui/dom";
 
 function positionMenu(label, popup) {
@@ -79,8 +80,9 @@ export function modelOptions(engine, current, models, query) {
   );
 }
 
-const catalog = new Map();
-export function resetModelCatalog() {catalog.clear();}
+const catalog = new Map(), reads=new Map();
+let generation=0;
+export function resetModelCatalog() {catalog.clear();reads.clear();generation++;}
 
 export function modelControl(parent, { project, engine, value, change, load }) {
   const dynamic = engine === "opencode";
@@ -111,7 +113,9 @@ export function modelControl(parent, { project, engine, value, change, load }) {
   let models = [];
   let loading = false;
   let failed = false;
-  const key = JSON.stringify([project.target, project.port, project.root]);
+  let loaded = false;
+  // Same path on different SSH identities must never share model results.
+  const key = JSON.stringify([project.target, project.port, project.root, project.binding?.nodeId, project.binding?.root]);
   function updateLabel() {
     label.textContent =
       (Object.hasOwn(aliases, picker.value) && aliases[picker.value]) ||
@@ -124,16 +128,10 @@ export function modelControl(parent, { project, engine, value, change, load }) {
     const query = search.value.trim();
     const entries = modelOptions(engine, picker.value, models, query);
     status.textContent = !dynamic
-      ? "常用模型 · 可用性取决于当前账号"
-      : loading
-        ? "正在读取模型…"
-        : failed
-          ? "读取失败，请检查 OpenCode 的配置后重试。"
-          : !models.length
-            ? "未发现模型，请在 OpenCode 中配置提供商。"
-            : !entries.length
-              ? "没有匹配的模型"
-              : "";
+      ? "常用模型 · 账号权限和实际档位未确认"
+      : modelStatus(picker.value,models,loading?"loading":failed?"failed":loaded?"loaded":"unknown");
+    if(dynamic && loaded && !loading && !failed && !entries.length)
+      status.textContent += " · 没有匹配的模型";
     const custom =
       !dynamic &&
       query &&
@@ -165,19 +163,28 @@ export function modelControl(parent, { project, engine, value, change, load }) {
     const saved = catalog.get(key);
     if (!force && saved && Date.now() - saved.time < 60000) {
       models = saved.models;
+      loaded = true;
       render();
       return;
     }
     loading = true;
+    const epoch=generation, read=Symbol();
+    reads.set(key,read);
     render();
     try {
-      models = await load(project);
+      const result = await load(project);
+      if(!Array.isArray(result) || !result.every(x=>typeof x==="string"))throw Error("Invalid model catalogue");
+      // An install/update or detached picker invalidates in-flight results.
+      if(epoch!==generation || reads.get(key)!==read || !picker.isConnected){loaded=false;failed=true;return;}
+      models = result;
+      loaded=true;
       catalog.set(key, { time: Date.now(), models });
     } catch {
       failed = true;
     } finally {
+      if(reads.get(key)===read)reads.delete(key);
       loading = false;
-      render();
+      if(picker.isConnected)render();
     }
   }
   let cleanup;

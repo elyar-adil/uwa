@@ -113,6 +113,9 @@ with ThreadingHTTPServer(("127.0.0.1", 0), partial(Handler, directory="dist")) a
         click("#settings")
         click("[aria-controls=engine-settings]")
         page.wait_for_selector("#engine-settings .engine-line:has-text('1.8.3')")
+        expect(page.locator("#engine-settings .engine-account")).to_have_text("账号状态未核实 · 模型权限未确认")
+        expect(page.locator("#engine-settings .engine-line:has-text('Codex')")).to_contain_text("未安装")
+        assert not page.evaluate("calls.some(q=>q.op.includes('auth')||q.op.includes('login'))")
         assert page.evaluate("calls.filter(q=>q.op==='engine.check').length") == 3
         click(".engine-check")
         page.wait_for_selector("[aria-label='更新 OpenCode']")
