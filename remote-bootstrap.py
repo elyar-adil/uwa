@@ -149,7 +149,11 @@ def quiescent(base, expected):
                     raise ValueError("Authenticated Server/peer state requires a newer maintenance protocol")
 
 
-def inspect_installed(q, base, runtime):
+DISCOVERY_BYTES = 400 * 1024
+EXACT_CURRENT_BYTES = 1024 * 1024
+
+
+def inspect_installed(q, base, runtime, exact_current=False):
     """Read fixed installed files without executing or trusting them.
 
     A digest is only a hint for the client's locally known release catalogue;
@@ -160,6 +164,19 @@ def inspect_installed(q, base, runtime):
     if not isinstance(expected, str) or not re.fullmatch(r"[a-f0-9-]{36}", expected) or existing_node() != expected:
         raise ValueError("Installed runtime observation requires the exact observed SSH node")
     result = {"nodeId": expected}
+    # The old, unknown-manifest discovery path remains capped at 400 KiB.
+    # A distinct exact-current read can inspect a larger local bundle (up to
+    # the existing enrolled-transfer candidate ceiling), but can never report
+    # an unfamiliar digest. Its size vector is derived from the local bytes.
+    sizes = None
+    if exact_current:
+        if set(q) != {"method", "manifest", "expectedNode", "expectedSizes"}:
+            raise ValueError("Exact current runtime observation requires fixed fields")
+        sizes = q.get("expectedSizes")
+        if (not isinstance(sizes, dict) or set(sizes) != FILES or
+                any(type(n) is not int or n < 0 or n > EXACT_CURRENT_BYTES for n in sizes.values()) or
+                not DISCOVERY_BYTES < sum(sizes.values()) <= EXACT_CURRENT_BYTES):
+            raise ValueError("Invalid bounded exact current runtime sizes")
     journal = base / "remote-upgrade.json"
     if journal.exists() or journal.is_symlink():
         private_file(journal)
@@ -181,7 +198,9 @@ def inspect_installed(q, base, runtime):
                 if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o077 or st.st_nlink != 1:
                     raise ValueError("Unsafe installed runtime file")
                 total += st.st_size
-                if total > 400 * 1024:
+                if sizes is not None and st.st_size != sizes[name]:
+                    raise ValueError("Installed runtime does not match exact current sizes")
+                if total > (EXACT_CURRENT_BYTES if sizes is not None else DISCOVERY_BYTES):
                     raise ValueError("Installed runtime exceeds bounded discovery size")
                 data = bytearray()
                 while len(data) <= st.st_size:
@@ -193,6 +212,8 @@ def inspect_installed(q, base, runtime):
                 if len(data) != st.st_size or (after.st_size, after.st_mtime_ns, after.st_ctime_ns) != (st.st_size, st.st_mtime_ns, st.st_ctime_ns):
                     raise ValueError("Installed runtime changed during discovery")
                 manifest[name] = digest(data)
+                if sizes is not None and manifest[name] != q["manifest"][name]:
+                    raise ValueError("Installed runtime does not match exact current manifest")
             finally:
                 os.close(handle)
         if set(os.listdir(fd)) != FILES or existing_node() != expected:
@@ -418,7 +439,7 @@ def process():
     method = q["method"]
     if channel != (method in ("channel", "transfer-channel")) or transfer != (method == "transfer-channel"):
         raise ValueError("Invalid transport operation")
-    if method not in ("probe", "start", "status", "stop", "rpc", "channel", "transfer-channel", "inspect-version", "inspect-installed", "upgrade"):
+    if method not in ("probe", "start", "status", "stop", "rpc", "channel", "transfer-channel", "inspect-version", "inspect-installed", "inspect-current", "upgrade"):
         raise ValueError("Unsupported remote daemon operation")
     manifest = q["manifest"]
     if set(manifest) != FILES or any(not isinstance(v, str) or not re.fullmatch("[a-f0-9]{64}", v) for v in manifest.values()):
@@ -437,8 +458,8 @@ def process():
     runtime = base / "remote-runtime"
     fingerprint = digest(json.dumps(sorted(manifest.items()), separators=(",", ":")).encode())
     lease = transfer_lease(base, q, fingerprint) if transfer else None
-    if method == "inspect-installed":
-        return inspect_installed(q, base, runtime)
+    if method in ("inspect-installed", "inspect-current"):
+        return inspect_installed(q, base, runtime, exact_current=method == "inspect-current")
     if method in ("inspect-version", "upgrade"):
         return maintenance(q, base, runtime, manifest, inspect=method == "inspect-version")
     private_dir(base)
