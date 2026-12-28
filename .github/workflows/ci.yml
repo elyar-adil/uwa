@@ -25,6 +25,7 @@ jobs:
       - run: npm test
       - run: python3 checks/release-preview.test.py
       - run: python3 checks/publish-preview.test.py
+      - run: python3 checks/retry-preview.test.py
       - run: npm run build
       - run: UWA_PINNED_GUI=1 bash checks/remote-ssh-ci.sh
       - name: Verify authenticated persistent remote Server on two real SSH listeners

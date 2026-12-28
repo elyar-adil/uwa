@@ -29,8 +29,9 @@ jobs:
   verify:
     needs: prepare
     uses: ./.github/workflows/ci.yml
+  # Build from the same commit alongside CI; publish still requires both.
   build:
-    needs: [prepare, verify]
+    needs: prepare
     uses: ./.github/workflows/tauri.yml
   publish:
     needs: [prepare, verify, build]
