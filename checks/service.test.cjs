@@ -1402,6 +1402,15 @@ test("remote primary owner queue persists FIFO, exact request identity, stale ad
     assert.equal(view.queue.find(x=>x.id===fresh.id).state,"unknown");
     assert(view.queuePaused);assert.equal(service("primary.queueNext"),null);
     assert.throws(()=>service("primary.queueResume",currentScope),/unknown/);
+    const owner={expectedNode:current.nodeId,incomingQueueOwner:true,queueConflictOwner:true};
+    const verified=service("primary.desktopView",currentScope,owner);
+    assert.equal(verified.queue.find(x=>x.id===fresh.id).providerConflict,null);
+    assert.equal(view.queue.find(x=>x.id===fresh.id).providerConflict,undefined);
+    const forbidden={...currentScope,key:"ssh-conflict:ordinary-unknown",expectedRevision:verified.queueRevision,queueId:fresh.id,taskId:admitted.id,terminalSeq:1,acknowledgedUnknown:true};
+    assert.throws(()=>service("primary.queueConflictClose",forbidden),/Verified current Server owner/);
+    assert.throws(()=>service("primary.queueConflictClose",forbidden,owner),/terminated provider identity conflict/);
+    assert.equal(service("primary.queueConflictReceipt",forbidden,owner),null);
+    assert.equal(service("task.get",{id:admitted.id}).state,"unknown");
   }finally{finishFresh({done:true,error:"fixture reconciled",exitCode:4});}
 });
 
@@ -2145,4 +2154,48 @@ test("actual independent SQLite processes race dispatch against pending edit and
     }else{assert.match(change.error,/changed|Only unstarted/);assert.equal(fs.readFileSync(log,"utf8"),body+"\n");}
     assert.equal(service("primary.queueNext"),null);
   }
+});
+
+test("exact provider conflict owner closure retains unknown audit and permits only evidenced maintenance drain",t=>{
+  const temp=fs.mkdtempSync(path.join(os.tmpdir(),"uwa-conflict-maintenance-")),prior=process.env.UWA_STATE_DIR;
+  const root=path.join(temp,"repo");fs.mkdirSync(root);process.env.UWA_STATE_DIR=path.join(temp,"state");
+  t.after(()=>{if(prior===undefined)delete process.env.UWA_STATE_DIR;else process.env.UWA_STATE_DIR=prior;fs.rmSync(temp,{recursive:true,force:true});});
+  const git=(...args)=>require("node:child_process").execFileSync("git",["-C",root,...args],{encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trim();
+  git("init","-q","--initial-branch=main");git("-c","user.name=Fixture","-c","user.email=fixture@example.invalid","commit","--allow-empty","-qm","fixture");
+  const bot=service("bot.create",{name:"Closure Maintenance",agent:"opencode"}),primary=service("primary.ensure",{botId:bot.id,root});
+  const binding={nodeId:primary.nodeId,root:fs.realpathSync(root),repoRoot:fs.realpathSync(root),base:git("rev-parse","HEAD"),branch:"main"};
+  const scope={binding,id:primary.id,botId:bot.id},owner={expectedNode:binding.nodeId,incomingQueueOwner:true,queueConflictOwner:true},view=()=>service("primary.desktopView",scope,owner);
+  const status=()=>service("maintenance.status",{},{maintenanceOwner:true});
+  const {trackedRun}=require("../service.cjs");
+  service("primary.queueEnqueue",{...scope,key:"closure-establish",body:"FIRST"});
+  const established=trackedRun(service("primary.queueNext"),()=>{},(_,emit)=>{emit({session:"original"});emit({done:true,text:"ok",exitCode:0});});
+  assert.equal(service("task.get",{id:established.id}).state,"completed");
+  const admitted=service("primary.queueEnqueue",{...scope,key:"closure-conflict",body:"SECOND"});
+  const mismatched=trackedRun(service("primary.queueNext"),()=>{},(_,emit)=>{emit({session:"wrong"});emit({done:true,exitCode:0});});
+  assert.equal(service("task.get",{id:mismatched.id}).state,"unknown");
+  const observed=view(),row=observed.queue.find(r=>r.id===admitted.id);assert(row.providerConflict);
+  const intent={...scope,key:"ssh-conflict:maintenance-evidence",queueId:admitted.id,...row.providerConflict,expectedRevision:observed.queueRevision,acknowledgedUnknown:true};
+  assert(status().blockers.tasks>0);assert(status().blockers.queues>0);
+  const receipt=service("primary.queueConflictClose",intent,owner);
+  assert.equal(receipt.originalResult,"unknown");assert.equal(receipt.state,"failed");assert(view().queuePaused);
+  assert.equal(status().blockers.finalEvents,0,"exact administrative closure is not a missing terminal receipt");
+  assert(Object.values(status().blockers).every(n=>n===0));
+  const db=new (require("node:sqlite").DatabaseSync)(path.join(process.env.UWA_STATE_DIR,"state.sqlite"));
+  try{
+    const stored=db.prepare("SELECT * FROM primary_queue_mutations WHERE requestKey=?").get(intent.key);
+    db.prepare("DELETE FROM primary_queue_mutations WHERE requestKey=?").run(intent.key);
+    assert.equal(status().blockers.finalEvents,1,"a closed state alone cannot replace original durable evidence");
+    db.prepare("INSERT INTO primary_queue_mutations VALUES (?,?,?,?)").run(stored.requestKey,stored.sessionId,stored.fingerprint,stored.receipt);
+    const terminal=db.prepare("SELECT * FROM task_events WHERE seq=? AND taskId=?").get(intent.terminalSeq,intent.taskId);
+    db.prepare("DELETE FROM task_events WHERE seq=?").run(terminal.seq);
+    assert.equal(status().blockers.finalEvents,1,"receipt without exact original unknown terminal evidence is blocked");
+    db.prepare("INSERT INTO task_events(seq,taskId,time,event) VALUES (?,?,?,?)").run(terminal.seq,terminal.taskId,terminal.time,terminal.event);
+    const audit=db.prepare("SELECT * FROM task_events WHERE taskId=? AND json_extract(event,'$.ownerReconciledProviderConflict')=1").get(intent.taskId);
+    db.prepare("DELETE FROM task_events WHERE seq=?").run(audit.seq);
+    assert.equal(status().blockers.finalEvents,1,"receipt without owner reconciliation audit is blocked");
+    db.prepare("INSERT INTO task_events(seq,taskId,time,event) VALUES (?,?,?,?)").run(audit.seq,audit.taskId,audit.time,audit.event);
+    assert.equal(status().blockers.finalEvents,0);
+  }finally{db.close();}
+  assert.deepEqual(service("primary.queueConflictReceipt",intent,owner),receipt);
+  assert.equal(service("task.get",{id:mismatched.id}).providerSession,"original");
 });

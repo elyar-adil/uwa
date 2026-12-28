@@ -40,7 +40,9 @@ test("Matching old client is exact signed workspace/pin scoped, fixed URL, and s
 test("Exact published Preview24 variants offer only independently fixed matching platform assets",async()=>{
   const {matchingOldClient,openMatchingOldClient}=await import("../ssh-connect.js");
   const remote=(await import("../remote-daemon.cjs")).default;
-  const {CAPABILITIES}=(await import("../server-identity.cjs")).default;
+  // The published Preview24 capability contract is historical, not a
+  // subtraction from the changing current-runtime capability list.
+  const publishedCaps=["maintenance.candidateStage","maintenance.candidateStatus","maintenance.release","maintenance.seal","maintenance.status","node.info","peer.delivery","peer.deliveryReceipt","peer.desktopActivate","peer.desktopAuthorize","peer.desktopGet","peer.desktopOffer","peer.desktopOutbox","peer.desktopRevoke","peer.desktopRoutes","primary.desktopCatalog","primary.desktopTaskCreate","primary.desktopView","primary.queueEnqueue","primary.queueMove","primary.queueMutationReceipt","primary.queueResume","primary.queueStop","primary.queueWithdraw","primary.taskStateHistory","server.status","workspace.inspect"];
   const p={target:"fixture",port:2222,root:"/repo",serverRequired:true,binding:{nodeId:"node",root:"/repo",repoRoot:"/repo",base:"c".repeat(40),branch:"main"}};
   const pin={nodeId:"node",fingerprint:"a".repeat(64),created:1},tag="v2.0.23-preview.24",base="https://github.com/elyar-adil/uwa/releases/download/"+tag+"/";
   for(const [variant,runtime,assets] of [
@@ -50,8 +52,9 @@ test("Exact published Preview24 variants offer only independently fixed matching
     const descriptor=remote.knownUpgradeRuntime(runtime);
     assert.equal(descriptor.packageVariant,variant);assert.equal(descriptor.version,"2.0.23");
     assert.equal(remote.runtimeFingerprint(descriptor.manifest),runtime);
-    assert.deepEqual(descriptor.capabilities,CAPABILITIES.filter(c=>!["primary.queueEdit","primary.queueDelete"].includes(c)));
-    assert(!descriptor.capabilities.includes("primary.queueEdit")&&!descriptor.capabilities.includes("primary.queueDelete"));
+    assert.deepEqual(descriptor.capabilities,publishedCaps);
+    for(const method of ["primary.queueEdit","primary.queueDelete","primary.queueConflictClose","primary.queueConflictReceipt"])
+      assert(!descriptor.capabilities.includes(method));
     const o={state:"verified-older",authenticated:true,workspaceVerified:true,version:"2.0.23",runtime,nodeId:pin.nodeId,upgradeSupported:false,quiescenceVerified:false,
       proof:{pin:{...pin},target:p.target,port:"2222",root:p.root,binding:{...p.binding}},url:"https://evil.invalid/",platform:"untrusted"};
     const status={state:"degraded",required:true,pin,upgradeObservation:o},opened=[],open=(...a)=>opened.push(a);

@@ -129,6 +129,13 @@ async function dispatch(method,data,node,runtime,channelFingerprint){
       throw Error("Invalid typed remote task history request");
     return service(method,q,{expectedNode:node});
   }
+  if(["primary.queueConflictClose","primary.queueConflictReceipt"].includes(method)){
+    const q=scoped(data,node,["id","botId","key","expectedRevision","queueId","taskId","terminalSeq","acknowledgedUnknown"]);
+    if(![q.id,q.botId,q.key,q.queueId,q.taskId].every(v=>typeof v==="string"&&v.length>0&&v.length<=160)||
+       !Number.isSafeInteger(q.expectedRevision)||q.expectedRevision<0||!Number.isSafeInteger(q.terminalSeq)||q.terminalSeq<1||q.acknowledgedUnknown!==true)
+      throw Error("Invalid typed explicit provider conflict reconciliation");
+    return service(method,q,{expectedNode:node,queueConflictOwner:true});
+  }
   if(["primary.queueMove","primary.queueEdit","primary.queueDelete","primary.queueMutationReceipt"].includes(method)){
     const change=Object.hasOwn(data,"action"),edit=data.action==="edit",read=method==="primary.queueMutationReceipt";
     const q=scoped(data,node,["id","botId","key","expectedRevision","queueId",...(change?["action",...(edit?["bodyDigest",...(!read?["body"]:[])]:[])]:["anchorId","position"])]);

@@ -527,13 +527,23 @@ function desktopPrimaryView(db,data,context={}) {
   const primary=remoteTaskScope(db,{botId:data.botId,root:binding.root,sessionId:data.id})||primaryForRun(db,{botId:data.botId,root:binding.root,sessionId:data.id,primary:true});
   const bot=getProfile(db,primary.botId);
   if(bot.remote)throw Error("Remote proxy has no primary conversation");
-  const queue=primaryQueueRows(db,primary.id);
+  const queue=primaryQueueRows(db,primary.id),verifiedOwner=context.incomingQueueOwner===true&&context.expectedNode===binding.nodeId&&queueOrderReady(db);
   const projection=primaryRead(db,{botId:bot.id,root:binding.root},primary,20);
+  if(verifiedOwner&&projection.turns.length){
+    // Bounded primary-key lookup, not a fresh scan of potentially huge
+    // provider/tool event transcripts on each quiet history poll. Only the
+    // exact administrative closure transaction writes this fixed error.
+    const closed=new Set(db.prepare(`SELECT id FROM tasks WHERE id IN (SELECT value FROM json_each(?))
+      AND state='failed' AND error=?`).all(JSON.stringify(projection.turns.map(t=>t.id)),providerClosureMessage).map(r=>r.id));
+    for(const turn of projection.turns)if(turn.state==="failed"&&closed.has(turn.id)){
+      turn.providerConflictClosed=true;turn.originalResult="unknown";
+    }
+  }
   return {...projection,binding,
     bot:{id:bot.id,name:bot.name,agent:bot.agent},readOnly:false,canSend:true,
-    queue:queue.map(row=>({...queuePublic(row),body:row.body.slice(0,4096),clipped:row.body.length>4096})),
-    ...(context.incomingQueueOwner===true&&context.expectedNode===binding.nodeId&&queueOrderReady(db)?
-      {queueRevision:primaryQueueRevision(db,primary.id),queueChanges:true}:{}),
+    queue:queue.map(row=>({...queuePublic(row),body:row.body.slice(0,4096),clipped:row.body.length>4096,
+      ...(verifiedOwner?{providerConflict:providerConflictEvidence(db,primary,binding,row)}:{})})),
+    ...(verifiedOwner?{queueRevision:primaryQueueRevision(db,primary.id),queueChanges:true,queueConflictClosure:primary.kind!=="task"}:{}),
     queuePaused:db.prepare("SELECT reason FROM primary_queue_pause WHERE sessionId=?").get(primary.id)?.reason||null,
     ...(context.incomingQueueOwner===true&&context.expectedNode===binding.nodeId?
       {incomingQueue:primary.kind==="task"?null:primaryIncomingQueue(db,primary,projection.messages)}:{})};
@@ -636,6 +646,57 @@ function primaryQueueMove(db,method,data,context,fence){
     db.prepare("INSERT INTO primary_queue_revision VALUES (?,1) ON CONFLICT(sessionId) DO UPDATE SET revision=revision+1").run(primary.id);
   }
   const receipt={...identity,...replacement,resultRevision:primaryQueueRevision(db,primary.id),orderIds:primaryQueueRows(db,primary.id).map(r=>r.id)};
+  db.prepare("INSERT INTO primary_queue_mutations VALUES (?,?,?,?)").run(data.key,primary.id,fingerprint,JSON.stringify(receipt));
+  return receipt;
+}
+// A provider identity conflict is closable only after the exact managed
+// remote-primary CLI runner has persisted its real terminal callback. An
+// ordinary unknown execution, stale heartbeat or crashed process is not
+// sufficient evidence. This does not certify external side effects.
+function providerConflictEvidence(db,primary,binding,row){
+  if(primary.kind==="task"||!row||row.state!=="unknown"||row.sessionId!==primary.id||row.botId!==primary.botId||
+     row.binding!==JSON.stringify(binding)||!row.taskId||pendingResults.get(db)?.has(row.taskId))return null;
+  const taskRow=db.prepare("SELECT * FROM tasks WHERE id=?").get(row.taskId);
+  if(!taskRow||taskRow.agent!=="opencode"||taskRow.origin!=="desktop-remote-primary"||taskRow.target!==null||
+     taskRow.sessionId!==primary.id||taskRow.botId!==primary.botId||taskRow.root!==primary.root||taskRow.state!=="unknown"||
+     taskRow.error!==providerConflictError||!validProviderSession(taskRow.providerSession)||
+     db.prepare("SELECT 1 FROM task_credentials WHERE taskId=?").get(row.taskId)||
+     db.prepare("SELECT 1 FROM local_chat_runners WHERE taskId=?").get(row.taskId)||
+     db.prepare("SELECT reason FROM primary_queue_pause WHERE sessionId=?").get(primary.id)?.reason!==providerConflictError)return null;
+  const terminal=db.prepare("SELECT seq,event FROM task_events WHERE taskId=? ORDER BY seq DESC LIMIT 1").get(row.taskId);
+  if(!terminal||!Number.isSafeInteger(terminal.seq)||terminal.seq<1)return null;
+  const event=JSON.parse(terminal.event);
+  if(event.taskId!==row.taskId||event.done!==true||event.state!=="unknown"||event.providerSessionConflict!==true)return null;
+  return {taskId:row.taskId,terminalSeq:terminal.seq};
+}
+function primaryConflictClosure(db,method,data,context,fence){
+  if(context.queueConflictOwner!==true||context.expectedNode!==data.binding?.nodeId||!queueOrderReady(db))
+    throw Error("Verified current Server owner conflict closure required");
+  const {primary,binding}=queueScope(db,data);
+  if(primary.kind==="task"||typeof data.key!=="string"||!/^ssh-conflict:[a-zA-Z0-9_.-]{1,120}$/.test(data.key)||
+     ![data.queueId,data.taskId].every(v=>typeof v==="string"&&v.length>0&&v.length<=160)||
+     !Number.isSafeInteger(data.expectedRevision)||data.expectedRevision<0||
+     !Number.isSafeInteger(data.terminalSeq)||data.terminalSeq<1||data.acknowledgedUnknown!==true)
+    throw Error("Invalid explicit provider conflict reconciliation request");
+  const identity={action:"closeProviderConflict",sessionId:primary.id,botId:primary.botId,nodeId:primary.nodeId,root:primary.root,
+    binding,key:data.key,expectedRevision:data.expectedRevision,queueId:data.queueId,taskId:data.taskId,terminalSeq:data.terminalSeq,acknowledgedUnknown:true};
+  const fingerprint=digest(JSON.stringify(identity)),prior=db.prepare("SELECT * FROM primary_queue_mutations WHERE requestKey=?").get(data.key);
+  if(prior){if(prior.sessionId!==primary.id||prior.fingerprint!==fingerprint)throw Error("Conflict closure key reused with different identity");return JSON.parse(prior.receipt);}
+  if(method==="primary.queueConflictReceipt")return null;
+  if(fence)throw fenceError();
+  if(primaryQueueRevision(db,primary.id)!==data.expectedRevision)throw Error("Remote queue changed; refresh before reconciliation");
+  const row=db.prepare("SELECT * FROM primary_queue WHERE id=? AND sessionId=?").get(data.queueId,primary.id);
+  const evidence=providerConflictEvidence(db,primary,binding,row);
+  if(!evidence||evidence.taskId!==data.taskId||evidence.terminalSeq!==data.terminalSeq)throw Error("Exact terminated provider identity conflict required; original execution remains unknown");
+  const message=providerClosureMessage;
+  // This is a bookkeeping transition, not a second execution outcome.
+  // Keep the original unknown terminal event and immutable body/key/task.
+  const closed=updateTask(db,data.taskId,r=>({...r,state:"failed",error:message}));
+  if(closed.state!=="failed")throw Error("Original task state changed");
+  logEvent(db,data.taskId,{taskId:data.taskId,ownerReconciledProviderConflict:true,originalResult:"unknown",state:"failed",error:message});
+  const resultRevision=primaryQueueRevision(db,primary.id);
+  if(resultRevision!==data.expectedRevision+2)throw Error("Unexpected conflict closure queue revision");
+  const receipt={...identity,resultRevision,state:"failed",originalResult:"unknown",paused:true};
   db.prepare("INSERT INTO primary_queue_mutations VALUES (?,?,?,?)").run(data.key,primary.id,fingerprint,JSON.stringify(receipt));
   return receipt;
 }
@@ -979,6 +1040,7 @@ function closeInterrupted(db, id, error) {
     .run(id, now, JSON.stringify({taskId:id, done:true, state:"failed", error}));
 }
 const providerConflictError="OpenCode 会话身份发生变化；原请求的执行结果未知，请核对原会话后再继续。";
+const providerClosureMessage="所有者已核对并结束 OpenCode 会话身份冲突记录。原请求执行结果仍未知，未重发；队列继续暂停。";
 function hasProviderConflict(db,id) {
   return !!db.prepare("SELECT 1 FROM task_events WHERE taskId=? AND json_extract(event,'$.providerSessionConflict')=1 LIMIT 1").get(id);
 }
@@ -1816,9 +1878,30 @@ function maintenanceBlockers(db) {
     peerInbound:"SELECT COUNT(*) n FROM peer_inbound p LEFT JOIN messages m ON m.id=p.id WHERE p.state NOT IN ('rejected') AND (m.id IS NULL OR m.state NOT IN ('completed','received','failed','rejected','cancelled','dismissed'))",
     credentials:"SELECT COUNT(*) n FROM task_credentials",
     waiters:"SELECT COUNT(*) n FROM delegation_waiters WHERE state='waiting'",
-    finalEvents:"SELECT COUNT(*) n FROM tasks t WHERE t.state IN ('completed','failed','cancelled') AND NOT EXISTS (SELECT 1 FROM task_events e WHERE e.taskId=t.id AND json_extract(e.event,'$.state')=t.state AND (json_extract(e.event,'$.done')=1 OR (json_extract(e.event,'$.kind')='done' AND json_extract(e.event,'$.truncated')=1)))"
+    // An explicitly acknowledged provider identity conflict retains its
+    // original unknown terminal event. Accept only the complete exact
+    // administrative evidence, not a manufactured second "done: failed".
+    finalEvents:`SELECT COUNT(*) n FROM tasks t WHERE t.state IN ('completed','failed','cancelled')
+      AND NOT EXISTS (SELECT 1 FROM task_events e WHERE e.taskId=t.id AND json_extract(e.event,'$.state')=t.state
+        AND (json_extract(e.event,'$.done')=1 OR (json_extract(e.event,'$.kind')='done' AND json_extract(e.event,'$.truncated')=1)))
+      AND NOT (t.state='failed' AND COALESCE(t.error,'')=? AND EXISTS (
+        SELECT 1 FROM primary_queue_mutations m JOIN primary_queue q ON q.id=json_extract(m.receipt,'$.queueId')
+        WHERE m.sessionId=t.sessionId AND q.sessionId=t.sessionId AND q.taskId=t.id AND q.botId=t.botId AND q.root=t.root AND q.state='failed'
+          AND json_extract(m.receipt,'$.key')=m.requestKey AND m.requestKey LIKE 'ssh-conflict:%'
+          AND json_extract(m.receipt,'$.action')='closeProviderConflict' AND json_extract(m.receipt,'$.taskId')=t.id
+          AND json_extract(m.receipt,'$.sessionId')=t.sessionId AND json_extract(m.receipt,'$.botId')=t.botId
+          AND json_extract(m.receipt,'$.root')=t.root AND json_extract(m.receipt,'$.nodeId')=q.nodeId
+          AND json_extract(m.receipt,'$.binding')=q.binding AND json_extract(m.receipt,'$.acknowledgedUnknown')=1
+          AND json_extract(m.receipt,'$.state')='failed' AND json_extract(m.receipt,'$.originalResult')='unknown' AND json_extract(m.receipt,'$.paused')=1
+          AND EXISTS (SELECT 1 FROM task_events original WHERE original.taskId=t.id AND original.seq=json_extract(m.receipt,'$.terminalSeq')
+            AND json_extract(original.event,'$.taskId')=t.id AND json_extract(original.event,'$.done')=1
+            AND json_extract(original.event,'$.state')='unknown' AND json_extract(original.event,'$.providerSessionConflict')=1)
+          AND EXISTS (SELECT 1 FROM task_events audit WHERE audit.taskId=t.id AND audit.seq>json_extract(m.receipt,'$.terminalSeq')
+            AND json_extract(audit.event,'$.taskId')=t.id AND json_extract(audit.event,'$.ownerReconciledProviderConflict')=1
+            AND json_extract(audit.event,'$.state')='failed' AND json_extract(audit.event,'$.originalResult')='unknown')
+      ))`
   };
-  return Object.fromEntries(Object.entries(queries).map(([k,q])=>[k,Number(db.prepare(q).get().n)]));
+  return Object.fromEntries(Object.entries(queries).map(([k,q])=>[k,Number(db.prepare(q).get(...(k==="finalEvents"?[providerClosureMessage]:[])).n)]));
 }
 function maintenanceService(db,method,data,context) {
   if(Object.hasOwn(context,"credential"))throw Error("Bot credential cannot manage maintenance admission");
@@ -1971,6 +2054,9 @@ function service(method, data = {}, context = {}) {
     switch (method) {
       case "primary.queueNext":
         return fence?null:nextPrimaryQueue(db);
+      case "primary.queueConflictClose":
+      case "primary.queueConflictReceipt":
+        return primaryConflictClosure(db,method,data,context,fence);
       case "primary.queueMove":
       case "primary.queueEdit":
       case "primary.queueDelete":

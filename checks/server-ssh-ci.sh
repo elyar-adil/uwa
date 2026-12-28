@@ -246,10 +246,25 @@ cat > "$temp/bin/opencode" <<'NODE'
 const fs=require("node:fs");
 let prompt="";
 process.stdin.setEncoding("utf8").on("data",v=>prompt+=v).on("end",()=>{
-  const conflict=prompt.match(/PROVIDER_CONFLICT_(HOLD|LATER)/);
+  const guiConflict=prompt.match(/(?:^|\n)Current owner message:\nGUI_PROVIDER_CLOSURE_(ESTABLISH|HOLD|LATER)(?:\n|$)/);
+  if(guiConflict){
+    const index=process.argv.indexOf("--session");
+    fs.appendFileSync("gui-provider-closure-order",JSON.stringify({marker:"GUI_PROVIDER_CLOSURE_"+guiConflict[1],resume:index<0?null:process.argv[index+1],pid:process.pid})+"\n");
+    if(guiConflict[1]==="ESTABLISH"){
+      console.log(JSON.stringify({type:"text",sessionID:"gui-established-provider",part:{text:"GUI_PROVIDER_ESTABLISHED"}}));return;
+    }
+    if(guiConflict[1]==="HOLD"){
+      const timer=setInterval(()=>{if(fs.existsSync("release-gui-provider-closure")){
+        clearInterval(timer);console.log(JSON.stringify({type:"step_start",sessionID:"wrong-gui-provider"}));
+        console.log(JSON.stringify({type:"text",sessionID:"wrong-gui-provider",part:{text:"wrong GUI provider output"}}));setInterval(()=>{},1000);
+      }},50);return;
+    }
+    console.log(JSON.stringify({type:"text",sessionID:"gui-new-provider-after-closure",part:{text:"GUI_PROVIDER_EXPLICIT_RESUME"}}));return;
+  }
+  const conflict=prompt.match(/(?:^|\n)Current owner message:\nPROVIDER_CONFLICT_(HOLD|LATER)(?:\n|$)/);
   if(conflict){
     const index=process.argv.indexOf("--session");
-    fs.appendFileSync("provider-conflict-order",JSON.stringify({marker:conflict[0],resume:index<0?null:process.argv[index+1],pid:process.pid})+"\n");
+    fs.appendFileSync("provider-conflict-order",JSON.stringify({marker:"PROVIDER_CONFLICT_"+conflict[1],resume:index<0?null:process.argv[index+1],pid:process.pid})+"\n");
     if(conflict[1]==="HOLD"){
       const timer=setInterval(()=>{if(fs.existsSync("release-provider-conflict")){
         clearInterval(timer);
@@ -259,7 +274,7 @@ process.stdin.setEncoding("utf8").on("data",v=>prompt+=v).on("end",()=>{
       }},50);
       return;
     }
-    throw Error("Forbidden queued provider launch after session conflict");
+    console.log(JSON.stringify({type:"text",sessionID:"fresh-after-owner-closure",part:{text:"NEW_CONTEXT_AFTER_EXPLICIT_RESUME"}}));return;
   }
   const changed=prompt.match(/CHANGE_FIXTURE_[A-Z_]+/);
   if(changed){fs.appendFileSync("change-order",changed[0]+"\n");console.log(JSON.stringify({type:"text",sessionID:"server-receiver",part:{text:"CHANGE_REPLY"}}));return;}

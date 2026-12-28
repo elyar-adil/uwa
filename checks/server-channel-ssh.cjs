@@ -332,5 +332,71 @@ const nothingSent=scenario=>{
   }finally{remoteState.close();}
   await pause(300);assert.deepEqual(fs.readFileSync(launchFile,"utf8").trim().split("\n").map(JSON.parse),[launch]);
   console.log("PASS real signed SSH owner observed provider-session mismatch, original ID retained, unknown and later queue blocked, exact key not replayed");
+  channel.closeAll();caseName("conflict-close-preflight");
+  const closurePin=service("server.lookup",endpoint),closureScope={binding:f.binding,id:f.primaryId,botId:f.botId};
+  const closureView=()=>channel.request(closurePin,"primary.desktopView",closureScope);
+  const eligible=await closureView(),evidence=eligible.queue.find(r=>r.id===conflictRow.id)?.providerConflict;
+  assert(eligible.queueConflictClosure);assert.equal(evidence.taskId,observed.taskId);assert(Number.isSafeInteger(evidence.terminalSeq));
+  const closure={...closureScope,key:"ssh-conflict:actual-owner-closure",expectedRevision:eligible.queueRevision,queueId:conflictRow.id,...evidence,acknowledgedUnknown:true};
+  await assert.rejects(channel.request(closurePin,"primary.queueConflictClose",{...closure,acknowledgedUnknown:false}),/explicit|typed/i);
+  await assert.rejects(channel.request(closurePin,"primary.queueConflictClose",{...closure,terminalSeq:evidence.terminalSeq+1}),/terminated provider identity conflict/);
+  await assert.rejects(channel.request(closurePin,"primary.queueConflictClose",{...closure,taskId:waitingConflict.id}),/terminated provider identity conflict/);
+  await assert.rejects(channel.request(closurePin,"primary.queueConflictClose",{...closure,expectedRevision:eligible.queueRevision-1}),/queue changed/);
+  await assert.rejects(channel.request(closurePin,"primary.queueConflictClose",{...closure,binding:{...f.binding,base:"0".repeat(40)}}),/Git base|branch changed/);
+  assert.equal(await channel.request(closurePin,"primary.queueConflictReceipt",closure),null);
+  channel.closeAll();caseName("conflict-close-lost");fs.writeFileSync(path.join(dir,"channel-drop-conflict-close-lost"),"drop");
+  await assert.rejects(channel.request(closurePin,"primary.queueConflictClose",closure),e=>e.uncertain===true);
+  assert.equal(count("conflict-close-lost","drop"),1);
+  channel.closeAll();caseName("conflict-close-receipt");
+  const result=await channel.request(closurePin,"primary.queueConflictReceipt",closure);
+  assert.equal(result.taskId,observed.taskId);assert.equal(result.terminalSeq,evidence.terminalSeq);assert.equal(result.resultRevision,closure.expectedRevision+2);
+  assert.equal(result.originalResult,"unknown");assert.equal(result.state,"failed");assert.equal(result.paused,true);
+  assert(!Object.hasOwn(result,"body")&&!Object.hasOwn(result,"providerSession"));
+  assert.equal(count("conflict-close-receipt","frame"),1);
+  const independent=channel.createRequester(29);
+  await assert.rejects(independent.request(closurePin,"primary.queueConflictClose",{...closure,key:"ssh-conflict:stale-other-owner"}),/queue changed/);
+  assert.equal(await independent.request(closurePin,"primary.queueConflictReceipt",{...closure,key:"ssh-conflict:stale-other-owner"}),null);
+  assert.deepEqual(await channel.request(closurePin,"primary.queueConflictClose",closure),result);
+  const afterClosure=await closureView();assert(afterClosure.queuePaused);assert.equal(afterClosure.queue.find(q=>q.id===waitingConflict.id).state,"pending");
+  assert(!afterClosure.queue.some(q=>q.id===conflictRow.id));assert.equal((await call("remotePrimaryEnqueue",conflicting)).state,"failed");
+  const closureHistory=afterClosure.turns.find(t=>t.id===observed.taskId);assert.equal(closureHistory.providerConflictClosed,true);assert.equal(closureHistory.originalResult,"unknown");
+  assert(!Object.hasOwn(closureHistory,"providerSession"));
+  const closedDb=new DatabaseSync(path.join(dir,"home",".uwa","service","state.sqlite"),{readOnly:true});
+  try{
+    const task=closedDb.prepare("SELECT state,providerSession FROM tasks WHERE id=?").get(observed.taskId);
+    assert.equal(task.state,"failed");assert.equal(task.providerSession,"server-receiver");
+    const logs=closedDb.prepare("SELECT event FROM task_events WHERE taskId=? ORDER BY seq").all(observed.taskId).map(r=>JSON.parse(r.event));
+    assert.equal(logs.filter(e=>e.done).length,1);assert.equal(logs.find(e=>e.done).state,"unknown");assert.equal(logs.filter(e=>e.ownerReconciledProviderConflict).length,1);
+    assert.equal(closedDb.prepare("SELECT count(*) n FROM primary_queue_mutations WHERE requestKey=?").get(closure.key).n,1);
+  }finally{closedDb.close();}
+  await pause(500);assert.deepEqual(fs.readFileSync(launchFile,"utf8").trim().split("\n").map(JSON.parse),[launch]);
+  channel.closeAll();caseName("conflict-close-restart");
+  const closureOldPid=cli("service","status","--ssh","uwa-ci").pid;
+  cli("service","stop","--ssh","uwa-ci");
+  const closureNewPid=cli("service","start","--ssh","uwa-ci").pid;assert(closureOldPid&&closureNewPid&&closureOldPid!==closureNewPid);
+  caseName("conflict-close-restart-receipt");
+  assert.deepEqual(await channel.request(closurePin,"primary.queueConflictReceipt",closure),result);
+  assert.equal(count("conflict-close-restart-receipt","frame"),1);
+  const restartedClosure=await closureView();assert(restartedClosure.queuePaused);assert.equal(restartedClosure.queue.find(r=>r.id===waitingConflict.id).state,"pending");
+  assert.deepEqual(fs.readFileSync(launchFile,"utf8").trim().split("\n").map(JSON.parse),[launch]);
+  // An entirely separate explicit Resume grants new queue admission. The
+  // closed unknown session is never represented as success or resumed.
+  await call("remotePrimaryResume",{primaryId:f.primaryId,botId:f.botId});
+  const afterResume=await wait(async()=>{const v=await closureView();return v.turns.find(t=>t.body==="PROVIDER_CONFLICT_LATER"&&t.state==="completed");});assert(afterResume);
+  const launches=fs.readFileSync(launchFile,"utf8").trim().split("\n").map(JSON.parse);
+  assert.equal(launches.length,2);assert.equal(launches[1].marker,"PROVIDER_CONFLICT_LATER");assert.equal(launches[1].resume,null);
+  // Administrative closure must not forever block later maintenance, but
+  // neither may it fabricate a successful/failed execution terminal event.
+  // Only the exact complete durable evidence permits the existing logical
+  // idle gate; no OS/process quiescence or upgrade is claimed.
+  const idle=await channel.request(closurePin,"maintenance.status",{});
+  assert(Object.values(idle.blockers).every(n=>n===0),JSON.stringify(idle.blockers));
+  const maintenance={nodeId:idle.nodeId,runtime:idle.runtime};
+  const sealed=await channel.request(closurePin,"maintenance.seal",{...maintenance,key:"provider-closure-idle-seal",expectedLastEpoch:idle.lastEpochId});
+  assert(sealed.admissionSealed);assert.equal(sealed.quiescenceVerified,false);assert.equal(sealed.upgradeSupported,false);
+  assert.deepEqual(await channel.request(closurePin,"primary.queueConflictReceipt",closure),result);
+  await assert.rejects(channel.request(closurePin,"primary.queueConflictClose",{...closure,key:"ssh-conflict:sealed-no-new-close"}),/admission sealed/);
+  const released=await channel.request(closurePin,"maintenance.release",{...maintenance,id:sealed.epoch.id});assert(!released.admissionSealed);
+  console.log("PASS actual signed owner closes only exact terminated provider conflict, dropped ACK exact receipt, stale owner rejection, original unknown history retained, queue paused until separate explicit Resume; complete closure evidence permits later idle seal/read/release, no upgrade");
   console.log("PASS actual persistent server handshake/AEAD, one channel multiplexed reads, no-payload wrong node/key/version refusal, lost mutation exact-key reconciliation, idempotent read reconnect and detached daemon autonomy");
 })().catch(error=>{console.error(error);process.exitCode=1;}).finally(()=>channel.closeAll());

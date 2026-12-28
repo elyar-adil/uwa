@@ -7,11 +7,11 @@ app.setPath("userData",home);app.setPath("home",home);
 process.env.UWA_STATE_DIR=path.join(home,"service");
 const {service}=require("../service.cjs"),channel=require("../remote-channel.cjs");
 const endpoint={target:"uwa-ci",nodeId:f.binding.nodeId};
-let finished=false;
+let finished=false,closureDeadline;
 function finish(code,error){
-  if(finished)return;finished=true;clearTimeout(deadline);
+  if(finished)return;finished=true;clearTimeout(deadline);clearTimeout(closureDeadline);
   if(error)console.error(error);
-  for(const release of ["release-gui-recovery","release-gui-rank","release-gui-change"])try{fs.writeFileSync(path.join(f.root,release),"fixture teardown");}catch{}
+  for(const release of ["release-gui-recovery","release-gui-rank","release-gui-change","release-gui-provider-closure"])try{fs.writeFileSync(path.join(f.root,release),"fixture teardown");}catch{}
   channel.closeAll();fs.rmSync(home,{recursive:true,force:true});app.exit(code);
 }
 const deadline=setTimeout(()=>finish(1,Error("Server enrollment GUI timeout")),150000);
@@ -188,7 +188,7 @@ app.on("browser-window-created",(_,w)=>{
       await js(`document.querySelector('#modal textarea[name=body]').value=${literal(edited)}`);
       const rankEditButton=`${rankRows}.find(r=>r.innerText.includes('GUI_CHANGE_A'))?.querySelector('[data-remote-order=edit]')`;
       await wait(`${rankEditButton}&&!${rankEditButton}.disabled`);
-      const mutations=()=>{const db=new DatabaseSync(path.join(f.dir,"home",".uwa","service","state.sqlite"),{readOnly:true});try{return db.prepare("SELECT requestKey,receipt FROM primary_queue_mutations WHERE sessionId=? ORDER BY rowid").all(f.primaryId)}finally{db.close()}};
+      const mutations=()=>{const db=new DatabaseSync(path.join(f.dir,"home",".uwa","service","state.sqlite"),{readOnly:true});try{db.exec("PRAGMA busy_timeout=3000");return db.prepare("SELECT requestKey,receipt FROM primary_queue_mutations WHERE sessionId=? ORDER BY rowid").all(f.primaryId)}finally{db.close()}};
       async function holdQuietView(scenario){
         const held=path.join(f.dir,"channel-hold-"+scenario);
         channel.closeAll();process.env.UWA_CHANNEL_CASE=scenario;fs.writeFileSync(held,"1");
@@ -391,6 +391,70 @@ app.on("browser-window-created",(_,w)=>{
       assert.equal(fs.readFileSync(order,"utf8"),"start\ndone\n");
       console.log("PASS pinned GUI stale real Git binding halts reads, bounded offline retry stops with manual refresh and explicit repair state unchanged, no mutation/fallback");
       console.log("PASS actual Electron guided owner authorization, independent fingerprint rejection/verification, automatic reload reconnect, same-ID other node isolation, changed-alias degraded status and no-downgrade repair");
+      // All original enrollment/recovery gates completed within their
+      // unchanged 150s deadline. The added independent Bot flow gets its
+      // own bounded deadline rather than extending the previous gate.
+      clearTimeout(deadline);closureDeadline=setTimeout(()=>finish(1,Error("Provider conflict closure GUI timeout")),60000);
+      // New isolated remote fixture Bot; preserve the original provider test
+      // lane used by the subsequent actual signed CLI validation.
+      const fixtureBot=JSON.parse(execFileSync("node",["-e",`const {service}=require('./service.cjs');const bot=service('bot.create',{name:'ProviderClosureFixture',agent:'opencode'});const primary=service('primary.ensure',{botId:bot.id,root:process.argv[1]});console.log(JSON.stringify({botId:bot.id,primaryId:primary.id}));`,f.root],{
+        cwd:path.resolve(__dirname,".."),env:{...process.env,HOME:path.join(f.dir,"home"),UWA_STATE_DIR:path.join(f.dir,"home",".uwa","service")},encoding:"utf8"}));
+      await click("验证指纹");await input(independent.fingerprint);await state("ready");
+      async function openClosureBot(){
+        await js("document.querySelector('.remoteCatalogRead').click()");
+        const card=`.remote-primary-cards [data-remote-bot-id="${fixtureBot.botId}"] .thread`;
+        await wait(`!!document.querySelector(${literal(card)})`);await js(`document.querySelector(${literal(card)}).click()`);
+        await wait(`!document.querySelector(${literal(composer)}).disabled`);
+      }
+      await openClosureBot();
+      await rankSend("GUI_PROVIDER_CLOSURE_ESTABLISH");await wait(`document.querySelector(${literal(log)}).innerText.includes("GUI_PROVIDER_ESTABLISHED")`);
+      await wait(`document.querySelector('${pane} .remote-primary-queue').hidden`);
+      await rankSend("GUI_PROVIDER_CLOSURE_HOLD");await wait(`document.querySelector('${pane} .remote-queue-row[data-state=running]')?.innerText.includes("GUI_PROVIDER_CLOSURE_HOLD")`);
+      await rankSend("GUI_PROVIDER_CLOSURE_LATER");await rankOrder(["GUI_PROVIDER_CLOSURE_LATER"]);
+      const guiLaunchFile=path.join(f.root,"gui-provider-closure-order");
+      fs.writeFileSync(path.join(f.root,"release-gui-provider-closure"),"go");
+      const closeSelector=`${pane} .remote-queue-row[data-state=unknown] [data-remote-order=close-conflict]`,resumeSelector=pane+" [data-remote-resume]";
+      await wait(`document.querySelector(${literal(closeSelector)})&&!document.querySelector(${literal(closeSelector)}).disabled`);
+      assert(await js(`document.querySelector(${literal(resumeSelector)}).disabled`));
+      const guiLaunches=()=>fs.readFileSync(guiLaunchFile,"utf8").trim().split("\n").map(JSON.parse);
+      const beforeClosure=guiLaunches();assert.equal(beforeClosure.length,2);assert.equal(beforeClosure[1].resume,"gui-established-provider");
+      assert.throws(()=>process.kill(beforeClosure[1].pid,0),{code:"ESRCH"});
+      const closureMutations=()=>{const db=new DatabaseSync(path.join(f.dir,"home",".uwa","service","state.sqlite"),{readOnly:true});try{db.exec("PRAGMA busy_timeout=3000");return db.prepare("SELECT requestKey,receipt FROM primary_queue_mutations WHERE sessionId=?").all(fixtureBot.primaryId)}finally{db.close()}};
+      await js(`document.querySelector(${literal(closeSelector)}).click()`);await wait("!!document.querySelector('dialog.owner-confirm[open]')");
+      assert(await js("document.querySelector('dialog.owner-confirm').innerText.includes('原执行结果仍未知')"));
+      await nativeClick("dialog.owner-confirm [data-decision=cancel]");await wait("!document.querySelector('dialog.owner-confirm')");
+      assert.equal(closureMutations().length,0);assert.deepEqual(guiLaunches(),beforeClosure);
+      await wait(`!document.querySelector(${literal(closeSelector)}).disabled`);await js(`document.querySelector(${literal(closeSelector)}).click()`);
+      await wait("!!document.querySelector('dialog.owner-confirm[open]')");
+      const heldClosure=await holdQuietView("gui-conflict-close-lost");
+      await nativeClick("dialog.owner-confirm [data-decision=confirm]");await wait("!document.querySelector('dialog.owner-confirm')");
+      assert.equal(closureMutations().length,0);fs.writeFileSync(path.join(f.dir,"channel-drop-gui-conflict-close-lost"),"drop");fs.unlinkSync(heldClosure);
+      await wait(`document.querySelector('${pane} .remote-primary-composer > small').innerText.includes('队列操作未确认')`);
+      const closureIntent=await js(`Object.keys(localStorage).filter(k=>k.startsWith('uwa.remote.primary:')).map(k=>JSON.parse(localStorage[k]).order).find(o=>o?.action==='close-conflict')`);
+      assert(closureIntent?.acknowledgedUnknown&&closureIntent.terminalSeq>0);
+      const untilClosure=Date.now()+15000;while(!closureMutations().some(r=>r.requestKey===closureIntent.requestKey)||!events().some(e=>e.scenario==="gui-conflict-close-lost"&&e.type==="drop")){
+        if(Date.now()>untilClosure)throw Error("actual remote conflict closure receipt lost was not observed");await new Promise(r=>setTimeout(r,50));
+      }
+      assert.equal(closureMutations().length,1);assert.deepEqual(guiLaunches(),beforeClosure);
+      console.log("PASS actual trusted provider closure confirmed during held read; remote receipt committed exactly once and encrypted ACK dropped");
+      // A renderer reload retains only the same intent; no fresh closure or
+      // later provider launch is permitted before explicit reconciliation.
+      channel.closeAll();const closureReload=new Promise(resolve=>c.once("did-finish-load",resolve));c.reload();await closureReload;await state("ready");await openClosureBot();
+      await wait(`[...document.querySelectorAll('${pane} .remote-primary-actions button')].some(b=>b.innerText.includes('核对队列')&&!b.disabled)`);
+      assert(await js(`document.querySelector(${literal(resumeSelector)}).disabled`));
+      assert.equal(await js(`Object.keys(localStorage).filter(k=>k.startsWith('uwa.remote.primary:')).map(k=>JSON.parse(localStorage[k]).order).find(o=>o?.action==='close-conflict').requestKey`),closureIntent.requestKey);
+      console.log("PASS actual renderer reload retains old provider closure intent and blocks Resume");
+      process.env.UWA_CHANNEL_CASE="gui-conflict-close-receipt";
+      await js(`[...document.querySelectorAll('${pane} .remote-primary-actions button')].find(b=>b.innerText.includes('核对队列')).click()`);
+      await wait(`!Object.keys(localStorage).filter(k=>k.startsWith('uwa.remote.primary:')).some(k=>JSON.parse(localStorage[k]).order?.action==='close-conflict')`);
+      await wait(`document.querySelector(${literal(resumeSelector)})&&!document.querySelector(${literal(resumeSelector)}).disabled`);
+      assert.equal(closureMutations().length,1);assert.deepEqual(guiLaunches(),beforeClosure);
+      await wait(`document.querySelector(${literal(log)}).innerText.includes("已核对结束 · 原结果未知")`);
+      console.log("PASS exact provider closure receipt leaves original unknown history and queue paused");
+      await nativeClick(resumeSelector);await wait(`document.querySelector(${literal(log)}).innerText.includes("GUI_PROVIDER_EXPLICIT_RESUME")`);
+      await wait(`document.querySelector('${pane} .remote-primary-queue').hidden`);
+      assert.equal(guiLaunches().length,3);assert.equal(guiLaunches()[2].marker,"GUI_PROVIDER_CLOSURE_LATER");assert.equal(guiLaunches()[2].resume,null);
+      console.log("PASS actual pinned Electron conflict closure decline/confirm, held signed read, encrypted ACK loss, renderer reload same-key receipt, separate trusted Resume starts new context once");
       finish(0);
     }catch(error){finish(1,error);}
   });

@@ -42,6 +42,9 @@ module.exports=async ({a,b,owner,cli,dir,localShim=false})=>{
   assert.deepEqual(await req("primary.queueMutationReceipt",del),delReceipt);
   await assert.rejects(req("primary.queueEdit",{...edit,key:"ssh-change:transfer-denied-edit"}),/admission sealed/);
   await assert.rejects(req("primary.queueDelete",{...del,key:"ssh-change:transfer-denied-delete"}),/admission sealed/);
+  const conflict={...rankScope,key:"ssh-conflict:transfer-denied-close",expectedRevision:delReceipt.resultRevision,queueId:qb.id,taskId:"fixture-not-a-terminated-provider",terminalSeq:1,acknowledgedUnknown:true};
+  await assert.rejects(req("primary.queueConflictClose",conflict),/admission sealed/);
+  assert.equal(await req("primary.queueConflictReceipt",conflict),null);
   const names=Object.keys(remote.runtimeManifest()).sort(),bytes=Object.fromEntries(names.map(n=>[n,fs.readFileSync(path.join(__dirname,"..",n))]));
   const sentinel=path.join(dir,"a","transfer-sentinel");
   bytes["nodes.cjs"]=Buffer.concat([bytes["nodes.cjs"],Buffer.from("\nrequire('node:fs').writeFileSync("+JSON.stringify(sentinel)+",'executed');\n/*"+"x".repeat(65536)+"*/\n")]);
@@ -77,6 +80,8 @@ module.exports=async ({a,b,owner,cli,dir,localShim=false})=>{
     await assert.rejects(second.request("primary.queueMutationReceipt",order),/typed transfer operation/);
     await assert.rejects(first.request("primary.queueEdit",edit),/typed transfer operation/);
     await assert.rejects(second.request("primary.queueDelete",del),/typed transfer operation/);
+    await assert.rejects(first.request("primary.queueConflictClose",conflict),/typed transfer operation/);
+    await assert.rejects(second.request("primary.queueConflictReceipt",conflict),/typed transfer operation/);
     assert.equal(channel.stats.requests,beforeCross,"v2 never exposes ordinary owner queue capabilities");
     assert.deepEqual(await req("primary.queueMutationReceipt",order),rankReceipt);
     assert.deepEqual(await req("primary.queueMutationReceipt",editRead),editReceipt);

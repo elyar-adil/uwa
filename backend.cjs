@@ -430,11 +430,40 @@ function remoteQueueOrder(q){
     return value;
   }).catch(error=>{throw Error((error.known&&!error.uncertain?"REMOTE_REJECTED: ":"REMOTE_UNCONFIRMED: ")+error.message);});
 }
+function remoteConflictClosure(q){
+  const read=q.op==="remotePrimaryQueueConflictReceipt",binding=q.binding;
+  const before=()=>{
+    const policy=expectedCurrentServer(q);
+    if(!q.expectedServer||!policy.pin||!policy.required||!binding||q.root!==binding.root)
+      throw Error("Verified matching Server pin required for provider conflict closure");
+    return policy.pin;
+  };
+  let pin;
+  try{pin=before();}catch(error){throw Error("REMOTE_REJECTED: "+error.message);}
+  const data={binding:{nodeId:binding.nodeId,root:binding.root,repoRoot:binding.repoRoot,base:binding.base,branch:binding.branch},
+    id:q.primaryId,botId:q.botId,key:q.requestKey,expectedRevision:q.expectedRevision,queueId:q.queueId,taskId:q.taskId,
+    terminalSeq:q.terminalSeq,acknowledgedUnknown:q.acknowledgedUnknown};
+  if(![data.id,data.botId,data.key,data.queueId,data.taskId].every(v=>typeof v==="string"&&v.length>0&&v.length<=160)||
+     !/^ssh-conflict:[a-zA-Z0-9_.-]{1,120}$/.test(data.key)||!Number.isSafeInteger(data.expectedRevision)||data.expectedRevision<0||
+     !Number.isSafeInteger(data.terminalSeq)||data.terminalSeq<1||data.acknowledgedUnknown!==true)
+    throw Error("REMOTE_REJECTED: Invalid explicit provider conflict reconciliation intent");
+  return require("./remote-channel.cjs").request(pin,read?"primary.queueConflictReceipt":"primary.queueConflictClose",data).then(value=>{
+    before();if(read&&value===null)return null;
+    const expected={action:"closeProviderConflict",sessionId:data.id,botId:data.botId,nodeId:binding.nodeId,root:binding.root,key:data.key,
+      expectedRevision:data.expectedRevision,queueId:data.queueId,taskId:data.taskId,terminalSeq:data.terminalSeq,acknowledgedUnknown:true,
+      resultRevision:data.expectedRevision+2,state:"failed",originalResult:"unknown",paused:true};
+    if(!value||Object.entries(expected).some(([k,v])=>value[k]!==v)||!value.binding||
+      Object.keys(data.binding).some(k=>value.binding[k]!==data.binding[k])||Object.keys(value).length!==Object.keys(expected).length+1)
+      throw Error("Remote provider conflict acknowledgement mismatch");
+    return value;
+  }).catch(error=>{throw Error((error.known&&!error.uncertain?"REMOTE_REJECTED: ":"REMOTE_UNCONFIRMED: ")+error.message);});
+}
 function request(q) {
-  if(Object.hasOwn(q,"expectedServer")&&!["remoteServerStatus","remotePrimaryCatalog","remotePrimaryView","remotePeerOutbox","remotePeerGet","remoteMaintenanceCandidateStatus","remoteTaskStateHistory","remotePrimaryQueueMove","remotePrimaryQueueEdit","remotePrimaryQueueDelete","remotePrimaryQueueMutationReceipt"].includes(q.op))
+  if(Object.hasOwn(q,"expectedServer")&&!["remoteServerStatus","remotePrimaryCatalog","remotePrimaryView","remotePeerOutbox","remotePeerGet","remoteMaintenanceCandidateStatus","remoteTaskStateHistory","remotePrimaryQueueMove","remotePrimaryQueueEdit","remotePrimaryQueueDelete","remotePrimaryQueueMutationReceipt","remotePrimaryQueueConflictClose","remotePrimaryQueueConflictReceipt"].includes(q.op))
     throw Error("Expected Server pin is restricted to recovery reads");
   if(q.op?.startsWith("engine."))return require("./engine-manager.cjs").request(q,command);
   if(q.op==="remoteTaskStateHistory")return remoteTaskHistory(q);
+  if(["remotePrimaryQueueConflictClose","remotePrimaryQueueConflictReceipt"].includes(q.op))return remoteConflictClosure(q);
   if(["remotePrimaryQueueMove","remotePrimaryQueueEdit","remotePrimaryQueueDelete","remotePrimaryQueueMutationReceipt"].includes(q.op))return remoteQueueOrder(q);
   if(Object.hasOwn(maintenanceOps,q.op))return remoteMaintenanceOwner(q);
   if (["remoteServerStatus","remoteServerUpgradeStatus","remoteServerTrust","remoteServerInstall","remoteServerUpgrade","remoteServerPreviousEnable","remoteServerPreviousDisable"].includes(q.op))return setupServer(q);
@@ -503,9 +532,18 @@ function request(q) {
             if(!Object.hasOwn(view,"incomingQueue")||!validIncomingQueue(view.incomingQueue)||
                (view.kind==="task"?view.incomingQueue!==null:view.incomingQueue===null))
               throw Error("Remote primary incoming queue evidence mismatch");
-            if(!Number.isSafeInteger(view.queueRevision)||view.queueRevision<0||view.queueChanges!==true)
-              throw Error("Remote primary queue revision evidence mismatch");
-          }else {delete view.incomingQueue;delete view.queueRevision;delete view.queueChanges;} // old/unverified clients cannot infer capabilities.
+            if(!Number.isSafeInteger(view.queueRevision)||view.queueRevision<0||view.queueChanges!==true||
+              view.queueConflictClosure!==(view.kind!=="task")||!Array.isArray(view.queue)||
+              view.queue.some(r=>!Object.hasOwn(r,"providerConflict")||(r.providerConflict!==null&&
+                (r.state!=="unknown"||r.taskId!==r.providerConflict?.taskId||typeof r.taskId!=="string"||
+                 !Number.isSafeInteger(r.providerConflict?.terminalSeq)||r.providerConflict.terminalSeq<1||Object.keys(r.providerConflict).length!==2))))
+              throw Error("Remote primary queue revision or provider conflict evidence mismatch");
+            if(!Array.isArray(view.turns)||view.turns.some(t=>(Object.hasOwn(t,"providerConflictClosed")||Object.hasOwn(t,"originalResult"))&&
+              (t.state!=="failed"||t.providerConflictClosed!==true||t.originalResult!=="unknown")))
+              throw Error("Remote provider closure history evidence mismatch");
+          }else {delete view.incomingQueue;delete view.queueRevision;delete view.queueChanges;delete view.queueConflictClosure;
+            if(Array.isArray(view.queue))for(const row of view.queue)delete row.providerConflict;
+            if(Array.isArray(view.turns))for(const turn of view.turns){delete turn.providerConflictClosed;delete turn.originalResult;}} // old/unverified clients cannot infer capabilities.
         }
       }else if(verb==="task-create"){
         if(view?.primaryId!==q.primaryId||view.botId!==q.botId||view.nodeId!==binding.nodeId||

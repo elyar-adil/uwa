@@ -84,3 +84,46 @@ mutation. The combined SSH/Electron fixture retains the previous known
 failure evidence and verifies actual native owner confirmation while a
 signed read is held, exact mutation count and stale competing-owner
 rejection, alongside the provider conflict and drag controls.
+
+### Explicit remote owner closure of a terminated identity conflict
+
+Matching current Server owner channels alone expose a bounded conflict-close
+operation and separate receipt read. The candidate row must be the exact
+remote primary, Bot, node, canonical Git binding, queue revision, immutable
+queue ID/task ID and persisted terminal event sequence, with the provider
+conflict marker, original valid provider ID, unknown terminal callback, no
+live task credential/runner, and its conflict pause. Normal unknown/stale
+heartbeat, independent tasks, active execution and stale/wrong scope do not
+qualify. An explicit owner acknowledgement affirms they have independently
+checked external effects; Uwa does not certify or erase them. The original
+unknown terminal event, provider ID, admission key, body and task remain.
+The record closes as failed bookkeeping, with a separate owner reconciliation
+event and an authenticated fixed history label “original result unknown”.
+The queue remains paused; subsequent work requires another explicit Resume
+and starts a new provider context, not an implicit restoration or replay.
+
+The new close and receipt are exact signed CAS operations with bodyless
+persisted receipt. Wrong/stale owner requests fail closed, unknown transport
+retains the same intent, no replay or substitute key. The desktop waits for
+an in-flight read, rechecks the original scope/revision/pin and terminal
+evidence, shows an explicit owner confirmation with execution ID, preserves
+unconfirmed intent across renderer reload, and only enables Resume after
+same-key receipt confirmation. These are source-only matching runtime
+changes, not automatic remote runtime upgrade or physical process isolation.
+No paid provider or actual user host/account was used. The tests use a
+synthetic executor which honors the exact current owner message and visibly
+records provider session argv; history context must not be mistaken for a new
+command by the fixture.
+
+The administrative closure is also recognized by the existing application
+idle maintenance blocker only when all three exact durable records agree:
+bodyless closure receipt matching the same queue/task scope, original done
+unknown conflict event at its exact sequence, and a later owner
+reconciliation audit event. Missing receipt, missing original terminal or
+missing audit each retain the final-event blocker. This does not fabricate a
+second provider done event or treat a normal unknown as terminal. The
+history label uses a bounded primary-key lookup of already-paged tasks,
+not repeated scans of provider/tool payloads; only the closure transaction
+writes its fixed marker. A matching signed owner may subsequently perform
+ordinary explicit idle seal/read/release after all later work ends, with
+quiescenceVerified and upgradeSupported still false.
