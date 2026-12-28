@@ -163,11 +163,21 @@ cat > "$temp/bin/opencode" <<'NODE'
 #!/usr/bin/env node
 const fs=require("node:fs"),cp=require("node:child_process");
 const uwa=(...args)=>JSON.parse(cp.execFileSync("uwa",args,{encoding:"utf8"}));
+// Model-independent deterministic CLI must honor actual explicit --session
+// just as a continuation provider would. Different fixture markers are not
+// different conversations. Contradictory-ID behavior is exercised separately
+// by the actual server-ssh/provider continuity regressions.
+const resumeIndex=process.argv.indexOf("--session"),requested=resumeIndex<0?null:process.argv[resumeIndex+1];
+function session(fresh){
+  if(requested!==null&&!/^[\w-]{1,160}$/.test(requested))throw Error("Invalid fixture continuation ID");
+  const reported=requested||fresh;
+  fs.appendFileSync("provider-session-trace.jsonl",JSON.stringify({fixture:fresh,requested,reported})+"\n");return reported;
+}
 let prompt="";
 process.stdin.setEncoding("utf8").on("data",s=>prompt+=s).on("end",()=>{
   if(prompt.includes("MAINT_HOLD")){
     fs.writeFileSync("maintenance-hold","1");
-    console.log(JSON.stringify({type:"text",sessionID:"maintenance-hold",part:{text:"MAINT_HOLD"}}));
+    console.log(JSON.stringify({type:"text",sessionID:session("maintenance-hold"),part:{text:"MAINT_HOLD"}}));
     setTimeout(()=>{},30000);return;
   }
   const history=prompt.match(/HISTORY_(COMPLETE|CANCEL|RECOVER)/);
@@ -178,7 +188,7 @@ process.stdin.setEncoding("utf8").on("data",s=>prompt+=s).on("end",()=>{
       throw Error("actual Bot credential unexpectedly allowed owner history");
     const service=require(process.env.HOME+"/.uwa/remote-runtime/service.cjs").service;
     require("node:assert/strict").throws(()=>service("primary.taskStateHistory",{},{credential:process.env.UWA_BOT_TOKEN}),/Bot credential cannot perform owner operation/);
-    console.log(JSON.stringify({type:"text",sessionID:"history-"+name,part:{text:"HISTORY_REPLY_"+name}}));
+    console.log(JSON.stringify({type:"text",sessionID:session("history-"+name),part:{text:"HISTORY_REPLY_"+name}}));
     // Readiness means the actual credential checks completed, before the
     // disposable fixture advances the lease timestamp.
     fs.appendFileSync("history-starts",name+"\n");
@@ -195,17 +205,17 @@ process.stdin.setEncoding("utf8").on("data",s=>prompt+=s).on("end",()=>{
     require("node:assert/strict").throws(()=>service("primary.desktopView",{},{credential:process.env.UWA_BOT_TOKEN}),/Bot credential cannot perform owner operation/);
     for(let i=0;i<count;i++)rows.push(uwa("message","send",recipient,"--body","INCOMING_PRIVATE_"+name+"_"+i,"--key","incoming-"+name+"-"+i).id);
     fs.writeFileSync("incoming-sent-"+name+".json",JSON.stringify(rows));
-    console.log(JSON.stringify({type:"text",sessionID:"incoming-send-"+name,part:{text:"INCOMING_SENT_"+name}}));return;
+    console.log(JSON.stringify({type:"text",sessionID:session("incoming-send-"+name),part:{text:"INCOMING_SENT_"+name}}));return;
   }
   const incomingHold=prompt.match(/(?:^|\n)Current owner message:\nINCOMING_HOLD_(LOCAL|PEER)(?:\n|$)/);
   if(incomingHold){
     const name=incomingHold[1];fs.appendFileSync("incoming-hold-starts",name+"\n");
-    console.log(JSON.stringify({type:"text",sessionID:"incoming-hold-"+name,part:{text:"INCOMING_HOLD_READY_"+name}}));
+    console.log(JSON.stringify({type:"text",sessionID:session("incoming-hold-"+name),part:{text:"INCOMING_HOLD_READY_"+name}}));
     const timer=setInterval(()=>{if(fs.existsSync("incoming-release-"+name))clearInterval(timer);},100);
     return;
   }
   const fairOwner=prompt.match(/PEER_FAIR_OWNER_[ACD]/);
-  if(fairOwner){fs.appendFileSync("rank-peer-fair-order",fairOwner[0]+"\n");console.log(JSON.stringify({type:"text",sessionID:"scoped-receiver",part:{text:"REPLY_"+fairOwner[0]}}));return;}
+  if(fairOwner){fs.appendFileSync("rank-peer-fair-order",fairOwner[0]+"\n");console.log(JSON.stringify({type:"text",sessionID:session("scoped-receiver"),part:{text:"REPLY_"+fairOwner[0]}}));return;}
   const send=prompt.match(/SCOPED_SEND_([A-Z]+)/);
   if(send){
     const routes=uwa("peer","routes");
@@ -218,12 +228,12 @@ process.stdin.setEncoding("utf8").on("data",s=>prompt+=s).on("end",()=>{
     const msg=uwa("peer","send",routes[0].id,"--body",body,"--key",key);
     if(uwa("peer","send",routes[0].id,"--body",body,"--key",key).id!==msg.id)throw Error("duplicate");
     fs.writeFileSync("sent-"+send[1]+".json",JSON.stringify(msg));
-    console.log(JSON.stringify({type:"text",sessionID:"scoped-source",part:{text:"Tracked "+msg.id}}));
+    console.log(JSON.stringify({type:"text",sessionID:session("scoped-source"),part:{text:"Tracked "+msg.id}}));
   }else{
     const body=prompt.match(/SCOPED_PEER_BODY_[A-Z]+/)[0];
     fs.appendFileSync("received-order",body+"\n");
     if(body==="SCOPED_PEER_BODY_FIRST")fs.appendFileSync("rank-peer-fair-order",body+"\n");
-    console.log(JSON.stringify({type:"text",sessionID:"scoped-receiver",part:{text:"REPLY_"+body}}));
+    console.log(JSON.stringify({type:"text",sessionID:session("scoped-receiver"),part:{text:"REPLY_"+body}}));
   }
 });
 NODE

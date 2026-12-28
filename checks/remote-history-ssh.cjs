@@ -13,10 +13,33 @@ module.exports=async ({a,b,owner,wait,dir,aProof,bProof})=>{
     const task=await wait(async()=>{const v=await view(session);return v.turns.find(t=>t.body==="HISTORY_"+name)});
     return {enrolled,task};
   };
-  const p={id:a.primaryId},done=await run("COMPLETE",p);
+  const p={id:a.primaryId};
+  const historyState=path.join(dir,"a",".uwa","service","state.sqlite"),historyTrace=path.join(a.binding.root,"provider-session-trace.jsonl");
+  const readTask=(sessionId,taskId)=>{const db=new DatabaseSync(historyState,{readOnly:true});try{db.exec("PRAGMA busy_timeout=3000");return taskId?
+    db.prepare("SELECT state,providerSession,agent FROM tasks WHERE sessionId=? AND id=?").get(sessionId,taskId):
+    db.prepare("SELECT state,providerSession,agent FROM tasks WHERE sessionId=? ORDER BY rowid DESC LIMIT 1").get(sessionId);}finally{db.close()}};
+  const trace=fixture=>{const rows=fs.readFileSync(historyTrace,"utf8").trim().split("\n").map(JSON.parse).filter(r=>r.fixture===fixture);assert.equal(rows.length,1);return rows[0];};
+  const previous=readTask(p.id),expected=previous&&["completed","cancelled"].includes(previous.state)&&previous.agent==="opencode"&&
+    typeof previous.providerSession==="string"&&/^[\w-]{1,160}$/.test(previous.providerSession)?previous.providerSession:null;
+  const done=await run("COMPLETE",p);
   console.log("history fixture: complete admitted");
-  await wait(async()=> (await read(p,done.task.id)).currentState==="completed");
+  await wait(async()=>{
+    const observed=await read(p,done.task.id);
+    if(observed.currentState==="unknown"){
+      const db=new DatabaseSync(path.join(dir,"a",".uwa","service","state.sqlite"),{readOnly:true});
+      try{
+        db.exec("PRAGMA busy_timeout=3000");
+        const rows=db.prepare("SELECT origin,state,providerSession FROM tasks WHERE sessionId=? ORDER BY rowid DESC LIMIT 2").all(p.id);
+        const events=db.prepare("SELECT event FROM task_events WHERE taskId=? ORDER BY seq").all(done.task.id).map(r=>JSON.parse(r.event));
+        console.error("HISTORY_PROVIDER_ID_DIAGNOSTIC",JSON.stringify({rows,conflict:events.some(e=>e.providerSessionConflict),terminal:events.at(-1)?.state}));
+        throw Error("Fixture returned contradictory provider session; terminal unknown");
+      }finally{db.close();}
+    }
+    return observed.currentState==="completed";
+  });
   const completed=await read(p,done.task.id);
+  const completeTrace=trace("history-COMPLETE");assert.equal(completeTrace.requested,expected);assert.equal(completeTrace.reported,expected||"history-COMPLETE");
+  assert.equal(readTask(p.id,done.task.id).providerSession,completeTrace.reported);
   assert.deepEqual(completed.events.map(e=>e.state),["running","completed"]);
   assert(completed.completeHistory&&completed.available&&!completed.hasEarlier);
   assert(!JSON.stringify(completed).includes("HISTORY_REPLY"));
@@ -26,6 +49,8 @@ module.exports=async ({a,b,owner,wait,dir,aProof,bProof})=>{
   await call(a,"remotePrimaryStop",{primaryId:cancel.id,botId:a.botId,queueId:running.enrolled.id});
   await wait(async()=> (await read(cancel,running.task.id)).currentState==="cancelled");
   const cancelled=await read(cancel,running.task.id);
+  assert.deepEqual(trace("history-CANCEL"),{fixture:"history-CANCEL",requested:null,reported:"history-CANCEL"});
+  assert.equal(readTask(cancel.id,running.task.id).providerSession,"history-CANCEL");
   assert.deepEqual(cancelled.events.map(e=>e.state),["running","cancelling","cancelled"]);
   console.log("history fixture: cancellation observed");
   const recover=await start("RECOVER"),runUnknown=await run("RECOVER",recover),id=runUnknown.task.id;
@@ -50,6 +75,8 @@ module.exports=async ({a,b,owner,wait,dir,aProof,bProof})=>{
     try{await wait(async()=> (await read(recover,id)).currentState==="completed");}
     catch(e){throw Error("Released fixture provider did not complete: "+JSON.stringify(await read(recover,id)));}
     const latest=await read(recover,id);
+    assert.deepEqual(trace("history-RECOVER"),{fixture:"history-RECOVER",requested:null,reported:"history-RECOVER"});
+    assert.equal(readTask(recover.id,id).providerSession,"history-RECOVER");
     assert.equal(latest.events.length,20);assert(latest.hasEarlier);
     const older=await read(recover,id,{before:latest.nextBefore});
     const all=[...older.events,...latest.events];
