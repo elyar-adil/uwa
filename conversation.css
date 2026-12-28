@@ -117,7 +117,7 @@ dialog.harness-menu {padding: 8px; width: max-content; min-width: 245px}
 #records .activity-open svg {width: 13px; height: 13px; color: var(--sidebar-dim)}
 #records .activity-open small {font-size: 11px; line-height: 16px; color: var(--sidebar-dim)}
 #records .activity-open .activity-state {text-align: right}
-#records .activity-open .activity-workspace-name {text-align: left; unicode-bidi: plaintext; grid-column: 2/-1; font-size: 11px; color: var(--sidebar-dim)}
+#records .activity-open .activity-workspace-name {text-align: left; direction:rtl; unicode-bidi:isolate; grid-column: 2/-1; font-size: 11px; color: var(--sidebar-dim)}
 #records .activity-open .activity-preview {grid-column: 2/-1; font-size: 11.5px}
 #records .activity-thread[data-state=running] .activity-state {color: var(--sidebar-run)}
 #records .activity-thread[data-state=done] svg {color: var(--success)}

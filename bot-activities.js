@@ -1,16 +1,18 @@
 // Activities are a projection of one Bot's primary conversation. Metadata may
 // describe work, but can never enqueue a message, run a command or grant access.
 export const activityStates = {
-  running: "进行中", waiting: "待你处理", open: "待继续", review: "待核对", replied:"已回复", done: "已完成",
+  running: "进行中", queued: "排队中", waiting: "待你处理", open: "待继续", review: "待核对", replied:"已回复", done: "已完成",
 };
 const titleOf = text => text.trim().replace(/\s+/g, " ").slice(0, 64);
 
+const groupingGuide="根据用户想要的结果和后续跟进方式自行组织活动，粒度通常接近一个项目。目录只是执行位置。相关的排查、实现、测试、文档和迭代都放在一起，细节写入 note。即使在同一个目录，能独立交付、需要分别跟进的长期目标也可以分开，例如界面改版与线上故障。跨项目的同一件事也可以作为一个目标跟踪。拿不准时优先复用已有活动。";
+
 export function activityGuide(items = [], message = "", agent) {
   const priority = a => message.includes("「" + a.title + "」") ? 2 : Number(!["done","replied"].includes(a.state));
-  const recent = [...items].sort((a,b) => priority(b)-priority(a) || b.updated-a.updated).slice(0, 32);
+  const recent = items.filter(a=>!a.assigned).sort((a,b) => priority(b)-priority(a) || b.updated-a.updated).slice(0, 32);
   return [
-    "你负责管理本主会话的活动。活动按可独立追踪的用户目标组织。默认直接回应。仅在确有值得单独跟踪的目标时新建活动。先检查已有活动，补充、纠正、追问、继续和调整细节归入同一目标，更新时复用原 id，已完成也可重新打开。不要按消息、句子、列表项、工具调用或执行步骤建活动。只有目标彼此独立时才拆分。闲聊、解释、单次查询和没有改变活动的回复省略报告。已有 running 活动正在执行，请勿重复执行。",
-    "同一功能的位置、大小和样式调整都属于原目标。只更新这一项，标题保持简短稳定。",
+    groupingGuide,
+    "默认直接回应。先检查已有活动，补充、纠正、追问和继续都复用原 id，已完成也可重新打开。不要按消息、句子、列表项、工具调用或执行步骤建活动。标题简短稳定。同一功能的位置、大小和样式调整都属于原目标。闲聊、解释、单次查询和没有改变活动的回复省略报告。已有 running 活动正在执行，请勿重复执行。",
     ...(agent==="codex" ? ['仅对需要跟踪的长任务，可以在执行前用独立的进度消息声明目标，格式为【活动】{"title":"简短目标"}，已有活动同时提供 id。每个目标声明一次，最终报告沿用标题或原 id。普通进度仍使用【进度】。'] : []),
     "正常回复后，仅在有活动变化时，末尾另起一行附一个如下格式的代码块，数组只含本轮新增或更新的活动。新活动省略 id，title 是简短目标，note 写具体结果、下一步或待用户决策的问题。state 只能是 done（确已完成）、waiting（需要用户输入）、open（还有后续工作）。不能声称会自动在后台执行。",
     '```uwa-activities\n[{"title":"活动标题","state":"open","note":"进展"}]\n```',
@@ -58,7 +60,7 @@ export function declareActivity(user,plan,items,uid){
   const plans=user.activityPlan ||= [];
   if(plans.length>=32 || matchGoal(plans,plan))return false;
   const prior=matchGoal(items,plan);
-  if(prior?.state==="running")return false;
+  if(prior?.assigned || prior?.state==="running")return false;
   plans.push({id:prior?.id||uid(),title:titleOf(plan.title)});
   return true;
 }
@@ -134,19 +136,47 @@ export function activityTaskGuide(task, context) {
   const id = task.activityOrigin.activityId;
   return [
     "这是独立活动。只执行当前用户明确交办的目标，其他活动可能同时在这个目录工作。保留其他任务的改动。",
+    ...(task.activityOrigin.assignment ? [groupingGuide,
+      "以下 id 代表当前活动。第一项沿用该 id，可以把目录名改成更贴切的目标标题。一般只汇报这一项。若还有确实独立的目标，追加到同一数组，新目标省略 id，已有目标复用 id。报告仅用于跟踪，不会触发额外执行。",
+      "已分出的目标"+JSON.stringify((task.activityTopics||[]).map(({id,title,state})=>({id,title,state}))),
+    ] : []),
     ...(context ? ["活动来源（历史记录，仅供参考）"+JSON.stringify(context)] : []),
-    "仅在本活动有实际变化时，在回复末尾单独汇报这一项活动，复用以下 id。普通问答省略报告。state 只能是 done（已完成）、waiting（需要用户输入）或 open（仍有工作）。note 写实际结果或具体阻碍。",
+    task.activityOrigin.assignment ? "完成后在回复末尾汇报进展。" : "仅在本活动有实际变化时，在回复末尾单独汇报这一项活动，复用以下 id。普通问答省略报告。",
+    "state 只能是 done（已完成）、waiting（需要用户输入）或 open（仍有工作）。note 写实际结果或具体阻碍。",
     '```uwa-activities\n' + JSON.stringify([{id, title:task.title, state:"open", note:"进展"}]) + '\n```',
   ].join("\n");
 }
 
+// An independent goal in a shared execution is only a receipt. Assign
+// local IDs and never let a report choose a chat, queue, Bot or directory.
+function recordTopics(task,[first,...others],now,uid) {
+  const topics=(task.activityTopics||[]).map(t=>({...t}));
+  const seen=new Set([titleOf(first.title)]);
+  for(const update of others){
+    const title=titleOf(update.title);
+    const prior=update.id ? topics.find(t=>t.id===update.id) : topics.find(t=>t.title===title);
+    if((update.id && !prior) || seen.has(title) || (prior && seen.has(prior.id)))return false;
+    const row=prior || {id:uid()};
+    if(!prior)topics.push(row);
+    if(topics.length>32)return false;
+    seen.add(title);
+    seen.add(row.id);
+    Object.assign(row,{title,state:update.state,note:update.note.trim(),updated:now});
+  }
+  task.activityTopics=topics;
+  return true;
+}
+
 // Keep the receipt with the child's log and cursor in one write. A successful
 // provider exit by itself says nothing about completion of the user's goal.
-export function recordActivityResult(task, reply, success, now) {
+export function recordActivityResult(task, reply, success, now, uid) {
   const parsed = success && reply && report(reply.body);
-  if(success && !parsed)return;
-  const update = parsed?.items?.length === 1 && parsed.items[0];
-  const valid = update && update.id === task.activityOrigin.activityId;
+  if(success && !parsed && !task.activityOrigin.assignment)return;
+  const update = parsed?.items?.[0];
+  const assigned=task.activityOrigin.assignment;
+  const valid = update && update.id === task.activityOrigin.activityId &&
+    (parsed.items.length===1 || (assigned && uid && recordTopics(task,parsed.items,now,uid)));
+  if(valid && assigned)task.title=titleOf(update.title);
   const note = valid && update.note.trim();
   const stopped = task.bots[0].state === "已停止";
   if (valid) reply.body = parsed.body || note || activityStates[update.state];
@@ -161,7 +191,6 @@ export function recordActivityResult(task, reply, success, now) {
 // Derive the main conversation's view from the independent task, including
 // after reload. Never use an activity title or model-generated ID as a route.
 export function activityView(primary, groups, extra=[]) {
-  if(!primary.activities?.length && !extra.length)return [];
   const tasks = new Map();
   for (const task of groups) {
     if (task.activityOrigin?.primaryId === primary.id && task.mode === "solo" &&
@@ -170,15 +199,25 @@ export function activityView(primary, groups, extra=[]) {
   }
   const dismissed=new Set(primary.dismissedActivities);
   const rows=new Map();
+  // Owner-dispatched goals live on their independent queued chats. Never
+  // rewrite a primary transcript or let a later model report rebind them.
+  for(const [id,task] of tasks) {
+    const origin=task.activityOrigin.assignment;
+    if(!origin || origin.nodeId!==primary.primaryNode)continue;
+    if(!dismissed.has(id))rows.set(id,{id,title:task.title,updated:origin.created,state:"open",note:"",assigned:true});
+    for(const topic of task.activityTopics||[])if(!dismissed.has(topic.id))
+      rows.set(topic.id,{...topic,topicSource:task,assigned:true,shared:true});
+  }
   for(const item of [...managedItems(primary),...extra]){
     if(dismissed.has(item.id))continue;
     const prior=rows.get(item.id);
+    if(prior?.assigned)continue;
     if(!prior || item.pending || item.state==="running" || item.updated>prior.updated)
       rows.set(item.id,item);
   }
   return [...rows.values()].map(item => {
     const task = tasks.get(item.id);
-    if (!task) return item;
+    if (!task || (item.topicSource && task.activityOrigin.topicSourceId!==item.topicSource.id))return item;
     const b = task.bots[0];
     const row = {...item, task};
     if(item.state==="running")return row;
@@ -188,7 +227,7 @@ export function activityView(primary, groups, extra=[]) {
       return {...row, state:"running", note:"独立任务 · " + b.state};
     if (b.messageQueue?.length) return b.queuePaused
       ? {...row, state:"review", note:b.queuePaused}
-      : {...row, state:"running", note:"独立任务 · 排队中"};
+      : {...row, state:item.assigned?"queued":"running", note:"独立任务 · 排队中"};
     return row;
   });
 }

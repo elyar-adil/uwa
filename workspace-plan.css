@@ -1,0 +1,48 @@
+#compose #planActivities {color:var(--subtle);border-radius:50%;padding:7px}
+#compose #planActivities:hover {color:var(--link);background:var(--hover)}
+dialog.workspace-plan {
+  width:min(544px,calc(100vw - 24px));padding:20px;
+  background:var(--menu);box-shadow:var(--popup-shadow);
+}
+.workspace-plan h2 {margin:0 0 7px;font-size:18px}
+.workspace-plan p {margin:4px 0;font-size:13px;line-height:1.5;color:var(--muted);overflow-wrap:anywhere}
+.workspace-plan .plan-owner {color:var(--ink);font-weight:550}
+.workspace-plan .plan-rows {display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin:14px 0 6px;max-height:46vh;overflow:auto}
+.workspace-plan section {
+  position:static;display:grid;grid-template-columns:minmax(0,1fr);gap:6px;min-width:0;padding:10px 12px;
+  border:1px solid var(--edge);border-radius:12px;background:var(--base);
+}
+.workspace-plan section div,.workspace-plan .plan-actions {display:flex;align-items:center;gap:6px;font-size:12px}
+.workspace-plan section strong,.assignment-summary strong {font-size:13px;letter-spacing:0;font-weight:600}
+.workspace-plan section strong {min-width:0;overflow-wrap:anywhere}
+.workspace-plan section button {padding:4px;margin-left:auto}
+.workspace-plan textarea,.workspace-plan select {
+  font:inherit;font-size:13px;color:var(--ink);min-width:0;width:100%;line-height:1.55;
+  padding:6px 8px;border:1px solid var(--line);border-radius:7px;background:var(--menu);
+}
+.workspace-plan textarea {resize:vertical;min-height:52px}
+.workspace-plan select:focus-visible,.workspace-plan textarea:focus-visible {outline:2px solid var(--focus-ring);outline-offset:-2px}
+.workspace-plan section small {font:11px/1.45 ui-monospace,monospace;color:var(--muted);overflow-wrap:anywhere}
+.workspace-plan section small:empty {display:none}
+.workspace-plan .plan-feedback {color:var(--sidebar-review)}
+.workspace-plan .plan-add {color:var(--link);gap:5px;padding:6px}
+.workspace-plan .plan-actions {margin-top:12px;justify-content:flex-end;flex-wrap:wrap}
+.workspace-plan .plan-ordinary {margin-right:auto;color:var(--muted)}
+.workspace-plan .primary {padding:8px 14px}
+.workspace-plan button:disabled {opacity:.55;cursor:default}
+.assignment-summary {
+  position:static;display:block;margin:16px 0; padding:12px; border:1px solid var(--line); border-radius:14px;
+  background:var(--menu); font-size:13px; min-width:0; width:100%; flex:none;
+}
+.assignment-summary strong {display:block; padding:3px 8px 8px}
+.assignment-summary button {
+  width:100%; display:grid; grid-template-columns:minmax(0,1fr) auto; text-align:left;
+  gap:4px 12px; padding:10px 8px; color:var(--ink);
+}
+.assignment-summary button u {font-weight:550;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.assignment-summary button span {font-size:12px;color:var(--muted)}
+.assignment-summary button:is([data-state=done],[data-state=running]) span {color:var(--success)}
+.assignment-summary button:is([data-state=waiting],[data-state=review]) span {color:var(--sidebar-review)}
+.assignment-summary button small {
+  grid-column:1/-1; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; color:var(--muted); font-size:12px;
+}

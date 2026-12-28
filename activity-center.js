@@ -26,7 +26,7 @@ export function* activityRows(groups, { archived, busy, primaryTasks, serviceIte
   for (const group of groups) {
     if (!group.primary || archived(group)) continue;
     const service = serviceItems?.(group) || [];
-    if (!group.activities?.length && !service.length) continue;
+    if (!group.activities?.length && !service.length && !children.has(group.id)) continue;
     for (const item of activityView(group, children.get(group.id) || [],service)) {
       if(item.sourceTaskId)projected.add(item.sourceTaskId);
       if(item.pending)liveGoals.add(group);

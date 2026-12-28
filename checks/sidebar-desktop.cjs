@@ -17,6 +17,8 @@ app.commandLine.appendSwitch("disable-renderer-backgrounding");
 app.commandLine.appendSwitch("disable-features","CalculateNativeWinOcclusion");
 app.disableHardwareAcceleration();
 const repo = path.join(root, "atlas");
+const website = path.join(root, "website");
+fs.mkdirSync(website);
 fs.mkdirSync(repo);
 fs.mkdirSync(path.join(repo, "src"));
 fs.writeFileSync(path.join(repo, "src/cache.cjs"), "exports.read = (cache, key) => cache.get(key);\n");
@@ -32,6 +34,15 @@ const adapter = [
   "if(process.argv[2]==='models'){console.log('fixture/demo');process.exit(0)}",
   "if(process.argv.includes('--version')){console.log('fixture 1.0');process.exit(0)}",
   "let p='';process.stdin.setEncoding('utf8').on('data',s=>p+=s).on('end',()=>{",
+  "  if(p.includes('检查缓存逻辑')||p.includes('核对登录页布局')){",
+  "    const goal=p.includes('检查缓存逻辑')?'检查缓存逻辑':'核对登录页布局';",
+  "    if(p.includes('检查缓存逻辑')&&p.includes('核对登录页布局'))throw Error('crossed activity contexts');",
+  "    if(p.includes('补上缓存测试并更新文档')!==(goal==='检查缓存逻辑'))throw Error('project steps were separated');",
+  "    require('node:fs').writeFileSync('assignment.txt',goal,{flag:'wx'});",
+  "    const id=p.match(/\\x60{3}uwa-activities\\s+\\[\\{\"id\":\"([^\"]+)\"/)[1], fence=String.fromCharCode(96,96,96);",
+  "    const text='OK\\n'+fence+'uwa-activities\\n'+JSON.stringify([{id,title:goal,state:'done',note:goal==='检查缓存逻辑'?'已核对缓存逻辑，补充了测试和使用说明。':'已核对登录页在桌面和窄屏下的布局。'}])+'\\n'+fence;",
+  "    console.log(JSON.stringify({type:'text',part:{text}}));return;",
+  "  }",
   "  if(p.includes('继续运行完整验证')){console.log(JSON.stringify({type:'text',part:{text:'正在执行完整验证…'}}));setInterval(()=>{},1000);return}",
   "  const r=spawnSync(process.execPath,['--test'],{encoding:'utf8'});",
   "  const text=r.status===0?'## 缓存行为已验证\\n\\n示例项目的缓存读取路径保持简洁，两个边界用例均通过。\\n\\n- 命中：返回已保存的值。\\n- 未命中：返回 `undefined`，由调用者处理。\\n\\n**实际校验**\\n\\n```sh\\nnode --test\\n# 2 tests passed · exit 0\\n```\\n\\n当前为隔离的演示工程，使用确定性测试适配器。':'验证失败：'+r.stderr;",
@@ -289,6 +300,36 @@ app.on("browser-window-created", (_, w) => {
       // stopped without losing the visible pending messages.
       await js("document.querySelector('#stopDispatch').click()");
       await wait("document.querySelector('#stopDispatch').hidden");
+      dialog.showOpenDialog = async () => ({filePaths:[website],canceled:false});
+      await js("document.querySelector('#openLocal').click()");
+      await wait("document.querySelector('#projectName').textContent==='website'");
+      await selectThread("Luna","主会话");
+      await send("@atlas: 检查缓存逻辑\n@website: 核对登录页布局\n@atlas: 补上缓存测试并更新文档");
+      await wait("document.querySelectorAll('.workspace-plan[open] section').length===2");
+      assert(await js(`(()=>{
+        const [first,second]=document.querySelectorAll(".workspace-plan section");
+        const a=first.getBoundingClientRect(),b=second.getBoundingClientRect();
+        return a.bottom<=b.top && a.height>100 && a.width>200 &&
+          document.querySelector(".workspace-plan .primary").getBoundingClientRect().top>a.bottom;
+      })()`));
+      await frame();await new Promise(r=>setTimeout(r,180));
+      await screenshot("workspace-assignment");
+      assert(!fs.existsSync(path.join(repo,"assignment.txt"))&&!fs.existsSync(path.join(website,"assignment.txt")));
+      await js("document.querySelector('.workspace-plan .primary').click()");
+      await wait("document.querySelectorAll('.assignment-summary button[data-state=done]').length===2");
+      assert.equal(fs.readFileSync(path.join(repo,"assignment.txt"),"utf8"),"检查缓存逻辑");
+      assert.equal(fs.readFileSync(path.join(website,"assignment.txt"),"utf8"),"核对登录页布局");
+      assert.equal(await js("document.querySelector('#projectName').textContent"),"website");
+      assert(await js("document.querySelector('.assignment-summary').getBoundingClientRect().bottom<document.querySelector('#compose').getBoundingClientRect().top"));
+      await wait("document.querySelectorAll('.activity-thread').length===2");
+      assert.deepEqual(await js("[...document.querySelectorAll('.activity-workspace-name')].map(n=>n.textContent).sort()"),["atlas","website"]);
+      await screenshot("workspace-assignment-results");
+      await js("[...document.querySelectorAll('.assignment-summary button')].find(b=>b.querySelector('u').textContent==='检查缓存逻辑').click()");
+      await wait("document.querySelector('#projectName').textContent==='atlas' && !!document.querySelector('.activity-context')");
+      assert.equal(await js("document.querySelectorAll('.log .msg.user').length"),1);
+      await js("document.querySelector('.activity-context button').click()");
+      await wait("document.querySelector('#projectName').textContent==='website' && !!document.querySelector('.assignment-summary')");
+      console.log("PASS confirmed workspace activities executed in their own real directories with separate prompts");
       console.log("PASS actual Electron Bots/Groups cards, history, Bot name navigation, keyboard create, always-visible histories, context tabs, delete confirmation, running+three queued messages with composer geometry, light/dark/viewport and Mac CSS safe area");
       clearTimeout(timeout);cleanup();app.exit(0);
     } catch(e) {console.error(e);clearTimeout(timeout);cleanup();app.exit(1);}

@@ -46,6 +46,8 @@ import {primaryHistory} from "./primary-history.js";
 import {engineControls} from "./engine-ui.js";
 import {reportedFailure, failureHint} from "./engine-capabilities.js";
 import { workspaceKey as key, remoteLabel, revisionChanged } from "./workspace-identity.js";
+import { workspacePlan, checkAssignments, assignedActivity, projectActivities, continueActivity, saveAssignments } from "./workspace-activities.js";
+import { reviewWorkspacePlan } from "./workspace-plan-ui.js";
 import "./style.css";
 import "./desktop-shell.css";
 import "./conversation.css";
@@ -1505,11 +1507,16 @@ function checkpointStream(g) {
 window.addEventListener("pagehide", () => {
   for (const g of streamCheckpoints.keys()) saveGroup(g);
 });
+// A running project can finish while a follow-up is being committed.
+// Serialize its checkpoints after the batch, including on transaction abort.
+const assignmentWrites=new WeakMap();
 async function persistGroup(g, create = false) {
+  if(assignmentWrites.has(g))await assignmentWrites.get(g);
   if(!create && !groups.includes(g))throw Error("会话已删除");
   clearTimeout(streamCheckpoints.get(g));
   streamCheckpoints.delete(g);
   const database = await openDb();
+  if(assignmentWrites.has(g))await assignmentWrites.get(g);
   return new Promise((resolve,reject)=>{
     const tx=database.transaction("tasks","readwrite");
     tx.oncomplete=resolve;
@@ -2364,7 +2371,8 @@ async function ensurePrimaryGroup(p,profile) {
   const operation=(async()=>{
     const primary=await serviceRequest("primary.ensure",{botId:profile.id,root:p.root,checkTurns:true});
     let g=groups.find(x=>x.id===primary.id);
-    if(g && (!g.primary || g.profile?.id!==profile.id || g.primaryNode!==primary.nodeId))
+    if((primary.root!=null && primary.root!==p.root) || (primary.botId!=null && primary.botId!==profile.id) ||
+       (g && (!g.primary || g.profile?.id!==profile.id || g.primaryNode!==primary.nodeId || key(g.p)!==key(p))))
       throw Error("主会话身份不匹配");
     if(!g){
       g={id:primary.id,primary:true,primaryNode:primary.nodeId,mode:"solo",title:"主会话",profile:{...profile},
@@ -2429,11 +2437,13 @@ function refreshActivityBar(g) {
   if (selectedGroup !== g || !live(g)) return;
   const old = board.querySelector(".activity-bar");
   const focused = old && old===document.activeElement;
-  const next = activityBar(g);
+  const items=overviewActivities(g);
+  const next = activityBar(g,items);
   if (old && next) old.replaceWith(next);
   else if (old) old.remove();
   else if (next) board.prepend(next);
   if(focused)next?.focus({preventScroll:true});
+  refreshAssignmentSummary(g,items);
 }
 function localTurnIds(b) {
   const ids = new Set();
@@ -5002,7 +5012,7 @@ function run(g, b, message, taskType = "chat", room, resume = false, attachments
       : null,
     casual ? richGuide : null,
     g.primary ? activityGuide(visibleActivities(g), message, b.agent) : null,
-    g.activityOrigin ? activityTaskGuide(g,!b.session && activityContext(g)?.reference) : null,
+    g.activityOrigin ? activityTaskGuide(g,!b.session && !g.activityOrigin.assignment && activityContext(g)?.reference) : null,
     g.mode === "solo" && !g.p.target ? proposalGuide : null,
     g.mode === "solo" && !g.p.target ? questionGuide : null,
     g.mode === "solo" && !g.p.target && botId ? scheduleGuide() : null,
@@ -5111,7 +5121,7 @@ function run(g, b, message, taskType = "chat", room, resume = false, attachments
             finishActivities(g,user,answer,result==="success",uid,now(),serviceActivities(g));
             serviceActivityCache.delete(g);
           }
-          if (g.activityOrigin) recordActivityResult(g, answer, result === "success", now());
+          if (g.activityOrigin) recordActivityResult(g, answer, result === "success", now(), uid);
           if (answer && result === "success") {
             const schedule=botId && readSchedule(answer.body,()=>crypto.randomUUID());
             if (schedule) Object.assign(answer,schedule);
@@ -5565,7 +5575,7 @@ function renderWorkflow(g) {
   });
 }
 const expandedActivities=new Set(),openingActivities=new Set();
-const activityRank={running:0,waiting:1,review:2,open:3,replied:4,done:4};
+const activityRank={running:0,waiting:1,review:2,queued:3,open:4,replied:5,done:5};
 async function visitActivity(parent,workspace,id) {
   try {
     if (!projects.includes(workspace) || workspace.target || key(workspace)!==key(parent.p))
@@ -5597,7 +5607,7 @@ function activityThreads(host,contact,control,linked){
     const task=item.task;
     if(task)linked.add(task);
     const selected=!!task && task===selectedGroup && !active;
-    if(!expanded && index>=5 && !selected && !["running","waiting","review"].includes(item.state)){hidden++;continue;}
+    if(!expanded && index>=5 && !selected && !["running","waiting","review","queued"].includes(item.state)){hidden++;continue;}
     const line=row(section,"activity-thread");
     line.dataset.state=item.state;
     line.classList.toggle("selected-thread",selected);
@@ -5607,7 +5617,7 @@ function activityThreads(host,contact,control,linked){
     const member=task?.bots[0],token=member && runs.get(member.id);
     const queued=task && pendingMessages(task).length;
     const questions=member && unanswered(member).length;
-    const state=questions ? "待回答" : queued ? queued+" 排队" : activityStates[item.state];
+    const state=questions ? "待回答" : queued && item.state!=="review" ? queued+" 排队" : activityStates[item.state];
     const note=token ? executionIssue(token)||token.progress||token.lastTool||"" : item.note;
     button.setAttribute("aria-current",String(selected));
     button.setAttribute("aria-label",[item.title,state,workspace.root].join(" · "));
@@ -5617,14 +5627,16 @@ function activityThreads(host,contact,control,linked){
       const spinner=el("span",button);
       spinner.className="processing-spinner";
       spinner.setAttribute("aria-hidden","true");
-    }else button.append(icon({waiting:"circle-help",review:"circle-alert",open:"circle-dashed",
+    }else button.append(icon({queued:"clock",waiting:"circle-help",review:"circle-alert",open:"circle-dashed",
       replied:"messages-square",done:"circle-check"}[item.state]));
     el("u",button,item.title);
     small(button,!questions && !queued && item.state==="waiting"?"待处理":state).className="activity-state";
-    if(showWorkspace) {
-      const label = small(button,workspace.root);
+    const shortName=name(workspace);
+    const compact=item.assigned && !projectOrder.some(p=>p!==workspace && name(p)===shortName);
+    if(showWorkspace && (!compact || item.title!==shortName)) {
+      const label = small(button,compact?shortName:workspace.root);
       label.className="activity-workspace-name";
-      label.dir="rtl";
+      label.title=workspace.root;
     }
     if(note && item.state==="running")small(button,note).className="activity-preview";
     // Other workspaces provide navigation only. Mutations require opening them first.
@@ -5674,6 +5686,10 @@ async function openActivity(parent,id){
   openingActivities.add(task.id);
   try{
     if(groups.some(g=>g.id===task.id))throw Error("活动会话已存在，请重新打开项目");
+    if(item.topicSource){
+      task.activityOrigin.nodeId=parent.primaryNode;
+      task.activityOrigin.topicSourceId=item.topicSource.id;
+    }
     if(item.pending)await persistGroup(parent);
     const source=parent.bots[0];
     const turn=item.service && primaryViews.get(parent.id)?.turns.find(t=>t.id===item.sourceTaskId);
@@ -5702,7 +5718,13 @@ function activityContext(chat){
     g.bots[0].profileId===chat.bots[0].profileId && key(g.p)===key(chat.p) && !g.p.target);
   if(!parent)return;
   const id=origin.activityId,bot=parent.bots[0],run=runs.get(bot.id);
-  const item=visibleActivities(parent,[chat]).find(a=>a.id===id);
+  const item=visibleActivities(parent,origin.topicSourceId?groups:[chat]).find(a=>a.id===id);
+  if(item?.topicSource){
+    const topic=item.topicSource.activityTopics.find(t=>t.id===id);
+    return {parent,bot,item,title:item.title,goal:topic.title,result:topic.note,
+      reference:{goal:topic.title,summary:topic.note},assignment:item.topicSource.activityOrigin.assignment};
+  }
+  if(origin.assignment)return {parent,bot,item,title:chat.title,assignment:origin.assignment};
   const original=item?.pending ? item : item?.service ? serviceActivities(parent).find(a=>a.id===id) :
     parent.activities?.find(a=>a.id===id);
   const sourceId=original ? original.sourceTaskId : origin.sourceTaskId;
@@ -5731,6 +5753,18 @@ function activityContext(chat){
 
 function activitySource(context){
   const {parent,source,service,bot}=context;
+  if(context.assignment && context.assignment.sourceId!==parent.id){
+    const original=groups.find(g=>g.id===context.assignment.sourceId && g.primary &&
+      g.primaryNode===context.assignment.nodeId && g.profile?.id===parent.profile.id && !g.p.target);
+    const workspace=original && projects.find(p=>key(p)===key(original.p));
+    if(!workspace)return notice("原工作空间已移除，请重新打开");
+    return connect(workspace,{quickSwitch:true}).then(p=>{
+      if(!p || current!==p)return;
+      if(p!==workspace || key(p)!==key(original.p) || primaryRegistry.get(key(p)+":"+original.profile.id)!==original.id)
+        return notice("无法核对原主会话");
+      openChat(p,original,original.bots[0]);
+    }).catch(notice);
+  }
   if(service)return openServiceRecord({taskId:service.id,sessionId:parent.id,botId:parent.profile.id,root:parent.p.root,section:"user"});
   return showCommandResult(current,parent,bot,source);
 }
@@ -5749,6 +5783,7 @@ function activityHeading(context){
 }
 
 function renderActivityOrigin(log,chat,context){
+  if(chat.activityOrigin.assignment)return; // The target's own log already contains the goal.
   const {goal,result,execution,receipt,liveSource,bot,parent}=context;
   const goalBlock=el("div",log,goal);
   goalBlock.className="msg user activity-goal";
@@ -5780,15 +5815,97 @@ function syncActivityChat(parent){
   updateDispatch(chat);
 }
 function refreshActivityParent(task) {
-  if (selectedGroup?.id === task.activityOrigin.primaryId) refreshActivityBar(selectedGroup);
+  if(!selectedGroup?.primary)return;
+  const origin=task.activityOrigin;
+  const source=origin.topicSourceId ? groups.find(g=>g.id===origin.topicSourceId) : task;
+  if(selectedGroup.id===origin.primaryId || selectedGroup.id===source?.activityOrigin?.assignment?.sourceId)
+    refreshActivityBar(selectedGroup);
 }
 
-function activityBar(g) {
-  const b=g.bots[0],items=visibleActivities(g);
+// Cross-workspace results are for display only. The engine gets only
+// visibleActivities(g) for its own primary, never this combined list.
+function overviewActivities(g) {
+  const items=visibleActivities(g);
+  const elsewhere=new Map(), children=new Map();
+  for(const task of groups){
+    const origin=task.activityOrigin;
+    if(!origin || origin.primaryId===g.id || task.profile?.id!==g.profile.id)continue;
+    if(!children.has(origin.primaryId))children.set(origin.primaryId,[]);
+    children.get(origin.primaryId).push(task);
+    if(origin.assignment?.sourceId!==g.id || origin.assignment.nodeId!==g.primaryNode)continue;
+    if(!elsewhere.has(origin.primaryId))elsewhere.set(origin.primaryId,new Set());
+    elsewhere.get(origin.primaryId).add(task);
+  }
+  if(!elsewhere.size)return items;
+  const spaces=new Map(projectOrder.filter(w=>!w.target).map(w=>[key(w),w]));
+  for(const parent of groups){
+    if(!parent.primary || !elsewhere.has(parent.id) || parent.p.target ||
+       parent.primaryNode!==g.primaryNode || parent.profile?.id!==g.profile.id)continue;
+    const workspace=spaces.get(key(parent.p));
+    const registered=primaryRegistry.get(key(parent.p)+":"+g.profile.id);
+    if(!workspace || (registered && registered!==parent.id))continue;
+    const sources=elsewhere.get(parent.id);
+    for(const item of activityView(parent,children.get(parent.id)))
+      if(item.assigned && sources.has(item.topicSource||item.task))items.push({...item,parent,workspace});
+  }
+  return items;
+}
+
+function refreshAssignmentSummary(g,items) {
+  if(!live(g) || !g.primary)return;
+  const log=document.getElementById("log-"+g.bots[0].id);
+  if(!log)return;
+  let prior=log.querySelector(".assignment-summary");
+  const origin=item=>(item.topicSource||item.task).activityOrigin.assignment;
+  const entries=(items||overviewActivities(g)).filter(i=>i.assigned && origin(i).sourceId===g.id);
+  if(!entries.length){prior?.remove();return;}
+  const batch=entries.map(origin).reduce((a,b)=>a.created>=b.created?a:b);
+  if(prior && prior.dataset.batch!==batch.batch){prior.remove();prior=null;}
+  const rows=entries.filter(i=>origin(i).batch===batch.batch && (!i.topicSource || i.updated>=batch.created))
+    .sort((a,b)=>origin(a).index-origin(b).index);
+  if(!rows.length){prior?.remove();return;}
+  const card=prior || document.createElement("section");
+  card.className="assignment-summary";
+  card.dataset.batch=batch.batch;
+  if(!prior){
+    log.querySelector(".chat-intro")?.remove();
+    const next=[...log.children].find(child=>Number(child.dataset.messageTime)>batch.created);
+    log.insertBefore(card,next||null);
+    el("strong",card,"已分配的活动");
+    markReading(card,readingId("assignment",batch.batch));
+  }
+  const keep=new Set();
+  for(const item of rows) {
+    const {parent=g,workspace=current}=item;
+    const worker=item.task?.bots[0];
+    const note=runs.get(worker?.id)?.progress || item.note;
+    let button=[...card.querySelectorAll("button")].find(b=>b.dataset.task===item.id);
+    if(!button){
+      button=el("button",card);
+      button.dataset.task=item.id;
+      el("u",button,item.title);
+      el("span",button);
+      el("small",button);
+      button.onclick=()=>visitActivity(parent,workspace,item.id);
+    }
+    keep.add(button);
+    button.dataset.state=item.state;
+    button.querySelector("span").textContent=activityStates[item.state];
+    button.querySelector("u").textContent=item.title;
+    const goal=worker?.messageQueue?.at(-1)?.text || worker?.log.findLast(m=>m.kind==="user")?.body;
+    button.querySelector("small").textContent=[item.title!==name(workspace) && name(workspace),note || goal || workspace.root].filter(Boolean).join(" · ");
+    button.title=[workspace.root,goal,note].filter(Boolean).join("\n");
+  }
+  for(const b of card.querySelectorAll("button"))if(!keep.has(b))b.remove();
+}
+
+function activityBar(g,items=overviewActivities(g)) {
+  const b=g.bots[0];
   const run=runs.get(b.id);
   if(!items.length)return;
   const target=items.slice().sort((a,b)=>activityRank[a.state]-activityRank[b.state]||b.updated-a.updated)[0];
-  const bar=btn(board,"list-checks","活动",()=>openActivity(g,target.id));
+  const bar=btn(board,"list-checks","活动",()=>target.workspace
+    ? visitActivity(target.parent,target.workspace,target.id) : openActivity(g,target.id));
   bar.className="activity-bar";
   const count=state=>items.filter(item=>item.state===state).length;
   const running=count("running");
@@ -5811,11 +5928,13 @@ function activityBar(g) {
       ring.style.setProperty("--progress",100*count("done")/goals+"%");
       bar.firstElementChild.replaceWith(ring);
       small(bar,count("done")+"/"+goals+" 已完成");
-    } else if(!next)small(bar,count("replied")+" 已回复");
+    } else if(count("queued"))small(bar,count("queued")+" 排队中");
+    else if(!next)small(bar,count("replied")+" 已回复");
     caption=target.title;
   }
   if(caption){
-    bar.title="打开活动 · "+target.title;
+    if(target.workspace && target.title!==name(target.workspace))caption=name(target.workspace)+" · "+caption;
+    bar.title="打开活动 · "+target.title+" · "+(target.workspace||g.p).root;
     el("span",bar,caption.slice(0,240)).className="activity-current";
   }
   el("b",bar);
@@ -6056,6 +6175,7 @@ function renderLog(b, currentTurnOnly = false, initialWorkflowLane = false) {
     }
     const block = el("div", log);
     block.className = "msg " + m.kind;
+    if(g)block.dataset.messageTime=m.time;
     markReading(block,m.readingId || localReadingId(m));
     if (m.kind === "error") {
       block.classList.add("failed");
@@ -6102,6 +6222,7 @@ function renderLog(b, currentTurnOnly = false, initialWorkflowLane = false) {
     }
     if (m.attachments?.length || m.attachmentNotice) files.render(block,m,{...(g||selectedGroup)?.p,...b.work});
   }
+  if(g)refreshAssignmentSummary(g);
   if (busy(b))liveProgress(log,b,g||selectedGroup);
   if(expanded.size)for(const node of log.querySelectorAll("details[data-trail]"))
     if(expanded.has(node.dataset.trail))node.open=true;
@@ -6218,6 +6339,8 @@ function swap(g, b) {
 }
 function retry(g, b) {
   if(hasWorkflow(g) || (g.workflow && b.retry?.taskType!=="chat"))return;
+  if(g.activityOrigin?.assignment || g.activityOrigin?.nodeId)
+    return enqueueMessages(g,[b],b.retry?.message || g.title,null,null,{attachments:b.retry?.attachments}).catch(notice);
   if (!g.workflow && b.retry?.taskType === "plan"){
     g.workflow=createWorkflow(g);
     return advanceWorkflow(g);
@@ -6443,6 +6566,126 @@ function renderGroup(g, retained, workflowView) {
   $("#dispatch").lastChild.textContent = "发送";
   $("#dispatch").disabled = !!g.approval;
 }
+function canAssign(g) {
+  return !!(g?.primary && g.mode==="solo" && !g.p.target && !g.profile.remote &&
+    live(g) && primaryRegistry.get(key(g.p)+":"+g.profile.id)===g.id && !archived(g));
+}
+async function planActivities(g,raw,rows) {
+  if (!canAssign(g) || $(".workspace-plan[open]"))return;
+  if(files.busy())return;
+  if(files.list().length){
+    const attachments=files.list();
+    if(await confirmOwner("附件只能随原文发到当前主会话。确认发送？\n"+current.root) &&
+       canAssign(g) && !g.approval && brief.value===raw && !files.busy() &&
+       attachments.length===files.list().length && attachments.every((a,i)=>files.list()[i]===a))
+      await enqueueMessages(g,g.bots,raw.trim() || files.summary(),raw);
+    return;
+  }
+  hideSuggestions();
+  const project=current, context=brief.dataset.context, b=g.bots[0];
+  const settings=()=>JSON.stringify([b.agent,b.model,memberEffort(b)]);
+  const original=settings(), botId=g.profile.id;
+  const valid=()=>{
+    if(!canAssign(g) || current!==project || !groups.includes(g) || context!==brief.dataset.context ||
+       brief.value!==raw || files.busy() || files.list().length || settings()!==original ||
+       admissions.has(g.id) || g.approval || !current.agents.includes(b.agent))
+      throw Error("原会话、草稿或引擎已变化，请取消后重新分配");
+  };
+  const existing=projectActivities(g,groups);
+  const modelLabel=member=>[engines[member.agent],member.model,memberEffort(member) && effortLabel(memberEffort(member))].filter(Boolean).join(" · ");
+  const choices=new Map([...existing].map(([id,tasks])=>[id,tasks.map(task=>({
+    task,title:task.title,model:modelLabel(task.bots[0]),
+  }))]));
+  reviewWorkspacePlan({
+    rows,spaces:projectOrder,current,icon,existing:p=>choices.get(key(p))||[],
+    description:b.name+" · 新活动使用 "+modelLabel(b),
+    ordinary:raw.trim() ? async()=>{
+      valid();
+      if(!await enqueueMessages(g,[b],raw.trim(),raw))throw Error("原文未发送，请取消后检查草稿和发送队列");
+    }:null,
+    async send(rows) {
+      valid();
+      checkAssignments(rows,projects);
+      const targets=new Map(rows.map(({workspace})=>[workspace,key(workspace)]));
+      const destinations=new Map();
+      for (const [space,id] of targets) {
+        const info=await api({root:space.root},"info");
+        valid();
+        if(!projects.includes(space) || key(space)!==id || info.root!==space.root || info.target ||
+           rows.some(r=>r.workspace===space && !info.agents?.includes(r.previous?.bots[0].agent || b.agent)))throw Error("目录已变化或引擎不可用 · "+space.root);
+        const dest={...space,...info};
+        const parent=await ensurePrimaryGroup(dest,g.profile);
+        valid();
+        if(!parent || archived(parent) || key(parent.p)!==id || parent.primaryNode!==g.primaryNode)
+          throw Error("无法核对目标主会话 · "+space.root);
+        destinations.set(space,{parent,dest});
+      }
+      const database=await openDb();
+      valid();
+      checkAssignments(rows,projects);
+      const batch=uid(), time=now();
+      const active=projectActivities(g,groups), tasks=[],updates=[];
+      for(const [index,{workspace,text,previous,separate}] of rows.entries()){
+        const {parent,dest}=destinations.get(workspace);
+        const id=key(workspace);
+        if(!groups.includes(parent) || id!==targets.get(workspace) ||
+           primaryRegistry.get(id+":"+botId)!==parent.id)
+          throw Error("目标工作空间已变化，请取消后重新选择");
+        if(previous){
+          const choice=choices.get(id)?.find(c=>c.task===previous);
+          if(!choice || !active.get(id)?.includes(previous) || admissions.has(previous.id) ||
+             modelLabel(previous.bots[0])!==choice.model || choice.title!==previous.title)
+            throw Error("活动正在更新，请取消后重新选择");
+          updates.push(continueActivity(previous,parent,g,text,batch,uid,time,index));
+        }else tasks.push(assignedActivity(g,parent,dest,text,batch,uid,time,index,separate));
+      }
+      const saved=saveAssignments(database,tasks,updates);
+      let unlock;
+      const barrier=new Promise(resolve=>{unlock=resolve;});
+      for(const {task} of updates){
+        admissions.add(task.id);
+        assignmentWrites.set(task,barrier);
+      }
+      try {
+        await saved;
+        groups.unshift(...tasks);
+        for(const {task,entry,assignment,wasRunning} of updates){
+          const worker=task.bots[0];
+          worker.messageQueue.push(entry);
+          task.activityOrigin.assignment=assignment;
+          if(wasRunning && ["失败","已停止","状态未知"].includes(worker.state))
+            worker.queuePaused ||= "执行状态有变化，请核对后继续";
+        }
+      } finally {
+        for(const {task} of updates){
+          assignmentWrites.delete(task);
+          admissions.delete(task.id);
+        }
+        unlock();
+        for(const {task} of updates)scheduleQueues(task);
+      }
+      // Once committed, a view error must never re-enable this confirmation.
+      try {
+        for(const task of tasks)scheduleQueues(task);
+        clearDraft(raw,context);
+        if(current)records(current);
+        if(live(g)){
+          refreshActivityBar(g);
+          updateDispatch(g);
+          board.querySelector(".assignment-summary")?.scrollIntoView({block:"nearest"});
+        } else queueNotice("已加入 "+rows.length+" 项活动，可在 "+b.name+" 下查看");
+      } catch(error) {
+        console.error(error);
+        notice("活动已保存，请重新打开查看状态，勿重复发送");
+      }
+    },
+  });
+}
+$("#planActivities").onclick=()=>{
+  if(files.list().length)return notice("请先移除附件，再分配到其他工作空间");
+  if(!briefIME.active && canAssign(selectedGroup))
+    planActivities(selectedGroup,brief.value,workspacePlan(brief.value,projectOrder,current,true,mentionCandidates()));
+};
 async function dispatch() {
   if(slash.open)return;
   const raw=brief.value, text=raw.trim() || files.summary();
@@ -6452,6 +6695,11 @@ async function dispatch() {
   if(g && archived(g))return;
   if(g?.primary && primaryRegistry.get(key(g.p)+":"+g.profile.id)!==g.id)return notice("主会话身份已变化，请重新打开主会话");
   if(g?.approval || hasWorkflow(g) || (g && workflows.has(g.id)))return;
+  if(canAssign(g) && raw.trim()) {
+    const rows=workspacePlan(raw,projectOrder,current,false,mentionCandidates(),
+      projectActivities(g,groups).has(key(current)));
+    if(rows)return planActivities(g,raw,rows);
+  }
   // Leading indentation is significant for code blocks containing @names.
   if(g?.mode==="room")return sendRoom(g,raw.trimEnd() || text,raw);
   if(g) {
@@ -6776,7 +7024,7 @@ function scheduleQueues(g) {
 }
 function activityInProgress(g) {
   const origin=g?.activityOrigin;
-  if(!origin)return false;
+  if(!origin || origin.assignment || origin.topicSourceId)return false;
   if(runs.get(origin.primaryId)?.user?.activityPlan?.some(a=>a.id===origin.activityId))return true;
   const parent=groups.find(p=>p.id===origin.primaryId && p.primary);
   return !!parent && serviceActivities(parent).some(a=>a.id===origin.activityId && a.state==="running");
@@ -6857,6 +7105,16 @@ async function drainQueue(g,b) {
   draining.add(name);
   try{
     const conflict=await inboxConflict(g,recipients);
+    if((g.activityOrigin?.assignment || g.activityOrigin?.nodeId) && !conflict){
+      const origin=g.activityOrigin;
+      const verified=await serviceRequest("primary.verify",{
+        id:origin.primaryId,botId:g.profile.id,root:g.p.root
+      });
+      if(g.p.target || verified?.id!==origin.primaryId || verified.botId!==g.profile.id ||
+         verified.nodeId!==(origin.assignment?.nodeId||origin.nodeId) || verified.root!==g.p.root ||
+         !projects.some(p=>key(p)===key(g.p)) || archived(g))
+        throw Error("无法核对活动工作空间");
+    }
     if(!groups.includes(g)||items[0]!==entry||entry.state!=="pending"||selected!==entry.recipients||
       admissions.has(g.id)||editOwn(g,b,entry)||owner.queuePaused){
       draining.delete(name);scheduleQueues(g);return;
@@ -6869,7 +7127,7 @@ async function drainQueue(g,b) {
       return;
     }
   }catch(e){
-    owner.queuePaused="无法确认 Bot 运行状态，请重试";
+    owner.queuePaused=(g.activityOrigin?.assignment||g.activityOrigin?.nodeId)?"无法核对活动目录、身份或运行状态，请检查后继续":"无法确认 Bot 运行状态，请重试";
     draining.delete(name);refresh(g);return;
   }
   const available=room ? roomMembers(g) : null;
@@ -7116,6 +7374,8 @@ function updateDispatch(group) {
     (!group&&mode.value!=="solo"&&!roster.length) ||
     (!group&&mode.value==="solo"&&$("#soloEngine")&&!current?.agents.includes($("#soloEngine").value)));
   send.disabled=blocked;
+  $("#planActivities").hidden=!canAssign(group);
+  $("#planActivities").disabled=blocked;
   // Keep native click behavior for programmatic text changes from mention/
   // review actions; empty ordinary chat is visually inactive and a no-op.
   send.setAttribute("aria-disabled",String(blocked || slash.open || !(brief.value.trim() || files.list().length)));
