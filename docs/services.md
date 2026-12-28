@@ -70,4 +70,6 @@ if (first.hasEarlier) {
 }
 ```
 
+正常的 `uwa service stop` 在确认停止前，使已申请启动但尚未取得后台锁的旧启动请求失效；即使对应进程稍后才真正启动，也不能在原后台退出后重新占有锁。后续新的 `uwa service start` 或明确的用户任务仍可以正常启动后台。空闲版本切换仍按既有安全条件协调，不因此中断已接受的任务。请保留私有服务目录中的启动代次记录（`daemon-launch.epoch`），不要手动删除或修改。此改动不改变远端认证协议，但改变运行时文件内容；远端仍需要精确匹配客户端和 Server，不自动升级既有远端。
+
 可运行 `node --test checks/daemon-recovery.test.cjs checks/daemon-upgrade.test.cjs` 复测故障恢复、空闲升级、并发启动、关闭收尾、计划守候与大列表分页。测试使用临时数据库和模拟引擎，不需要模型账户。

@@ -2,7 +2,7 @@ const net = require("node:net");
 const fs = require("node:fs");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
-const { service, serviceDir, allowDaemonRefresh } = require("./service.cjs");
+const { service, serviceDir, daemonLaunchGeneration, allowDaemonRefresh } = require("./service.cjs");
 const { setTimeout: wait } = require("node:timers/promises");
 function metadata(dir, name) {
   const file = path.join(dir, name);
@@ -156,7 +156,8 @@ async function ensure() {
 }
 async function ensureAt(dir,localOwner) {
   service("bot.list");
-  const env = { ...process.env, UWA_STATE_DIR: dir, ELECTRON_RUN_AS_NODE: "1" };
+  const launchGeneration = daemonLaunchGeneration();
+  const env = { ...process.env, UWA_STATE_DIR: dir, ELECTRON_RUN_AS_NODE: "1", UWA_DAEMON_LAUNCH_GENERATION: launchGeneration };
   delete env.UWA_BOT_TOKEN;
   const expected = require("./remote-daemon.cjs").runtimeFingerprint();
   const check = live => {

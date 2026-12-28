@@ -2706,8 +2706,62 @@ function trackedRun(q, emit, runner) {
 }
 // Serialize daemon lock recovery across starters using the same BEGIN
 // IMMEDIATE as service admission. Never hold this transaction during I/O to a peer.
-function withDaemonStartup(fn) {
-  return withDb(() => fn());
+// Capture a private startup fence before an independent client begins its
+// readiness check. An accepted explicit Stop invalidates every older launch,
+// including a process that was spawned but has not acquired the owner lock.
+// Keep this file outside SQLite's durable application records, so the exact
+// remote maintenance database snapshot and the authentication protocol do not change.
+const daemonLaunchFile = () => path.join(serviceDir(), "daemon-launch.epoch");
+function readDaemonLaunchGeneration() {
+  const file = daemonLaunchFile();
+  try {
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile() || stat.size !== 64 || (process.platform !== "win32" &&
+        (stat.uid !== process.getuid() || stat.mode & 0o077))) throw Error("Invalid daemon launch epoch");
+    const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
+    try {
+      const opened = fs.fstatSync(fd);
+      if (!opened.isFile() || opened.dev !== stat.dev || opened.ino !== stat.ino || opened.size !== 64 ||
+          (process.platform !== "win32" && (opened.uid !== process.getuid() || opened.mode & 0o077)))
+        throw Error("Daemon launch epoch changed during read");
+      const generation = fs.readFileSync(fd, "utf8");
+      if (!/^[a-f0-9]{64}$/.test(generation)) throw Error("Invalid daemon launch epoch");
+      return generation;
+    } finally { fs.closeSync(fd); }
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
+}
+function replaceDaemonLaunchGeneration() {
+  const file = daemonLaunchFile(), tmp = file + "." + process.pid + "." + randomBytes(8).toString("hex");
+  const generation = randomBytes(32).toString("hex");
+  const fd = fs.openSync(tmp, "wx", 0o600);
+  try {
+    try { fs.writeFileSync(fd, generation); } finally { fs.closeSync(fd); }
+    fs.renameSync(tmp, file);
+    return generation;
+  } finally {
+    try { fs.unlinkSync(tmp); } catch {}
+  }
+}
+function daemonLaunchGeneration() {
+  return withDb(() => readDaemonLaunchGeneration() || replaceDaemonLaunchGeneration());
+}
+function invalidateDaemonLaunches() {
+  return withDb(() => {
+    // Never silently repair a malformed/redirected private epoch.
+    if (!readDaemonLaunchGeneration()) throw Error("Daemon launch epoch missing");
+    replaceDaemonLaunchGeneration();
+  });
+}
+function withDaemonStartup(generation, fn) {
+  return withDb(() => {
+    if (typeof generation !== "string" || !/^[a-f0-9]{64}$/.test(generation) ||
+        generation !== readDaemonLaunchGeneration())
+      throw Error("Daemon launch superseded by Stop; start again explicitly");
+    return fn();
+  });
 }
 // Only an ordinary local desktop installation can replace its own idle
 // executor. A pinned SSH runtime has a separate maintenance protocol.
@@ -2746,4 +2800,4 @@ function nextDaemonWork(checkPeer = true) {
     return {work, peerDue};
   });
 }
-module.exports = { service, trackedRun, waitEvent, serviceDir, withDaemonStartup, allowDaemonRefresh, nextDaemonWork };
+module.exports = { service, trackedRun, waitEvent, serviceDir, daemonLaunchGeneration, invalidateDaemonLaunches, withDaemonStartup, allowDaemonRefresh, nextDaemonWork };

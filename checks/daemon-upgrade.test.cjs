@@ -125,6 +125,111 @@ test("separate CLI processes update an actual idle executor and converge on a si
   }
 });
 
+test("delayed competing startup cannot resurrect an explicitly stopped executor", {timeout:30000},async t=>{
+  const f=fixture(t),repo=path.resolve(__dirname,"..");
+  const epoch=path.join(f.dir,"daemon-launch.epoch"),release=path.join(f.temp,"allow-late");
+  const attempted=path.join(f.temp,"late-attempted"),exited=path.join(f.temp,"late-exit");
+  const run=async code=>JSON.parse((await promisify(execFile)(process.execPath,["-e",code],
+    {cwd:repo,windowsHide:true,timeout:19000})).stdout);
+  async function observe(fn,why,limit=6000) {
+    const end=Date.now()+limit;
+    do {const result=await fn();if(result)return result;await wait(25);}
+    while(Date.now()<end);
+    throw Error(why);
+  }
+  const initial=await run(String.raw`
+    const cp=require("node:child_process"), spawn=cp.spawn;
+    cp.spawn=(binary,args,opts)=>spawn(binary,
+      ["-e","require('./remote-daemon.cjs').runtimeFingerprint=()=>'7'.repeat(64);require('./daemon.cjs')"],opts);
+    require("./remote-daemon.cjs").runtimeFingerprint=()=>"7".repeat(64);
+    require("./daemon-client.cjs").ensure().then(s=>console.log(JSON.stringify(s)));
+  `);
+  assert.equal(initial.runtime,old);
+  const originalEpoch=fs.existsSync(epoch)?fs.readFileSync(epoch,"utf8"):null;
+  const lateScript=`
+    const fs=require("node:fs");
+    process.on("exit",code=>fs.writeFileSync(${JSON.stringify(exited)},String(code)));
+    const timer=setInterval(()=>{
+      if(!fs.existsSync(${JSON.stringify(release)}))return;
+      clearInterval(timer);fs.writeFileSync(${JSON.stringify(attempted)},"1");require("./daemon.cjs");
+    },20);
+  `;
+  const contender=(name,late)=>run(`
+    const fs=require("node:fs"),path=require("node:path"),cp=require("node:child_process"),spawn=cp.spawn;
+    const folder=${JSON.stringify(f.temp)};
+    cp.spawn=(binary,args,opts)=>{
+      fs.writeFileSync(path.join(folder,${JSON.stringify(name)}),"ready");
+      const end=Date.now()+5000;
+      while(!["A","B"].every(label=>fs.existsSync(path.join(folder,label)))) {
+        if(Date.now()>end)throw Error("Actual independent startup barrier timed out");
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,10);
+      }
+      return spawn(binary,${late ? JSON.stringify(["-e",lateScript]) : "args"},opts);
+    };
+    require("./daemon-client.cjs").ensure().then(s=>console.log(JSON.stringify(s)));
+  `);
+  try {
+    const [a,b]=await Promise.all([contender("A",false),contender("B",true)]);
+    assert.equal(a.pid,b.pid);assert.notEqual(a.pid,initial.pid);assert.equal(a.runtime,runtimeFingerprint());
+    assert.equal(fs.existsSync(attempted),false,"Delayed child must still be waiting after both readiness calls resolved");
+    if(originalEpoch!==null)assert.equal(fs.readFileSync(epoch,"utf8"),originalEpoch,"Internal idle refresh must not cancel replacement readiness");
+    await assert.rejects(client.request("stop",{runtime:old}),/runtime version mismatch/);
+    if(originalEpoch!==null)assert.equal(fs.readFileSync(epoch,"utf8"),originalEpoch,"Rejected Stop must not cancel any launch");
+    assert((await client.request("stop",{runtime:a.runtime})).stopped);
+    await observe(()=>!fs.existsSync(f.lock)&&!fs.existsSync(f.descriptor),"Owner lock/descriptor did not retire");
+    const stoppedEpoch=fs.existsSync(epoch)?fs.readFileSync(epoch,"utf8"):null;
+    fs.writeFileSync(release,"go");
+    await observe(()=>fs.existsSync(attempted),"Delayed contender never attempted its actual daemon launch");
+    const outcome=await observe(async()=>{
+      if(fs.existsSync(exited))return {exit:Number(fs.readFileSync(exited,"utf8"))};
+      const status=await client.request("status").catch(()=>null);
+      if(status)return {unexpectedPid:status.pid};
+    },"Delayed contender neither exited nor became observable");
+    assert.deepEqual(outcome,{exit:1},"A pre-Stop delayed executable must fail closed before claiming the free lock");
+    assert.match(stoppedEpoch,/^[a-f0-9]{64}$/);assert.notEqual(stoppedEpoch,originalEpoch);
+    assert.ok(!fs.existsSync(f.lock)&&!fs.existsSync(f.descriptor));
+    await assert.rejects(client.request("status"),/ENOENT/);
+    const fresh=await client.ensure();
+    assert.notEqual(fresh.pid,a.pid);assert.equal(fresh.runtime,a.runtime);
+    assert.equal((await client.request("status")).pid,fresh.pid);
+    assert.equal(JSON.parse(fs.readFileSync(f.lock)).pid,fresh.pid);
+    assert.equal(fs.readFileSync(epoch,"utf8"),stoppedEpoch);
+    assert.deepEqual(service("task.list"),[]);
+  } finally {
+    // Always release only the fixture's delayed process. If the baseline bug
+    // starts it, stop its independently observed idle executor, not any PID.
+    if(fs.existsSync(path.join(f.temp,"B"))&&!fs.existsSync(exited)) {
+      fs.writeFileSync(release,"go");
+      await observe(async()=>{
+        if(fs.existsSync(exited))return true;
+        const status=await client.request("status").catch(()=>null);
+        if(status?.active===0)await client.request("stop",{runtime:status.runtime}).catch(()=>{});
+        return false;
+      },"Disposable delayed daemon did not retire").catch(()=>{});
+    }
+  }
+});
+
+test("daemon startup epoch fails closed on malformed or redirected private metadata",async t=>{
+  const f=fixture(t),epoch=path.join(f.dir,"daemon-launch.epoch");
+  const sentinel=path.join(f.temp,"unrelated");fs.writeFileSync(sentinel,"preserve",{mode:0o600});
+  if(process.platform!=="win32") {
+    fs.symlinkSync(sentinel,epoch);
+    await assert.rejects(client.ensure(),/Invalid daemon launch epoch/);
+    assert.equal(fs.readFileSync(sentinel,"utf8"),"preserve");assert(fs.lstatSync(epoch).isSymbolicLink());
+    fs.unlinkSync(epoch);
+    fs.writeFileSync(epoch,"b".repeat(64),{mode:0o644});
+    fs.chmodSync(epoch,0o644);
+    await assert.rejects(client.ensure(),/Invalid daemon launch epoch/);
+    fs.unlinkSync(epoch);
+  }
+  fs.writeFileSync(epoch,"malformed",{mode:0o600});
+  await assert.rejects(client.ensure(),/Invalid daemon launch epoch/);
+  assert.equal(fs.readFileSync(epoch,"utf8"),"malformed");
+  assert.ok(!fs.existsSync(f.lock)&&!fs.existsSync(f.descriptor));
+  assert.deepEqual(service("task.list"),[]);
+});
+
 test("a racing task vetoes refresh and the attempted message is never sent",async t=>{
   const f=fixture(t);
   const {calls}=await legacy(t,f,({method})=>method==="status"?{value:idle}:{error:"Daemon has active tasks"});

@@ -3,12 +3,15 @@ const net = require("node:net");
 const fs = require("node:fs");
 const path = require("node:path");
 const { randomBytes, timingSafeEqual } = require("node:crypto");
-const { service, trackedRun, serviceDir, withDaemonStartup, allowDaemonRefresh, nextDaemonWork } = require("./service.cjs");
+const { service, trackedRun, serviceDir, withDaemonStartup, invalidateDaemonLaunches, allowDaemonRefresh, nextDaemonWork } = require("./service.cjs");
 const { runBot } = require("./bots.cjs");
 const dir = serviceDir(),
   descriptor = path.join(dir, "daemon.json"),
   lock = path.join(dir, "daemon.lock");
 const token = randomBytes(32).toString("hex");
+const launchGeneration = process.env.UWA_DAEMON_LAUNCH_GENERATION;
+delete process.env.UWA_DAEMON_LAUNCH_GENERATION;
+let launchesInvalidated = false;
 // Fingerprint the actual running code at boot, not the files found by a later client.
 const runtime = require("./remote-daemon.cjs").runtimeFingerprint();
 const handles = new Map();
@@ -120,6 +123,14 @@ function action(method, data) {
       throw Error("Daemon is saving pending task results. Retry stop after persistence completes.");
     if (handles.size || workerJobs.size)
       throw Error("Daemon has active tasks; stop those explicitly first");
+    // A successful ordinary Stop cancels older readiness attempts before
+    // the acknowledgement and before the owner lock can disappear. Internal
+    // idle runtime refresh must still let the already-authorized replacement
+    // clients converge, and rejected Stops must not alter the fence.
+    if (!data?.refresh && !launchesInvalidated) {
+      invalidateDaemonLaunches();
+      launchesInvalidated = true;
+    }
     stopping = true;
     clearInterval(inboxTimer);
     return { stopped: true };
@@ -260,7 +271,7 @@ async function publishDescriptor(port) {
 }
 async function main() {
   service("bot.list"); // Creates/validates the private state directory.
-  withDaemonStartup(claimLock);
+  withDaemonStartup(launchGeneration, claimLock);
   const server = net.createServer((socket) => {
     let buffer = "";
     socket.setEncoding("utf8");

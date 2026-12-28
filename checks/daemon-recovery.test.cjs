@@ -73,6 +73,7 @@ test("daemon leaves live owners and inconsistent lock metadata untouched", t => 
     const { lock, descriptor, owner, info } = seed(state, pid, 1, mismatch);
     const attempt = spawnSync(process.execPath, [require.resolve("../daemon.cjs")], {
       encoding: "utf8", windowsHide: true, timeout: 7000,
+      env:{...process.env,UWA_DAEMON_LAUNCH_GENERATION:require("../service.cjs").daemonLaunchGeneration()},
     });
     assert.equal(attempt.status, 1);
     assert.match(attempt.stderr, /EEXIST/);
@@ -196,7 +197,8 @@ test("permanently blocked daemon publication releases its own lock without delet
       return rename(from, to);
     };
     require("./daemon.cjs");
-  `], { cwd: path.join(__dirname, ".."), windowsHide: true, encoding: "utf8", timeout: 7000 });
+  `], { cwd: path.join(__dirname, ".."), windowsHide: true, encoding: "utf8", timeout: 7000,
+    env:{...process.env,UWA_DAEMON_LAUNCH_GENERATION:require("../service.cjs").daemonLaunchGeneration()} });
   assert.equal(attempt.status, 1, attempt.stderr);
   assert.match(attempt.stderr, /fixture busy/);
   assert.equal(fs.existsSync(lock), false);
