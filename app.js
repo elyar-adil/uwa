@@ -1,4 +1,5 @@
 import { confirmOwner } from "./confirm-owner.js";
+import { remoteQueueMovable, remoteQueueDrop } from "./remote-queue-drag.js";
 import { prepareServerOnConnect, inspectServerOnConnect, matchingOldClient, openMatchingOldClient, serverInstallInFlight } from "./ssh-connect.js";
 import { openOfficial } from "./update-ui.js";
 import "./ssh-connect.css";
@@ -2963,14 +2964,28 @@ function openRemotePrimary(p,bot,sessionId=bot.primaryId){
   input.value=persisted.draft||"";
   const guard=imeGuard(input);
   let generation=0,disposed=false,verified=false,sending=false,queueView=null,refreshing=false;
-  let pinnedProof=null,recovery=null,historyDialog=null,incomingOpen=false;
+  let pinnedProof=null,recovery=null,historyDialog=null,incomingOpen=false,remoteDrag=null,remoteDragTimer=null;
   const closeHistory=()=>{if(historyDialog?.open)historyDialog.close();};
-  const clearRemoteData=()=>{closeHistory();verified=false;log.replaceChildren();queuePane.replaceChildren();queuePane.hidden=true;incomingPane.replaceChildren();incomingPane.hidden=true;queueView=null;};
+  const clearRemoteData=()=>{endRemoteDrag();closeHistory();verified=false;log.replaceChildren();queuePane.replaceChildren();queuePane.hidden=true;incomingPane.replaceChildren();incomingPane.hidden=true;queueView=null;};
   function save(next){
     try{localStorage.setItem(draftKey,JSON.stringify(next));persisted=next;storageOk=true;t.dirty=false;return true;}
     catch(error){storageOk=false;t.dirty=true;notice("无法保存远端草稿/请求，未进行新的发送");return false;}
   }
   const pinnedReadReady=()=>!pinnedProof||sameServerProof(currentServerProof(remoteServers.get(serverEndpointKey(t.p))),pinnedProof);
+  const dragType="application/x-uwa-remote-queue";
+  const dragAllowed=()=>!disposed&&active===t&&verified&&!!pinnedProof&&pinnedReadReady()&&storageOk&&!sending&&!refreshing&&!guard.active&&
+    remoteCatalogKey(t.p)===t.remoteIdentity&&!t.p.serverSetupPending&&!serverSealed(t.p)&&!queueView?.admissionSealed&&
+    !persisted.intent&&!persisted.withdraw&&!persisted.order;
+  function endRemoteDrag(){
+    remoteDrag=null;clearTimeout(remoteDragTimer);remoteDragTimer=null;
+    for(const line of queuePane.querySelectorAll(".remote-queue-dragging,.remote-drop-before,.remote-drop-after"))
+      line.classList.remove("remote-queue-dragging","remote-drop-before","remote-drop-after");
+  }
+  function currentRemoteDrop(drag,entry,position){
+    if(!drag||!dragAllowed()||drag.view!==queueView||drag.scope!==t.remoteIdentity||
+      drag.revision!==queueView.queueRevision||!sameServerProof(drag.proof,pinnedProof))return null;
+    return remoteQueueDrop(queueView,drag.sourceId,entry.id,position);
+  }
   function controls(){
     const currentBinding=remoteCatalogKey(t.p)===t.remoteIdentity&&pinnedReadReady()&&(!t.p.serverSetupPending||remoteServers.get(serverEndpointKey(t.p))?.state==="ready");
     const sealed=serverSealed(t.p)||queueView?.admissionSealed===true;
@@ -2979,6 +2994,7 @@ function openRemotePrimary(p,bot,sessionId=bot.primaryId){
     retryOrder.hidden=!persisted.order;
     retryOrder.disabled=!verified||!currentBinding||sending||refreshing||!storageOk||!pinnedProof||
       !sameServerProof(pinnedProof,persisted.order?.proof)||!Number.isSafeInteger(queueView?.queueRevision);
+    if(remoteDrag&&!dragAllowed())endRemoteDrag();
     for(const button of queuePane.querySelectorAll("[data-remote-order]"))
       button.disabled=button.dataset.unavailable==="true"||sealed||!verified||!currentBinding||sending||refreshing||!storageOk||
         !!persisted.intent||!!persisted.withdraw||!!persisted.order||!pinnedProof;
@@ -3063,9 +3079,12 @@ function openRemotePrimary(p,bot,sessionId=bot.primaryId){
     }
     finally{sending=false;if(!disposed){controls();paint();}}
   }
-  async function queueOrder(entry,anchor,position,reconcile=false,change=null){
+  async function queueOrder(entry,anchor,position,reconcile=false,change=null,drag=null){
     if(!verified||!pinnedReadReady()||!pinnedProof||!storageOk||sending||refreshing||guard.active||
       remoteCatalogKey(t.p)!==t.remoteIdentity||t.p.serverSetupPending||!Number.isSafeInteger(queueView?.queueRevision)){if(change)throw Error("队列暂不可操作，请稍后重试。");return;}
+    // A drop is a request against the captured authoritative revision, not
+    // an instruction to recalculate order against a newer polled snapshot.
+    if(drag&&!currentRemoteDrop(drag,anchor,position))return;
     const snapshot=t.remoteSnapshot,scope=t.remoteIdentity,proof={...pinnedProof};
     const valid=()=>!disposed&&remoteCatalogKey(t.p)===scope&&t.remoteIdentity===scope&&
       sameServerProof(currentServerProof(remoteServers.get(serverEndpointKey(t.p))),proof);
@@ -3200,7 +3219,7 @@ function openRemotePrimary(p,bot,sessionId=bot.primaryId){
   }
   function renderQueue(view){
     renderIncomingQueue(view);
-    queueView=view;queuePane.replaceChildren();
+    endRemoteDrag();queueView=view;queuePane.replaceChildren();
     const items=Array.isArray(view.queue)?view.queue:[];
     queuePane.hidden=!items.length&&!view.queuePaused;
     if(queuePane.hidden)return;
@@ -3221,6 +3240,39 @@ function openRemotePrimary(p,bot,sessionId=bot.primaryId){
       const text=el("span",line,entry.body);text.title=entry.body;
       small(line,remoteStatus(entry.state));el("b",line);
       if(canOrder&&eligible(entry)){
+        if(remoteQueueMovable(view,entry.id)){
+          const grip=btn(line,"grip-vertical","",()=>{});line.prepend(grip);
+          grip.classList.add("remote-queue-grip");grip.dataset.remoteOrder="move";grip.draggable=true;
+          grip.setAttribute("aria-label","拖动排序，Alt+上/下键移动");grip.setAttribute("aria-keyshortcuts","Alt+ArrowUp Alt+ArrowDown");grip.title="拖动排序 · Alt+↑ / ↓";
+          const capture=()=>({view,scope:t.remoteIdentity,revision:view.queueRevision,sourceId:entry.id,proof:{...pinnedProof}});
+          grip.onkeydown=e=>{
+            if(!e.altKey||!["ArrowUp","ArrowDown"].includes(e.key))return;
+            e.preventDefault();const drag=capture(),anchor=items[i+(e.key==="ArrowUp"?-1:1)],position=e.key==="ArrowUp"?"before":"after";
+            if(anchor&&currentRemoteDrop(drag,anchor,position))void queueOrder(entry,anchor,position,false,null,drag);
+          };
+          grip.ondragstart=e=>{
+            if(!e.isTrusted||!e.dataTransfer||grip.disabled||!dragAllowed()||view!==queueView){e.preventDefault();return;}
+            endRemoteDrag();remoteDrag={...capture(),token:crypto.randomUUID()};
+            e.dataTransfer.effectAllowed="move";e.dataTransfer.setData(dragType,remoteDrag.token);
+            line.classList.add("remote-queue-dragging");
+            // Pause only the short quiet poll, never authoritative validation.
+            // An abandoned drag must not leave the remote pane stale.
+            remoteDragTimer=setTimeout(endRemoteDrag,6000);
+          };
+          grip.ondragend=endRemoteDrag;
+          const position=e=>e.clientY<line.getBoundingClientRect().top+line.getBoundingClientRect().height/2?"before":"after";
+          line.ondragover=e=>{
+            const where=position(e);if(!e.isTrusted||!e.dataTransfer?.types.includes(dragType)||!currentRemoteDrop(remoteDrag,entry,where))return;
+            e.preventDefault();e.dataTransfer.dropEffect="move";
+            line.classList.toggle("remote-drop-before",where==="before");line.classList.toggle("remote-drop-after",where==="after");
+          };
+          line.ondragleave=e=>{if(!line.contains(e.relatedTarget))line.classList.remove("remote-drop-before","remote-drop-after");};
+          line.ondrop=e=>{
+            const where=position(e),drag=remoteDrag,plan=currentRemoteDrop(drag,entry,where);
+            if(!e.isTrusted||!drag||e.dataTransfer?.getData(dragType)!==drag.token||!plan){endRemoteDrag();return;}
+            e.preventDefault();endRemoteDrag();void queueOrder(plan.entry,plan.anchor,where,false,null,drag);
+          };
+        }
         let first=i;while(first>0&&eligible(items[first-1]))first--;
         const move=(glyph,label,action,anchor,position)=>{
           const b=btn(line,glyph,action==="next"?"下一条":label,()=>void queueOrder(entry,anchor,position));
@@ -3241,12 +3293,13 @@ function openRemotePrimary(p,bot,sessionId=bot.primaryId){
     }
   }
   const poll=setInterval(()=>{
-    if(!disposed&&active===t&&!refreshing&&!sending&&(verified||(recovery&&recovery.nextAt!==null&&recovery.nextAt<=now())))void t.refresh(true);
+    if(!disposed&&active===t&&!refreshing&&!sending&&!remoteDrag&&(verified||(recovery&&recovery.nextAt!==null&&recovery.nextAt<=now())))void t.refresh(true);
   },2500);
-  t.dispose=()=>{closeHistory();disposed=true;generation++;recovery=null;clearInterval(poll);};
+  t.dispose=()=>{endRemoteDrag();closeHistory();disposed=true;generation++;recovery=null;clearInterval(poll);};
   t.invalidate=()=>{generation++;pinnedProof=null;recovery=null;clearRemoteData();controls();};
   t.refresh=async(quiet=false)=>{
     if(refreshing)return;
+    endRemoteDrag();
     const token=++generation,snapshot=t.remoteSnapshot;
     if(remoteCatalogKey(t.p)!==t.remoteIdentity){
       recovery=null;clearRemoteData();

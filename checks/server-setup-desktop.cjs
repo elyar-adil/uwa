@@ -89,6 +89,83 @@ app.on("browser-window-created",(_,w)=>{
       await rankSend("GUI_RANK_A");await rankOrder(["GUI_RANK_A"]);
       await rankSend("GUI_RANK_B");await rankOrder(["GUI_RANK_A","GUI_RANK_B"]);
       await rankSend("GUI_RANK_C");await rankOrder(["GUI_RANK_A","GUI_RANK_B","GUI_RANK_C"]);
+      // Actual native Electron drag. The renderer captures a verified revision;
+      // another signed owner can change it while the mouse is held.
+      const cdp=c.debugger;cdp.attach("1.3");
+      await js(`(()=>{window.__remoteDrags=[];for(const type of ["dragstart","drop"])document.addEventListener(type,e=>window.__remoteDrags.push({type,trusted:e.isTrusted}),true)})()`);
+      const rankId=marker=>js(`${rankRows}.find(r=>r.querySelector('span').innerText===${literal(marker)}).dataset.queueId`);
+      const sel=(id,handle=false)=>`${pane} .remote-queue-row[data-queue-id="${id}"]${handle?" [data-remote-order=move]":""}`;
+      const bounds=selector=>js(`(()=>{const e=document.querySelector(${literal(selector)});e.scrollIntoView({block:'nearest',inline:'nearest'});const r=e.getBoundingClientRect();return {left:r.left,top:r.top,width:r.width,height:r.height,x:r.left+r.width/2,y:r.top+r.height/2}})()`);
+      async function beginDrag(source,anchor){
+        const selector=sel(source,true);await wait(`!!document.querySelector(${literal(selector)})&&!document.querySelector(${literal(selector)}).disabled`);
+        w.focus();c.focus();await js(`document.querySelector(${literal(selector)}).focus()`);
+        await bounds(sel(anchor));const a=await bounds(selector);
+        await cdp.sendCommand('Input.setInterceptDrags',{enabled:true});
+        const intercepted=new Promise((resolve,reject)=>{const timer=setTimeout(()=>{cdp.removeListener('message',on);reject(Error('native remote drag not intercepted'))},5000);function on(_,method,p){if(method==='Input.dragIntercepted'){clearTimeout(timer);cdp.removeListener('message',on);resolve(p.data)}}cdp.on('message',on)});
+        await cdp.sendCommand('Input.dispatchMouseEvent',{type:'mousePressed',x:a.x,y:a.y,button:'left',buttons:1,clickCount:1});
+        await cdp.sendCommand('Input.dispatchMouseEvent',{type:'mouseMoved',x:a.x+12,y:a.y+12,button:'left',buttons:1});
+        const data=await intercepted;await wait(`!!document.querySelector('${pane} .remote-queue-dragging')`);return data;
+      }
+      async function dropDrag(data,anchor,where){
+        const b=await bounds(sel(anchor)),x=b.left+Math.max(30,b.width*.45),y=b.top+Math.max(3,b.height*(where==='before'?.2:.8));
+        await cdp.sendCommand('Input.dispatchDragEvent',{type:'dragEnter',x,y,data});
+        await cdp.sendCommand('Input.dispatchDragEvent',{type:'dragOver',x,y,data});
+        await cdp.sendCommand('Input.dispatchDragEvent',{type:'drop',x,y,data});
+        await cdp.sendCommand('Input.dispatchMouseEvent',{type:'mouseReleased',x,y,button:'left',buttons:0,clickCount:1});
+        await cdp.sendCommand('Input.setInterceptDrags',{enabled:false});
+      }
+      const [rankA,rankB,rankC]=await Promise.all(["GUI_RANK_A","GUI_RANK_B","GUI_RANK_C"].map(rankId));
+      const rankState=()=>{const db=new DatabaseSync(path.join(f.dir,"home",".uwa","service","state.sqlite"),{readOnly:true});try{db.exec("PRAGMA busy_timeout=3000");return db.prepare("SELECT requestKey,receipt FROM primary_queue_mutations WHERE sessionId=? ORDER BY rowid").all(f.primaryId);}finally{db.close();}};
+      // Drop BEFORE and AFTER through the actual mouse. No local queue
+      // reconstruction: the authoritative signed mutation receipt is durable.
+      await dropDrag(await beginDrag(rankC,rankA),rankA,"before");await rankOrder(["GUI_RANK_C","GUI_RANK_A","GUI_RANK_B"]);
+      await dropDrag(await beginDrag(rankC,rankB),rankB,"after");await rankOrder(["GUI_RANK_A","GUI_RANK_B","GUI_RANK_C"]);
+      const twoMoves=rankState().length;assert.equal(twoMoves,2);
+      // Explicit refresh cancels the original gesture and a later native drop
+      // must not submit any mutation from the replaced render snapshot.
+      const stale=await beginDrag(rankC,rankA);
+      await js(`document.querySelector('${pane} .remote-primary-view-heading button').click()`);
+      await wait(`!document.querySelector('${pane} .remote-queue-dragging')`);
+      await wait(`!document.querySelector(${literal(sel(rankC,true))}).disabled`);
+      await dropDrag(stale,rankA,"before");await rankOrder(["GUI_RANK_A","GUI_RANK_B","GUI_RANK_C"]);assert.equal(rankState().length,twoMoves);
+      // A separate actual authenticated owner connection wins the CAS while
+      // the drag is held. The drop must use its captured stale revision.
+      const race=await beginDrag(rankC,rankA),requester=channel.createRequester(29),pin=service("server.lookup",endpoint),scope={binding:f.binding,id:f.primaryId,botId:f.botId};
+      const prior=await requester.request(pin,"primary.desktopView",scope);
+      const won=await requester.request(pin,"primary.queueMove",{...scope,key:"ssh-order:gui-drag-race",queueId:rankB,anchorId:rankA,expectedRevision:prior.queueRevision,position:"before"});
+      assert.equal(won.resultRevision,prior.queueRevision+1);
+      await rankOrder(["GUI_RANK_A","GUI_RANK_B","GUI_RANK_C"]); // no optimistic changes
+      await dropDrag(race,rankA,"before");await rankOrder(["GUI_RANK_B","GUI_RANK_A","GUI_RANK_C"]);
+      assert.equal(rankState().length,twoMoves+1,"stale native drop must not create a durable mutation");
+      assert(!await js(`Object.keys(localStorage).filter(k=>k.startsWith('uwa.remote.primary:')).some(k=>JSON.parse(localStorage[k]).order)`));
+      await rankClick("GUI_RANK_B","down");await rankOrder(["GUI_RANK_A","GUI_RANK_B","GUI_RANK_C"]);
+      // The actual remote move is accepted but its encrypted ACK is lost.
+      // The UI retains exactly one mutation intent and reconciles by its key.
+      const lost=await beginDrag(rankC,rankA),beforeLost=rankState().length;
+      channel.closeAll();process.env.UWA_CHANNEL_CASE="gui-drag-lost";fs.writeFileSync(path.join(f.dir,"channel-drop-gui-drag-lost"),"drop");
+      await dropDrag(lost,rankA,"before");await wait(`document.querySelector('${pane} .remote-primary-composer > small').innerText.includes('队列操作未确认')`);
+      const intent=await js(`Object.keys(localStorage).filter(k=>k.startsWith('uwa.remote.primary:')).map(k=>JSON.parse(localStorage[k]).order).find(Boolean)`);
+      assert.equal(intent.queueId,rankC);assert.equal(intent.anchorId,rankA);assert.equal(intent.position,"before");
+      await wait(`${rankRows}.every(r=>r.querySelector('[data-remote-order=move]').disabled)`);
+      // The composer locks as soon as the durable local intent is prepared;
+      // wait independently for the actual encrypted response drop and commit.
+      const ackDeadline=Date.now()+15000;
+      while(!rankState().some(r=>r.requestKey===intent.requestKey)||!events().some(e=>e.scenario==="gui-drag-lost"&&e.type==="drop")){
+        if(Date.now()>ackDeadline)throw Error("Expected durable remote drag receipt and actual encrypted ACK drop");
+        await new Promise(r=>setTimeout(r,50));
+      }
+      assert.equal(rankState().length,beforeLost+1);assert.equal(rankState().filter(r=>r.requestKey===intent.requestKey).length,1);
+      assert.equal(events().filter(e=>e.scenario==="gui-drag-lost"&&e.type==="drop").length,1);
+      process.env.UWA_CHANNEL_CASE="gui-drag-receipt";
+      await wait(`[...document.querySelectorAll('${pane} .remote-primary-actions button')].some(b=>b.innerText.includes('核对队列')&&!b.disabled)`);
+      await js(`[...document.querySelectorAll('${pane} .remote-primary-actions button')].find(b=>b.innerText.includes('核对队列')).click()`);
+      await rankOrder(["GUI_RANK_C","GUI_RANK_A","GUI_RANK_B"]);
+      await wait(`!Object.keys(localStorage).filter(k=>k.startsWith('uwa.remote.primary:')).some(k=>JSON.parse(localStorage[k]).order)`);
+      assert.equal(rankState().length,beforeLost+1,"receipt lookup must never resend the drag mutation");
+      await dropDrag(await beginDrag(rankC,rankB),rankB,"after");await rankOrder(["GUI_RANK_A","GUI_RANK_B","GUI_RANK_C"]);
+      const trusted=await js("window.__remoteDrags");assert(trusted.filter(e=>e.type==='dragstart'&&e.trusted).length>=5,JSON.stringify(trusted));assert(trusted.filter(e=>e.type==='drop'&&e.trusted).length>=4,JSON.stringify(trusted));
+      cdp.detach();process.env.UWA_CHANNEL_CASE="gui-rank";
+      console.log("PASS actual trusted remote native drag before/after, refresh cancellation, competing signed owner stale CAS rejection, lost ACK exact receipt with no duplicate mutation");
       await rankClick("GUI_RANK_B","up");await rankOrder(["GUI_RANK_B","GUI_RANK_A","GUI_RANK_C"]);
       await rankClick("GUI_RANK_B","down");await rankOrder(["GUI_RANK_A","GUI_RANK_B","GUI_RANK_C"]);
       await rankClick("GUI_RANK_C","next");await rankOrder(["GUI_RANK_C","GUI_RANK_A","GUI_RANK_B"]);
