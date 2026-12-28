@@ -250,11 +250,12 @@ function newHost() {
   paint();
 }
 $("#ssh").onclick = () => sshList();
-$("#projectSwitcherManage").onclick = () => {
-  const menu = $("#project-menu");
-  menu.open = true;
-  menu.querySelector("summary")?.focus();
-};
+$("#project-menu").addEventListener("keydown", e => {
+  if (e.key === "Escape") {
+    $("#project-menu").open = false;
+    $("#project-menu summary").focus();
+  }
+});
 async function pick() {
   const root = await window.uwa.pick();
   if (root) await connect({ root });
@@ -510,25 +511,34 @@ async function connect(config,options={}) {
 }
 
 function sidebar() {
-  renderProjectSwitcher();
   const list = $("#projects");
   if (!current) $("#openTabs").replaceChildren();
   list.replaceChildren();
+  const mod = window.uwa.mac ? "Meta" : "Control";
+  list.setAttribute("aria-keyshortcuts", mod+"+Shift+ArrowLeft "+mod+"+Shift+ArrowRight");
   $("#defaultWorkspace").hidden = projects.some((p) => p.defaultWorkspace);
-  for (let p of projects) {
-    let b = btn(list, p.target ? "monitor" : "folder", name(p), () =>
-      connect(p,p.target?{interactive:true,autoServer:!p.sshCompatibility}:{}),
-    );
-    if (!p.defaultWorkspace) {
-      b.title = remoteLabel(p) + " · " + p.root;
-      small(b.querySelector("u"), b.title).className = "directoryLabel";
-    }
-    if (p === current) b.className = "selected";
-    el("b", b);
-    let remove = el("small", b, "×");
-    remove.title = "移除项目";
-    remove.onclick = (e) => {
-      e.stopPropagation();
+  $("#project-menu summary").title = "切换工作空间 · " + projectSwitchHint();
+  for (const p of projectOrder) {
+    const line = row(list,"workspace-row");
+    const b = btn(line, p.target ? "monitor" : "folder", name(p), () => {
+      if (p === current && !pendingProject) {
+        // Explicitly reopening a workspace can confirm a changed Git baseline.
+        return connect(p,p.target?{interactive:true,autoServer:!p.sshCompatibility}:{}).catch(notice);
+      }
+      return switchProject(p);
+    });
+    projectButtons.set(p,b);
+    b.className = "workspace-open" + (p === current ? " selected" : "");
+    b.setAttribute("aria-current",String(p === current));
+    if (p === pendingProject) b.setAttribute("aria-busy","true");
+    b.title = remoteLabel(p) + " · " + p.root;
+    if (!p.defaultWorkspace) small(b.querySelector("u"), b.title).className = "directoryLabel";
+    const status = el("button",line);
+    status.className = "project-activity";
+    status.setAttribute("aria-haspopup","dialog");
+    status.onclick = () => openActivityCenter(p);
+    updateProjectBadge(p,status);
+    const remove = btn(line,"x","",() => {
       if (p === pendingProject) return notice("正在切换到此项目，请稍后再移除");
       if (tasks.some((t) => t.p === p))
         return notice("请先关闭此项目下的会话和文件");
@@ -537,7 +547,11 @@ function sidebar() {
       projectOrder = projectOrder.filter(x => x !== p);
       localStorage.projects = JSON.stringify(projects);
       sidebar();
-    };
+      if(current) records(current);
+    });
+    remove.className = "workspace-remove";
+    remove.title = "移除工作空间 · " + name(p);
+    remove.setAttribute("aria-label",remove.title);
   }
   if (current) drawTabs(current);
   paint();
@@ -550,60 +564,16 @@ function updateProjectBadge(p, badge) {
   if (!counts) return;
   const states = [["attention","待处理"], ["running","进行中"], ["queued","排队中"]];
   const visible = states.filter(([state]) => counts[state]);
-  const [state, label] = visible[0];
-  const text = counts[state] + " " + label;
+  const [state] = visible[0];
+  const text = counts[state] > 99 ? "99+" : String(counts[state]);
   if (badge.textContent !== text) badge.textContent = text;
   badge.dataset.state = state;
   const summary = visible.map(([id,title]) => counts[id] + " 项" + title).join("，");
   badge.title = [name(p), remoteLabel(p), p.root, summary].join(" · ");
-  badge.setAttribute("aria-label", "查看项目活动 · " + badge.title);
-}
-function renderProjectSwitcher() {
-  const list = $("#projectSwitcherList");
-  const nav = $("#projectSwitcher");
-  nav.hidden = !projects.length;
-  const mod = window.uwa.mac ? "Meta" : "Control";
-  nav.setAttribute("aria-keyshortcuts", mod+"+Shift+ArrowLeft "+mod+"+Shift+ArrowRight");
-  const previous = list.querySelector(".active");
-  $("#projectSwitcherCount").textContent = projects.length;
-  for (const [i,p] of projectOrder.entries()) {
-    let button = projectButtons.get(p);
-    if (!button) {
-      const line = document.createElement("div");
-      line.className = "project-switcher-row";
-      button = el("button", line);
-      button.type = "button";
-      button.className = "project-switcher-item";
-      button.append(icon(p.target ? "monitor" : "folder"));
-      const copy = el("span", button);
-      copy.className = "project-switcher-copy";
-      el("strong", copy);
-      el("small", copy).className = "project-switcher-path";
-      button.onclick = () => switchProject(p);
-      const badge = el("button", line);
-      badge.className = "project-activity";
-      badge.setAttribute("aria-haspopup", "dialog");
-      badge.onclick = () => openActivityCenter(p);
-      updateProjectBadge(p, badge);
-      projectButtons.set(p, button);
-    }
-    const line = button.parentElement;
-    if (list.children[i] !== line) list.insertBefore(line, list.children[i] || null);
-    button.classList.toggle("active", p === current);
-    button.setAttribute("aria-current", p === current ? "true" : "false");
-    button.title = remoteLabel(p) + " · " + p.root + (projects.length > 1 ? "\n" + projectSwitchHint() : "");
-    button.querySelector("strong").textContent = name(p);
-    button.querySelector("small").textContent = p.target ? remoteLabel(p) + " · " + p.root : p.root;
-  }
-  while (list.children.length > projectOrder.length) list.lastElementChild.remove();
-  const selected = projectButtons.get(current);
-  if (selected && previous !== selected) {
-    if (list.contains(document.activeElement)) selected.focus({preventScroll:true});
-    selected.scrollIntoView({block:"nearest"});
-  }
+  badge.setAttribute("aria-label", "查看工作空间活动 · " + badge.title);
 }
 function projectSwitchHint() {
-  return window.uwa.mac ? "⌘ ⇧ ← / → 切换项目" : "Ctrl + Shift + ← / → 切换项目";
+  return window.uwa.mac ? "⌘ ⇧ ← / → 切换工作空间" : "Ctrl + Shift + ← / → 切换工作空间";
 }
 function switchProject(p, keyboard = false) {
   if (!projects.includes(p) || pendingProject === p) return;
@@ -695,7 +665,8 @@ $("#createBot").onclick = async () => {
   const defaultName = () =>
     names[index % 9] + (index >= 9 ? Math.floor(index / 9) + 1 : "");
   while (list.some((b) => b.name === defaultName())) index++;
-  let avatar = index % 9;
+  const usedAvatars = new Set(list.map(b=>b.avatar));
+  let avatar = Array.from({length:9},(_,i)=>(index+i)%9).find(i=>!usedAvatars.has(i)) ?? index%9;
   modal(
     "新建 Bot",
     [
@@ -3462,6 +3433,22 @@ function openRemotePrimary(p,bot,sessionId=bot.primaryId){
   controls();records(p);paint();void t.refresh();
 }
 const sidebarDepth=new Map();
+function groupPortrait(tile, members) {
+  if (!members.length) return tile.append(icon("users"));
+  const visible = members.length > 4 ? 3 : members.length;
+  tile.classList.add("member-portraits");
+  tile.dataset.size = Math.min(members.length, 4);
+  tile.title = members.map(member=>member.name).join("、");
+  tile.removeAttribute("aria-hidden");
+  tile.setAttribute("role","img");
+  tile.setAttribute("aria-label","群成员 · "+tile.title);
+  for (const member of members.slice(0,visible)) badge(tile,member);
+  if (members.length > visible) {
+    const extra = members.length - visible;
+    el("span",tile,extra>99?"99+":"+"+extra);
+  }
+}
+
 function records(p) {
   const box = $("#records");
   const scrollTop = box.scrollTop;
@@ -3487,11 +3474,17 @@ function records(p) {
   }
 
   let attention = 0;
+  const cardStates = new Map();
   // Count the same activities the user can open. No background project connections.
   projectActivity = new Map();
   for (const {category,group} of centerRows()) {
     if (category === "attention") attention++;
     else if (category !== "running" && category !== "queued") continue;
+    const owner = group.mode==="solo" ? group.profile?.id : group.teamId || group.id;
+    if (owner && (!group.p.target || key(group.p)===key(p))) {
+      if (!cardStates.has(owner)) cardStates.set(owner,{attention:0,running:0,queued:0});
+      cardStates.get(owner)[category]++;
+    }
     const id = key(group.p);
     if (!projectActivity.has(id)) projectActivity.set(id, {attention:0, running:0, queued:0});
     projectActivity.get(id)[category]++;
@@ -3501,21 +3494,23 @@ function records(p) {
     if (button) updateProjectBadge(project, button.nextElementSibling);
   }
   const inboxMessages = typeof botInboxPendingCount === "function" ? botInboxPendingCount() : 0;
-  $("#attention").textContent = attention + inboxMessages || "";
+  const pending = attention + inboxMessages;
+  $("#attention").textContent = pending > 99 ? "99+" : pending || "";
   $("#inbox").setAttribute("aria-label", "活动中心与任务收件箱" + (attention ? ` · ${attention} 项需处理` : "") + (inboxMessages ? ` · ${inboxMessages} 条 Bot 消息待处理` : ""));
   const background = typeof botInboxActiveCount === "function" ? profiles().reduce((n, profile) => n + botInboxActiveCount(profile.id), 0) : 0;
   const runCount = $("#runCount");
   const external=primaryActiveTasks.filter(t=>["cli","desktop"].includes(t.origin) && t.state!=="unknown" && !runs.has(t.sessionId));
   const total=runs.size+external.length;
   runCount.hidden = !(total || background);
-  runCount.textContent = [total ? `${total} 运行中` : "", background ? `${background} 后台任务` : ""].filter(Boolean).join(" · ");
-  runCount.title = "所有项目的运行中 Bot 与已确认的收件箱后台执行";
+  runCount.textContent = runCount.hidden ? "" : (total+background>99 ? "99+" : total+background)+" 运行中";
+  runCount.title = `${total} 个运行中，${background} 个收件箱后台任务`;
   const contacts = new Map();
   function add(id, name, agent, profile) {
     if (!contacts.has(id)) contacts.set(id, { id, name, agent, profile, chats: [] });
     return contacts.get(id);
   }
-  for (const profile of profiles()) add(profile.id, profile.name, profile.agent, profile);
+  const catalog = new Map(profiles().map(profile=>[profile.id,profile]));
+  for (const profile of catalog.values()) add(profile.id, profile.name, profile.agent, profile);
   for (const room of savedRooms()) add(room.id, room.name).room = room;
   for (const g of projectGroups(p)) {
     const b = g.bots[0];
@@ -3524,6 +3519,27 @@ function records(p) {
     else add(g.teamId || g.id, g.teamName || g.bots.map((b) => b.name).join(" · ")).chats.push(g);
   }
   for (const t of tabsFor(p)) if (!t.group && t.teamId) add(t.teamId, t.teamName || "新 Bot 群");
+  // Group cached activities by local Bot ID without connecting to other workspaces.
+  const workspaces = new Map(projectOrder.filter(w=>!w.target).map(w=>[key(w),w]));
+  const children = new Map();
+  for (const g of groups) {
+    if (g.activityOrigin) {
+      const id = g.activityOrigin.primaryId;
+      if (!children.has(id)) children.set(id,[]);
+      children.get(id).push(g);
+    }
+  }
+  for (const group of groups) {
+    if (!group.primary || group.p.target || !group.profile || group.mode!=="solo") continue;
+    const owner = contacts.get(group.profile.id);
+    const workspace = workspaces.get(key(group.p));
+    if (!workspace || !owner?.profile || owner.profile.remote ||
+        !catalog.has(group.profile.id) || group.bots[0]?.profileId!==group.profile.id) continue;
+    const registered = primaryRegistry.get(key(workspace)+":"+group.profile.id);
+    if ((registered && registered!==group.id) || (workspace===p && !registered)) continue;
+    for (const item of visibleActivities(group,children.get(group.id)||[]))
+      (owner.activities ||= []).push({item,parent:group,workspace});
+  }
   const people = [...contacts.values()].filter((c) => c.agent);
   const teams = [...contacts.values()].filter((c) => !c.agent);
   $("#count").textContent = people.length;
@@ -3572,6 +3588,16 @@ function records(p) {
     card.className = "bot-card" + (c.agent ? "" : " group-card") + (activeCard ? " selected-card" : "");
     card.dataset.cardId = c.id;
     const head = row(card, "contact");
+    const counts = cardStates.get(c.id);
+    if (counts) {
+      const state = counts.attention ? "attention" : counts.running ? "running" : "queued";
+      const label = [counts.attention && counts.attention+" 项待处理", counts.running && counts.running+" 项进行中",
+        counts.queued && counts.queued+" 项排队中"].filter(Boolean).join("，");
+      head.dataset.state = state;
+      card.setAttribute("role","group");
+      card.setAttribute("aria-label",c.name+" · "+label);
+      head.title = label;
+    }
     const start = () => {
       if (c.agent) {
         localStorage["preferred:" + key(p)] = c.agent;
@@ -3600,16 +3626,22 @@ function records(p) {
       const tile = el("div", head);
       tile.className = "groupTile";
       tile.setAttribute("aria-hidden", "true");
-      tile.append(icon("users"));
+      const latest = c.chats.includes(selectedGroup) ? selectedGroup : c.chats[0];
+      const members = latest?.mode==="room" ? roomMembers(latest) :
+        latest?.bots || c.room?.members || draftsHere[0]?.roster || [];
+      groupPortrait(tile, members.map(b=>catalog.get(b.profileId)||b));
     }
-    // The identity is a label, not another action: history is always visible.
-    // The avatar opens existing Bot settings; the separate plus creates a chat.
     const identity = el("div", head);
     identity.className = "card-identity";
-    const name = el("div", identity);
+    const name = hasPrimary ? control(el("button",identity),id,"primary") : el("div",identity);
     name.className = c.agent ? "botName" : "groupName";
     el("u", name, c.name);
     name.title = c.name;
+    if (hasPrimary) {
+      name.title = c.name+" · 打开主会话 · "+p.root;
+      name.setAttribute("aria-label",name.title);
+      name.onclick = () => openPrimary(p,c.profile);
+    }
     const meta = row(identity, "bot-card-meta");
     const description = c.agent
       ? [engines[c.agent] || c.agent, c.profile?.model].filter(Boolean).join(" · ")
@@ -3628,7 +3660,7 @@ function records(p) {
     plus.hidden = !c.agent && !c.room && !c.chats.length;
     plus.title = c.name + (c.agent && c.profile ? " · 新建任务" : " · 新会话");
     plus.setAttribute("aria-label", plus.title);
-    if (!count && !hasPrimary) continue;
+    if (!count && !hasPrimary && !c.activities?.length) continue;
     const threads = el("div", card);
     threads.className = "card-threads";
     function thread(title, selected, open, g, t, isPrimary = false) {
@@ -3717,8 +3749,8 @@ function records(p) {
     if (hasPrimary) {
       if (primary) history(primary, true);
       else thread("主会话", false, () => openPrimary(p, c.profile), null, null, true);
-      if(primary)activityThreads(threads,primary,c.chats,control,linkedActivities);
     }
+    if(c.activities)activityThreads(threads,c,control,linkedActivities);
     for (const t of draftsHere) thread(draftTitle(t), t === chatTab, () => activateTab(p, t), null, t);
     const depth=sidebarDepth.get(id)||24;
     let shown=0,hidden=0;
@@ -5534,24 +5566,38 @@ function renderWorkflow(g) {
 }
 const expandedActivities=new Set(),openingActivities=new Set();
 const activityRank={running:0,waiting:1,review:2,open:3,replied:4,done:4};
-function activityThreads(host,parent,chats,control,linked){
-  const items=visibleActivities(parent,chats).sort((a,b)=>
+async function visitActivity(parent,workspace,id) {
+  try {
+    if (!projects.includes(workspace) || workspace.target || key(workspace)!==key(parent.p))
+      return notice("活动的工作空间已变化，请重新选择");
+    if (workspace!==current) {
+      const opened=await connect(workspace,{quickSwitch:true});
+      if (!opened || current!==opened) return;
+    } else if (pendingProject) switchProject(workspace);
+    if (current!==workspace || key(current)!==key(parent.p) ||
+        primaryRegistry.get(key(current)+":"+parent.profile.id)!==parent.id)
+      return notice("无法核对原工作空间和主会话，未打开此活动");
+    return await openActivity(parent,id);
+  } catch (error) { notice(error); }
+}
+function activityThreads(host,contact,control,linked){
+  const items=contact.activities.sort(({item:a},{item:b})=>
     activityRank[a.state]-activityRank[b.state] || b.updated-a.updated);
-  if(!items.length)return;
   const section=el("div",host);
   section.className="bot-activities";
   section.setAttribute("role","group");
-  section.setAttribute("aria-label",parent.bots[0].name+" 的活动");
-  const expanded=expandedActivities.has(parent.id);
+  section.setAttribute("aria-label",contact.name+" 的活动");
+  const expanded=expandedActivities.has(contact.id);
   const heading=row(section,"activity-label");
   el("span",heading,"活动");
   small(heading,items.length);
+  const showWorkspace=items.some(row=>row.workspace!==current);
   let hidden=0;
-  for(const [index,item] of items.entries()){
+  for(const [index,{item,parent,workspace}] of items.entries()){
     const task=item.task;
     if(task)linked.add(task);
     const selected=!!task && task===selectedGroup && !active;
-    if(!expanded && index>=5 && !selected && !["running","waiting"].includes(item.state)){hidden++;continue;}
+    if(!expanded && index>=5 && !selected && !["running","waiting","review"].includes(item.state)){hidden++;continue;}
     const line=row(section,"activity-thread");
     line.dataset.state=item.state;
     line.classList.toggle("selected-thread",selected);
@@ -5564,9 +5610,9 @@ function activityThreads(host,parent,chats,control,linked){
     const state=questions ? "待回答" : queued ? queued+" 排队" : activityStates[item.state];
     const note=token ? executionIssue(token)||token.progress||token.lastTool||"" : item.note;
     button.setAttribute("aria-current",String(selected));
-    button.setAttribute("aria-label",item.title+" · "+state);
-    button.title=[item.title,state,note].filter(Boolean).join("\n");
-    button.onclick=()=>openActivity(parent,item.id);
+    button.setAttribute("aria-label",[item.title,state,workspace.root].join(" · "));
+    button.title=[item.title,state,workspace.root,note].filter(Boolean).join("\n");
+    button.onclick=()=>visitActivity(parent,workspace,item.id);
     if(item.state==="running") {
       const spinner=el("span",button);
       spinner.className="processing-spinner";
@@ -5574,8 +5620,15 @@ function activityThreads(host,parent,chats,control,linked){
     }else button.append(icon({waiting:"circle-help",review:"circle-alert",open:"circle-dashed",
       replied:"messages-square",done:"circle-check"}[item.state]));
     el("u",button,item.title);
-    small(button,state).className="activity-state";
+    small(button,!questions && !queued && item.state==="waiting"?"待处理":state).className="activity-state";
+    if(showWorkspace) {
+      const label = small(button,workspace.root);
+      label.className="activity-workspace-name";
+      label.dir="rtl";
+    }
     if(note && item.state==="running")small(button,note).className="activity-preview";
+    // Other workspaces provide navigation only. Mutations require opening them first.
+    if(workspace!==current)continue;
     if(token){
       const stop=control(btn(line,"square","",()=>token.stop()),id,"stop");
       stop.className="activity-action";
@@ -5592,9 +5645,9 @@ function activityThreads(host,parent,chats,control,linked){
   }
   if(hidden || expanded && items.length>5){
     const more=control(btn(section,expanded?"chevron-up":"chevron-down",expanded?"收起活动":"更多活动 · "+hidden,()=>{
-      if(expanded)expandedActivities.delete(parent.id);else expandedActivities.add(parent.id);
+      if(expanded)expandedActivities.delete(contact.id);else expandedActivities.add(contact.id);
       records(current);
-    }),parent.id,"expand-activities");
+    }),contact.id,"expand-activities");
     more.className="more-activities";
     more.setAttribute("aria-expanded",String(expanded));
   }
@@ -7427,7 +7480,8 @@ const palette=installPalette({
   cancelIndex:(p,channel)=>api(p,"cancelSearch",{channel}).catch(()=>{}),
   openFile:(path,line,column)=>{mention=false;return openFile(path,line,column);},
 });
-$("#quickOpen").onclick=()=>palette.open();
+$("#sidebarSearch kbd").textContent=window.uwa.mac?"⌘ P":"Ctrl P";
+$("#sidebarSearch").onclick=$("#quickOpen").onclick=()=>palette.open();
 $("#quickOpen").title="快速打开 ("+(window.uwa.mac?"⌘ P":"Ctrl + P")+")";
 installMobile({
   workspace:()=>current && !current.target ? {key:key(current),name:name(current),root:current.root} : null,

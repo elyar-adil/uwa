@@ -21,12 +21,11 @@
       </span>
     </header>
     <aside id="botSidebar" aria-label="Bots 工作台">
-      <nav id="projectSwitcher" class="project-switcher" aria-label="项目切换" hidden>
-        <div class="project-switcher-heading">
-          <span>项目</span><small id="projectSwitcherCount"></small>
-          <button id="projectSwitcherManage" type="button" title="管理项目" aria-label="管理项目" data-icon="settings-2"></button>
-        </div>
-        <div id="projectSwitcherList"></div>
+      <nav class="sidebar-nav" aria-label="工作台">
+        <button id="sidebarSearch" type="button" data-icon="search">搜索<kbd></kbd></button>
+        <button id="inbox" type="button" data-icon="inbox" title="活动中心与任务收件箱">
+          活动中心<small id="runCount" class="sidebar-overview" hidden></small><small id="attention"></small>
+        </button>
       </nav>
       <div class="sidebar-heading">
         <strong>Bots</strong><small id="count" class="sidebar-count">0</small><b></b>
@@ -41,7 +40,6 @@
         </details>
       </div>
 
-      <div id="runCount" class="sidebar-overview" hidden></div>
       <div id="records" aria-label="Bot 和群组列表">
         <div class="sidebar-empty"><strong>还没有 Bots</strong><p>点击上方的 +，添加你的第一个 Bot。</p></div>
       </div>
@@ -49,11 +47,12 @@
       <div class="sidebar-footer">
         <details id="project-menu">
           <summary>
-            <i data-lucide="folder"></i><u id="projectName">项目</u
+            <i data-lucide="folder"></i><u id="projectName">工作空间</u
             ><i data-lucide="chevrons-up-down"></i>
           </summary>
           <div class="project-actions">
-            <div id="projects"></div>
+            <div class="workspace-heading">工作空间</div>
+            <nav id="projects" aria-label="切换工作空间"></nav>
             <button id="defaultWorkspace" data-icon="house">默认工作区</button>
             <button id="openLocal" data-icon="folder-open">
               打开本地文件夹
@@ -64,14 +63,6 @@
           </div>
         </details>
         <button id="schedules" title="定时任务" aria-label="定时任务" data-icon="calendar-clock"></button>
-        <button
-          id="inbox"
-          title="任务收件箱"
-          aria-label="任务收件箱"
-          data-icon="inbox"
-        >
-          <small id="attention"></small>
-        </button>
         <button
           id="settings"
           title="设置"

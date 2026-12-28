@@ -49,7 +49,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), partial(Handler, directory="dist")) a
       };
     }""")
     page.goto(f"http://127.0.0.1:{server.server_port}")
-    projects = page.locator("#projectSwitcherList .project-switcher-item")
+    projects = page.locator("#projects .workspace-open")
     brief = page.locator("#brief")
     add = page.locator("[data-card-id=milo] .newThread")
     next_key = "Control+Shift+ArrowRight"
@@ -57,13 +57,17 @@ with ThreadingHTTPServer(("127.0.0.1", 0), partial(Handler, directory="dist")) a
 
     def selected(name):
         expect(page.locator("#projectName")).to_have_text(name)
-        expect(page.locator('#projectSwitcher [aria-current=true] strong')).to_have_text(name)
-        expect(projects.locator("strong")).to_have_text(["atlas", "orbit", "zen"])
+        expect(page.locator('#projects [aria-current=true] u')).to_contain_text(name)
+        assert projects.evaluate_all("items=>items.map(b=>b.querySelector('u').firstChild.textContent)") == ["atlas","orbit","zen"]
         assert page.evaluate("JSON.parse(localStorage.projects)[0].root") == "/src/" + name
+
+    def menu():
+        if not page.locator("#project-menu").evaluate("el=>el.open"):
+            page.click("#project-menu summary")
 
     def check_layout(label):
         assert page.evaluate("""() => {
-          const nav=document.querySelector("#projectSwitcher"), side=document.querySelector("#botSidebar");
+          const nav=document.querySelector(".sidebar-nav"), side=document.querySelector("#botSidebar");
           const r=nav.getBoundingClientRect();
           return r.left>=0 && r.right<=side.getBoundingClientRect().right &&
             r.top>=document.querySelector(".window-chrome").getBoundingClientRect().bottom &&
@@ -80,7 +84,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), partial(Handler, directory="dist")) a
     page.keyboard.press(prev_key)
     assert page.evaluate("getSelection().toString()") == "draft"
     check_layout("desktop")
-    projects.first.focus()
+    page.locator("#project-menu summary").focus()
     assert page.evaluate("""() => [ {repeat:true}, {isComposing:true} ].every(extra =>
       document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{
         key:'ArrowRight',ctrlKey:true,shiftKey:true,bubbles:true,cancelable:true,...extra
@@ -94,6 +98,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), partial(Handler, directory="dist")) a
     add.click()
     expect(brief).to_have_js_property("value", "")
     brief.fill("zen draft")
+    menu()
     projects.first.click()
     selected("atlas")
     expect(brief).to_have_js_property("value", "atlas draft")
@@ -102,15 +107,18 @@ with ThreadingHTTPServer(("127.0.0.1", 0), partial(Handler, directory="dist")) a
     expect(page.locator(".ace_editor")).to_be_visible()
     page.keyboard.type("unsaved")
     expect(page.locator(".tabItem.current")).to_contain_text("●")
+    menu()
     projects.nth(1).click()
     selected("orbit")
     page.click("#shell")
     expect(page.locator(".terminal .xterm")).to_be_visible()
+    menu()
     projects.first.click()
     selected("atlas")
     expect(page.locator(".ace_editor")).to_be_visible()
     expect(page.locator(".ace_line").first).to_contain_text("unsaved")
     assert page.evaluate("reads") == ["/src/atlas"]
+    menu()
     projects.nth(1).click()
     selected("orbit")
     expect(page.locator(".terminal .xterm")).to_be_visible()
@@ -122,19 +130,24 @@ with ThreadingHTTPServer(("127.0.0.1", 0), partial(Handler, directory="dist")) a
     selected("zen")
     expect(brief).to_have_js_property("value", "zen draft")
     page.evaluate("window.offline='/src/orbit'")
+    menu()
     projects.nth(1).click()
     expect(page.locator("#toast")).to_contain_text("项目暂不可用")
     selected("zen")
     page.evaluate("window.offline=null;window.waitFor='/src/orbit'")
+    menu()
     projects.nth(1).click()
     expect(page.locator("body")).to_have_attribute("data-waiting", "/src/orbit")
     expect(projects.nth(1)).to_have_attribute("aria-busy", "true")
+    menu()
     projects.last.click()
-    expect(page.locator("#projectSwitcher [aria-busy]")).to_have_count(0)
+    expect(page.locator("#projects [aria-busy]")).to_have_count(0)
     page.evaluate("release();delete document.body.dataset.waiting")
     selected("zen")
+    menu()
     projects.nth(1).click()
     expect(page.locator("body")).to_have_attribute("data-waiting", "/src/orbit")
+    menu()
     projects.first.click()
     selected("atlas")
     page.evaluate("release()")
@@ -147,10 +160,54 @@ with ThreadingHTTPServer(("127.0.0.1", 0), partial(Handler, directory="dist")) a
     if page.locator("#botSidebar").is_hidden():
         page.click("#collapse")
     check_layout("narrow")
+    menu()
     projects.last.click()
     selected("zen")
     expect(page.locator("#botSidebar")).to_be_hidden()
     expect(brief).to_have_js_property("value", "zen draft")
+    # Same Bot and activity IDs, distinct local primary IDs. Seed the cache as
+    # it would look after a restart, without opening any additional workspace.
+    page.set_viewport_size({"width": 1180, "height": 820})
+    page.evaluate("""async () => {
+      const db=await new Promise(resolve=>{
+        const request=indexedDB.open("orbit-team");
+        request.onsuccess=()=>resolve(request.result);
+      });
+      await new Promise(resolve=>{
+        const tx=db.transaction("tasks","readwrite"), table=tx.objectStore("tasks");
+        for(const name of ["zen","atlas"]){
+          const load=table.get("/src/"+name+"-milo");
+          load.onsuccess=()=>{
+            const g=load.result;
+            g.activities=[{id:"same", title:"核对发布版本",state:name==="zen"?"open":"waiting",note:name,updated:12}];
+            g.bots[0].log=[{kind:"user",time:1,body:name+" 发布",activityIds:["same"]}];
+            table.put(g);
+          };
+        }
+        tx.oncomplete=resolve;
+      });
+      db.close();
+    }""")
+    page.reload()
+    if page.locator("#botSidebar").is_hidden():
+        page.click("#collapse")
+    activities=page.locator("[data-card-id=milo] .activity-open")
+    expect(activities).to_have_count(2)
+    expect(page.locator("[data-card-id=milo]")).to_have_count(1)
+    assert page.evaluate("connections")==["/src/zen"]
+    expect(activities.first).to_contain_text("/src/atlas")
+    assert activities.first.locator(".activity-state").evaluate("e=>e.scrollWidth<=e.clientWidth")
+    activities.first.click()
+    expect(page.locator(".activity-goal")).to_contain_text("atlas 发布")
+    assert page.evaluate("connections")==["/src/zen","/src/atlas"]
+    page.fill("#brief","atlas activity draft")
+    activities.filter(has_text="/src/zen").click()
+    expect(page.locator(".activity-goal")).to_contain_text("zen 发布")
+    expect(brief).to_have_js_property("value","")
+    activities.filter(has_text="/src/atlas").click()
+    expect(brief).to_have_js_property("value","atlas activity draft")
+    page.locator("[data-card-id=milo] .botName").click()
+    expect(page.locator(".primary-thread.selected-thread")).to_be_visible()
     # Check the macOS modifier and a same-path SSH project without a real host.
     page.evaluate("""() => {
       localStorage.projects=JSON.stringify([{root:"/src/zen"},{root:"/src/zen",target:"buildbox"}]);
@@ -158,10 +215,11 @@ with ThreadingHTTPServer(("127.0.0.1", 0), partial(Handler, directory="dist")) a
     }""")
     page.set_viewport_size({"width": 1180, "height": 740})
     page.reload()
+    page.locator(".threadLine",has_text="zen draft").locator(".thread").click()
     expect(brief).to_have_js_property("value", "zen draft")
     expect(projects).to_have_count(2)
     expect(projects.last).to_contain_text("buildbox")
-    projects.first.focus()
+    page.locator("#project-menu summary").focus()
     page.keyboard.press("Meta+Shift+ArrowRight")
     expect(projects.last).to_have_attribute("aria-current", "true")
     expect(brief).to_be_hidden()

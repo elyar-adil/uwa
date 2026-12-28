@@ -23,7 +23,7 @@ with ThreadingHTTPServer(
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.add_init_script("""if (window === top) {
-      const profiles = ["Milo","Luna"].map((name,i) => ({
+      const profiles = ["Milo","Luna","Atlas","Pico","Remy"].map((name,i) => ({
         id:name,name,agent:"codex",inboxRoot:null,color:i,avatar:i
       }));
       window.sent = []; window.connections = [];
@@ -86,13 +86,21 @@ with ThreadingHTTPServer(
         }""")
         page.reload()
         page.wait_for_selector("#attention:text('2')")
-        badges = page.locator("#projectSwitcherList .project-activity")
-        assert badges.all_text_contents() == ["1 待处理","1 待处理",""]
+        badges = page.locator("#projects .project-activity")
+        assert badges.all_text_contents() == ["1","1",""]
+        assert not page.locator("#projects").is_visible()
+        page.click("#project-menu summary")
         assert not badges.last.is_visible()
+        assert "1 项待处理" in badges.first.get_attribute("aria-label")
+        assert len(set(page.locator("#projects .workspace-open").evaluate_all(
+            "bs=>bs.map(b=>b.getBoundingClientRect().width)"))) == 1
+        page.keyboard.press("Escape")
         page.locator("[data-card-id=Luna] .newThread").click()
         page.fill("#brief","当前项目的草稿")
+        assert page.locator("[data-card-id=Luna] .contact").get_attribute("data-state")=="attention"
         if os.getenv("UWA_PROJECT_SHOT"):
             page.screenshot(path=os.environ["UWA_PROJECT_SHOT"])
+        page.click("#project-menu summary")
         badges.nth(1).click()
         entries = page.locator(".activity-results button")
         assert entries.count() == 1 and "复测窄屏" in entries.inner_text()
@@ -137,20 +145,32 @@ with ThreadingHTTPServer(
         assert "已暂停" in entries.inner_text()
         assert page.eval_on_selector(".execution-inbox","d=>d.scrollWidth<=d.clientWidth+1")
         page.keyboard.press("Escape")
+        page.click("#project-menu summary")
         badges.nth(1).click()
         entries.click()
         page.wait_for_selector(".queueEntry[data-queue-id=pending]:focus")
         assert page.evaluate("connections") == ["/demo","/other"]
         assert "复测窄屏" in page.inner_text(".queueText")
         assert not page.evaluate("sent.length")
+        # Opening the local activity from a different workspace returns to its
+        # own conversation. Neither the SSH namesake nor any Bot is started.
+        page.locator("[data-card-id=Luna] .activity-open",has_text="整理文档").click()
+        page.wait_for_selector(".msg.user:has-text('文档专用会话')")
+        assert page.evaluate("connections") == ["/demo","/other","/demo"]
+        assert not page.evaluate("sent.length")
+        page.click("#project-menu summary")
+        badges.nth(1).click()
+        entries.click()
+        page.wait_for_selector(".queueEntry[data-queue-id=pending]:focus")
         page.click(".queuePause button:enabled")
         page.wait_for_selector("#stopDispatch:visible")
         assert page.evaluate("sent.length") == 1
         page.fill("#brief","继续检查主页")
         page.click("#dispatch")
         page.wait_for_selector(".queueEntry[data-state=pending]")
-        page.wait_for_selector(".project-activity[data-state=running]")
+        page.wait_for_selector(".project-activity[data-state=running]",state="attached")
         assert "1 项进行中，1 项排队中" in badges.nth(1).get_attribute("aria-label")
+        page.click("#project-menu summary")
         badges.nth(1).click()
         assert entries.count() == 2
         page.keyboard.press("Escape")
@@ -162,6 +182,30 @@ with ThreadingHTTPServer(
         entries.click()
         page.wait_for_selector(".queueEntry[data-state=pending]:focus")
         assert page.evaluate("sent.length") == 1
+        assert not errors, errors
+        # Saved groups with no open chat still have a recognizable portrait.
+        page.evaluate("""() => {
+          const members=["Luna","Milo","Atlas","Pico","Remy"].map(id=>({id}));
+          localStorage["uwa.contacts.rooms"]=JSON.stringify([2,3,4,5].map(n=>({
+            name:"测试群 "+n, id:"group"+n, members:members.slice(0,n)
+          })));
+        }""")
+        page.reload()
+        page.wait_for_selector("[data-card-id=group5] .member-portraits")
+        if os.getenv("UWA_SHOTS"):
+            page.set_viewport_size({"width":1100,"height":1050})
+            page.locator(".group-card").last.scroll_into_view_if_needed()
+            page.locator("[aria-label=Groups]").screenshot(path=os.path.join(os.environ["UWA_SHOTS"],"avatars.png"))
+        for n in (2,3,4,5):
+            tile=page.locator(f"[data-card-id=group{n}] .member-portraits")
+            assert tile.locator(".avatar").count()==(3 if n==5 else n)
+            assert tile.inner_text()==("+2" if n==5 else "")
+            assert tile.evaluate("""t=>{
+              const r=t.getBoundingClientRect(), boxes=[...t.children].map(c=>c.getBoundingClientRect());
+              return r.width===32 && r.height===32 && boxes.every(b=>b.width>=15 && b.height>=15 &&
+                b.left>=r.left && b.right<=r.right && b.top>=r.top && b.bottom<=r.bottom)
+                && new Set(boxes.map(b=>[b.left,b.top].join())).size===boxes.length
+            }""")
         assert not errors, errors
         print("PASS activity filters and search, attention badge, focus, task, source and paused room navigation")
     finally:

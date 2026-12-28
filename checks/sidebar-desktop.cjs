@@ -141,7 +141,7 @@ app.on("browser-window-created", (_, w) => {
     assert.equal(data.draggable,"drag");assert.equal(data.buttonDrag,"no-drag");
     const cards = await js(`[...document.querySelectorAll('#records .bot-card')].map(card=>{const head=card.querySelector('.contact'), plus=head.querySelector('.newThread'), avatar=head.querySelector('.botAvatar,.groupTile'), name=head.querySelector('.botName u,.groupName u');const rect=e=>e.getBoundingClientRect();const p=rect(plus),a=rect(avatar),n=rect(name);return {name:name.textContent,clipped:name.scrollWidth>name.clientWidth,plus:p.width,plusHeight:p.height,plusRight:p.right,iconCenter:(p.top+p.bottom)/2,avatarCenter:(a.top+a.bottom)/2,nameRight:n.right,plusLeft:p.left,headerButtons:head.querySelectorAll('button').length,headerSvg:head.querySelectorAll('.newThread svg').length,visibleThreads:[...card.querySelectorAll('.thread')].every(t=>rect(t).height>0)}})`);
     assert(cards.every(x=>x.plus===30 && x.plusHeight===30 && Math.abs(x.iconCenter-x.avatarCenter)<1 && x.nameRight<=x.plusLeft-7 && x.visibleThreads),label+": card layout/always-visible history");
-    assert(cards.every(x=>x.plusRight===cards[0].plusRight && x.headerSvg===1 && x.headerButtons<=2),label+": plus alignment and header controls");
+    assert(cards.every(x=>x.plusRight===cards[0].plusRight && x.headerSvg===1 && x.headerButtons<=3),label+": plus alignment and header controls");
     assert(cards.some(x=>x.name.includes("Long review") && x.clipped),label+": long-name truncation");
     const queue = await js(`(()=>{const q=document.querySelector('#sendQueue'),i=document.querySelector('#brief'),stop=document.querySelector('#stopDispatch'),send=document.querySelector('#dispatch'),l=q.querySelector('.queueList');const rect=e=>{const r=e.getBoundingClientRect();return {top:r.top,bottom:r.bottom,left:r.left,right:r.right}};return {queue:rect(q),input:rect(i),send:rect(send),stop:rect(stop),list:[l.scrollHeight,l.clientHeight],pending:q.querySelectorAll('.queueEntry[data-state=pending]').length}})()`);
     assert.equal(queue.pending,3,label+": wrong pending count");
@@ -168,6 +168,7 @@ app.on("browser-window-created", (_, w) => {
       await js("document.querySelector('#openTabs .current .tab-close').click()");
       await js(`document.querySelector('#createGroup').click();document.querySelector('#fields input[name=name]').value='Atlas 工作群';const [member,workflow]=document.querySelectorAll('#fields select');for(let i=0;i<3;i++){member.selectedIndex=1;member.dispatchEvent(new Event('change'))}workflow.value='room';document.querySelector('#modal').requestSubmit()`);
       await wait("!!document.querySelector('.group-card .thread')");
+      assert.equal(await js("document.querySelectorAll('.group-card .member-portraits .avatar').length"),3);
       await send("确认本轮开发分工");
       await wait("document.querySelector('#roomLog')?.textContent.includes('缓存行为已验证')");
       await wait("!document.querySelector('.group-card .running')");
@@ -175,17 +176,20 @@ app.on("browser-window-created", (_, w) => {
       assert.equal(await js("document.querySelectorAll('#records .groupName').length"),1);
       assert.equal(await js("document.querySelector('.sidebar-section-heading strong').textContent"),"工作群");
       assert.equal(await js(`${card("Luna")}.querySelectorAll('.thread').length`),2);
-      // Identity headings are static, all histories are visible, and only
+      // Bot names open their existing primary, histories stay visible, and only
       // the trailing plus creates a conversation. Empty cards remain compact.
       const longName="Koda · Long review name for truncation";
       assert(await js(`${card(longName)}.querySelector('.botName').textContent===${JSON.stringify(longName)}`));
       assert(await js(`${card(longName)}.querySelectorAll('.thread').length===1 && !${card(longName)}.querySelector('.primary-thread .removeThread')`));
-      assert(await js(`!${card("Luna")}.querySelector('[aria-expanded]') && ${card("Luna")}.querySelector('.botName').tagName==='DIV'`));
+      assert(await js(`!${card("Luna")}.querySelector('[aria-expanded]') && ${card("Luna")}.querySelector('.botName').tagName==='BUTTON'`));
       const tabCount=await js("document.querySelectorAll('#openTabs .tabItem').length");
       await js(`${card("Luna")}.querySelector('.botName').click()`);
+      await wait(`${card("Luna")}.querySelector('.primary-thread.selected-thread')!==null`);
       assert.equal(await js("document.querySelectorAll('#openTabs .tabItem').length"),tabCount);
       // Keyboard activation on avatar and plus, no dead header focus.
       await js(`${card("Pico")}.querySelector('.botAvatar').focus()`);
+      c.sendInputEvent({type:"keyDown",keyCode:"Tab"}); c.sendInputEvent({type:"keyUp",keyCode:"Tab"});
+      await wait(`document.activeElement===${card("Pico")}.querySelector('.botName')`);
       c.sendInputEvent({type:"keyDown",keyCode:"Tab"}); c.sendInputEvent({type:"keyUp",keyCode:"Tab"});
       await wait(`document.activeElement===${card("Pico")}.querySelector('.newThread')`);
       c.sendInputEvent({type:"keyDown",keyCode:"Space"});c.sendInputEvent({type:"char",keyCode:" "});c.sendInputEvent({type:"keyUp",keyCode:"Space"});
@@ -285,7 +289,7 @@ app.on("browser-window-created", (_, w) => {
       // stopped without losing the visible pending messages.
       await js("document.querySelector('#stopDispatch').click()");
       await wait("document.querySelector('#stopDispatch').hidden");
-      console.log("PASS actual Electron Bots/Groups cards, history, static headings, keyboard create, always-visible histories, context tabs, delete confirmation, running+three queued messages with composer geometry, light/dark/viewport and Mac CSS safe area");
+      console.log("PASS actual Electron Bots/Groups cards, history, Bot name navigation, keyboard create, always-visible histories, context tabs, delete confirmation, running+three queued messages with composer geometry, light/dark/viewport and Mac CSS safe area");
       clearTimeout(timeout);cleanup();app.exit(0);
     } catch(e) {console.error(e);clearTimeout(timeout);cleanup();app.exit(1);}
   });

@@ -42,7 +42,7 @@ app.on("browser-window-created",(_,w)=>{
       assert.equal(projects.length,2);
       assert.deepEqual(new Set(projects.map(p=>p.binding.nodeId)),new Set([fixture.node1,fixture.node2]));
       assert.equal(projects[0].root,projects[1].root);
-      assert.equal(await js("document.querySelectorAll('#projects > button').length"),2);
+      assert.equal(await js("document.querySelectorAll('#projects .workspace-open').length"),2);
       assert.match(await js("document.querySelector('#connection').title"),new RegExp(fixture.node2));
       // Remote HEAD changes while the project is open: a real UI create must
       // refuse without silently adopting the new SHA.
@@ -59,10 +59,10 @@ app.on("browser-window-created",(_,w)=>{
       assert.equal((await saved())[0].binding.base,oldBase);
       await js("document.querySelector('#cancel').click()");
       // Explicit reconnect asks before accepting the new revision.
-      await js("document.querySelector('#projects > button.selected').click()");await decide(false);
+      await js("document.querySelector('#projects .workspace-open.selected').click()");await decide(false);
       await new Promise(r=>setTimeout(r,1000));
       assert.equal((await saved())[0].binding.base,oldBase);
-      await js("document.querySelector('#projects > button.selected').click()");await decide(true);
+      await js("document.querySelector('#projects .workspace-open.selected').click()");await decide(true);
       await wait(`JSON.parse(localStorage.projects)[0].binding.base===${literal(git("rev-parse","HEAD"))}`);
       await js("document.querySelector('#tools button[title=新建文件]').click()");
       await wait("document.querySelector('dialog').open");
