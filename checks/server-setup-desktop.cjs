@@ -49,8 +49,10 @@ app.on("browser-window-created",(_,w)=>{
       await new Promise(r=>setTimeout(r,250));await state("setup");noRequest("native-confirm-cancel");
       assert.equal(service("server.lookup",endpoint),null);
       process.env.UWA_CHANNEL_CASE="confirm-dialog-error";
+      // executeJavaScript serializes its completion value over Electron IPC.
+      // Do not return the assigned Function; keep the actual one-shot failure.
       await js(`{const proto=HTMLDialogElement.prototype, show=proto.showModal;
-        proto.showModal=function(){proto.showModal=show;throw Error("fixture modal unavailable")};}`);
+        proto.showModal=function(){proto.showModal=show;throw Error("fixture modal unavailable")};void 0;}`);
       await click("安装");await wait("document.querySelector('#toast').innerText.includes('fixture modal unavailable')");noRequest("confirm-dialog-error");
       process.env.UWA_CHANNEL_CASE="native-confirm-accept";
       await click("安装");await wait("!!document.querySelector('dialog.owner-confirm[open]')");
@@ -83,7 +85,7 @@ app.on("browser-window-created",(_,w)=>{
       const rankOrder=async expected=>wait(`${rankRows}.map(r=>r.querySelector('span').innerText).join(',')===${literal(expected.join(','))}`);
       const rankClick=async(marker,action)=>{const button=`${rankRows}.find(r=>r.innerText.includes(${literal(marker)}))?.querySelector('[data-remote-order=${action}]')`;await wait(`${button}&&!${button}.disabled`);await js(`${button}.click()`);};
       await rankSend("GUI_RANK_HOLD");await wait(`document.querySelector('${pane} .remote-queue-row[data-state=running]')?.innerText.includes('GUI_RANK_HOLD')`);
-      assert(!await js(`document.querySelector('${pane} .remote-queue-row[data-state=running] [data-remote-order]')`));
+      assert(await js(`!document.querySelector('${pane} .remote-queue-row[data-state=running] [data-remote-order]')`));
       await rankSend("GUI_RANK_A");await rankOrder(["GUI_RANK_A"]);
       await rankSend("GUI_RANK_B");await rankOrder(["GUI_RANK_A","GUI_RANK_B"]);
       await rankSend("GUI_RANK_C");await rankOrder(["GUI_RANK_A","GUI_RANK_B","GUI_RANK_C"]);
@@ -148,7 +150,7 @@ app.on("browser-window-created",(_,w)=>{
       assert(await js(`document.querySelector(${literal(composer)}).disabled`));
       assert.equal(await js(`document.querySelector(${literal(composer)}).value`),"GUI_RECOVER_HOLD");
       assert.equal(await js(`document.querySelector(${literal(log)}).innerText`),"");
-      assert(!await js("document.querySelector('.remote-primary-cards')"));
+      assert(await js("!document.querySelector('.remote-primary-cards')"));
       fs.writeFileSync(path.join(f.root,"release-gui-recovery"),"go");
       process.env.UWA_SSH_CONFIG=originalTransport;process.env.UWA_CHANNEL_CASE="gui-recovery-restored";channel.closeAll();
       // No refresh click: the active read retry must verify the same key and
@@ -201,7 +203,7 @@ app.on("browser-window-created",(_,w)=>{
       assert(!await js("[...document.querySelectorAll('.remote-server-actions button')].some(b=>b.innerText.includes('安装'))"));
       await js("document.querySelector('.remoteCatalogRead').click()");
       await wait("document.querySelector('.remote-primary-hint').innerText.includes('legacy transport disabled')");
-      assert(!await js("document.querySelector('.remote-primary-cards')"));
+      assert(await js("!document.querySelector('.remote-primary-cards')"));
       await click("验证指纹");await input(independent.fingerprint);await state("ready");
       // Fresh explicit pin, then test the actual scoped Git binding and the
       // finite offline budget. Do not refresh automatically on permanent error.
