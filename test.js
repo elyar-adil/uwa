@@ -701,3 +701,11 @@ test("GitHub updater uses fixed unauthenticated endpoint, bounded fetch and glob
   await assert.rejects(fetchReleases("preview",{fetcher:async()=>({ok:true,status:200,url:"https://evil.invalid",headers:new Headers()})}),/来源/);
   assert.deepEqual(await fetchReleases("stable",{fetcher:async()=>new Response("",{status:404})}),[]);
 });
+
+
+test("OpenCode JSON parser binds only its own top-level sessionID",()=>{
+  const events=[];
+  bots.parseEvent({type:"text",sessionID:"ses_actual",thread_id:"other-thread",session_id:"other-session",part:{text:"ok"}},e=>events.push(e),false,"opencode");
+  bots.parseEvent({type:"text",thread_id:"not-opencode",session_id:"also-not-opencode",part:{text:"second"}},e=>events.push(e),false,"opencode");
+  assert.deepEqual(events,[{session:"ses_actual"},{text:"ok"},{text:"second"}]);
+});

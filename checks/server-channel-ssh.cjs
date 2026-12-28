@@ -304,5 +304,33 @@ const nothingSent=scenario=>{
   caseName("reverify-current");
   assert.equal((await call("remotePrimaryView",{primaryId:f.primaryId,botId:f.botId})).id,f.primaryId);
   assert.equal(events().filter(e=>e.type==="plaintext").length,0);
+  // Real signed owner admission on the installed remote daemon. Deliberately
+  // disagree with the already established provider session, not the Uwa ID.
+  channel.closeAll();caseName("provider-continuity-conflict");
+  const conflicting={primaryId:f.primaryId,botId:f.botId,body:"PROVIDER_CONFLICT_HOLD",requestKey:"provider-conflict-first"};
+  const conflictRow=await call("remotePrimaryEnqueue",conflicting);
+  const conflictView=()=>call("remotePrimaryView",{primaryId:f.primaryId,botId:f.botId});
+  const observed=await wait(async()=>{const v=await conflictView();return v.queue.find(r=>r.id===conflictRow.id&&r.state==="running"&&r.taskId);});
+  const launchFile=path.join(f.root,"provider-conflict-order");
+  const launch=await wait(()=>fs.existsSync(launchFile)&&JSON.parse(fs.readFileSync(launchFile,"utf8").trim()));
+  assert.equal(launch.resume,"server-receiver");
+  const waitingConflict=await call("remotePrimaryEnqueue",{...conflicting,body:"PROVIDER_CONFLICT_LATER",requestKey:"provider-conflict-later"});
+  fs.writeFileSync(path.join(f.root,"release-provider-conflict"),"go");
+  const conflicted=await wait(async()=>{const v=await conflictView();return v.queue.find(r=>r.id===conflictRow.id&&r.state==="unknown")&&v;});
+  assert(conflicted.queuePaused);assert.equal(conflicted.queue.find(r=>r.id===waitingConflict.id).state,"pending");
+  assert.throws(()=>process.kill(launch.pid,0),{code:"ESRCH"});
+  assert(!JSON.stringify(conflicted).includes("wrong-remote-session"));assert(!JSON.stringify(conflicted).includes("wrong remote output"));
+  const exact=await call("remotePrimaryEnqueue",conflicting);assert.equal(exact.id,conflictRow.id);assert.equal(exact.taskId,observed.taskId);
+  await assert.rejects(call("remotePrimaryResume",{primaryId:f.primaryId,botId:f.botId}),/unknown|blocked|unconfirmed/i);
+  const remoteState=new DatabaseSync(path.join(dir,"home",".uwa","service","state.sqlite"),{readOnly:true});
+  try{
+    const task=remoteState.prepare("SELECT state,providerSession FROM tasks WHERE id=?").get(observed.taskId);
+    assert.equal(task.state,"unknown");assert.equal(task.providerSession,"server-receiver");
+    assert.equal(remoteState.prepare("SELECT COUNT(*) n FROM task_credentials WHERE taskId=?").get(observed.taskId).n,0);
+    const logs=remoteState.prepare("SELECT event FROM task_events WHERE taskId=? ORDER BY seq").all(observed.taskId).map(r=>JSON.parse(r.event));
+    assert(logs.some(e=>e.providerSessionConflict===true));assert(!JSON.stringify(logs).includes("wrong remote output"));
+  }finally{remoteState.close();}
+  await pause(300);assert.deepEqual(fs.readFileSync(launchFile,"utf8").trim().split("\n").map(JSON.parse),[launch]);
+  console.log("PASS real signed SSH owner observed provider-session mismatch, original ID retained, unknown and later queue blocked, exact key not replayed");
   console.log("PASS actual persistent server handshake/AEAD, one channel multiplexed reads, no-payload wrong node/key/version refusal, lost mutation exact-key reconciliation, idempotent read reconnect and detached daemon autonomy");
 })().catch(error=>{console.error(error);process.exitCode=1;}).finally(()=>channel.closeAll());
