@@ -136,7 +136,10 @@ app.on("browser-window-created",(_,w)=>{
       process.env.UWA_AUTO_CONNECT_CASE="startup-prepare-existing";
       await start("uwa-ci");await wait("!document.querySelector('dialog').open");await state("ready");
       const initial=await saved();assert.equal(initial[0].binding.nodeId,oldKey.nodeId);
-      assert(initial.some(p=>!p.target&&p.root===localRoot));
+      const initialLocal=initial.find(p=>p.defaultWorkspace&&!p.target&&p.root===localRoot);
+      assert(initialLocal);
+      // Welcome names the default workspace rather than exposing its path.
+      const localRecent="[...document.querySelectorAll('#recent button')].filter(b=>b.innerText.trim()==='默认工作区')";
       const priorPin=service("server.lookup",{target:"uwa-ci",nodeId:oldKey.nodeId});
       const reload=async()=>{channel.closeAll();const loaded=new Promise(resolve=>c.once("did-finish-load",resolve));c.reload();await loaded;};
       const globalStage=name=>wait(`document.querySelector('#sshConnectionProgress')?.dataset.stage===${literal(name)}`);
@@ -145,7 +148,10 @@ app.on("browser-window-created",(_,w)=>{
       async function restoringReady(){
         await globalStage("恢复 SSH");
         assert(await js("document.body.classList.contains('starting')&&!document.querySelector('#start').hidden"));
-        assert(await js(`[...document.querySelectorAll('#recent button')].some(b=>b.innerText.includes(${literal(localRoot)}))`));
+        const matchingLocal=(await saved()).filter(p=>p.defaultWorkspace&&!p.target&&p.root===localRoot);
+        assert.deepEqual(matchingLocal,[initialLocal],"The exact saved local workspace must survive passive restore");
+        assert.equal(await js(`${localRecent}.length`),1,"The saved default workspace must have exactly one recent button");
+        assert(await js(`${localRecent}.every(b=>!b.disabled&&b.getClientRects().length)`),"The actual default-workspace button must be visible and enabled");
         assert(await js("!document.querySelector('#openLocal').disabled"));
         await wait("document.querySelector('#sshConnectionProgress small').innerText.match(/[1-9]s/)!==null");
         assert(await js("document.querySelector('#sshConnectionProgress button').innerText==='取消等待'"));
@@ -169,7 +175,7 @@ app.on("browser-window-created",(_,w)=>{
       // cannot hide the newly opened local workspace, show a late error etc.
       process.env.UWA_AUTO_CONNECT_CASE="startup-superseded";
       await reload();await restoringReady();
-      await js(`[...document.querySelectorAll('#recent button')].find(b=>b.innerText.includes(${literal(localRoot)})).click()`);
+      await js(`${localRecent}[0].click()`);
       await wait("document.querySelector('#connection').innerText==='本地工作区'");
       assert(await js("!document.body.classList.contains('starting')&&document.querySelector('#start').hidden"));
       assert(!await js("document.querySelector('#sshConnectionProgress')"));
