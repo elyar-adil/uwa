@@ -21,7 +21,7 @@ LATEST = f"repos/{REPO}/actions/workflows/{policy.WORKFLOW}/runs?branch=main&per
 def jobs():
     items = [{"name": n, "status": "completed", "conclusion": "success",
               "runner_id": 12, "runner_name": "GitHub Actions", "steps": [{}]}
-             for n in sorted(policy.EXPECTED)]
+             for n in sorted(policy.EXPECTED | {MAC})]
     for job in items:
         if job["name"] == MAC:
             job.update(conclusion="cancelled", runner_id=0, runner_name="", steps=[])
@@ -106,6 +106,14 @@ class RetryTest(unittest.TestCase):
         self.check(API(run={**RUN, "run_attempt": 2}), False, payload=event())
         self.check(API(recheck={**RUN, "status": "queued", "run_attempt": 2}), False)
         self.check(API(recheck={**RUN, "id": 124}), False)
+
+    def test_macos_15_also_retryable_but_not_two_mac_jobs(self):
+        response = jobs()
+        next(j for j in response["jobs"] if j["name"] == MAC)["name"] = "build / build (macos-15, mac-arm64, app)"
+        self.check(API(response=response), True)
+        response["jobs"].append({"name": MAC, "status": "completed", "conclusion": "success"})
+        response["total_count"] += 1
+        self.check(API(response=response), False)
 
     def test_no_platform_failure(self):
         response = jobs()

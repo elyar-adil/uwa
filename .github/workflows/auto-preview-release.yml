@@ -4,6 +4,12 @@ on:
     branches: [main]
     paths: ['release-preview.json']
   workflow_dispatch:
+    inputs:
+      mac_runner:
+        description: Apple Silicon runner (macOS 26 is the manual fallback)
+        type: choice
+        options: [macos-15, macos-26]
+        default: macos-15
 permissions:
   contents: read
 concurrency:
@@ -33,6 +39,8 @@ jobs:
   build:
     needs: prepare
     uses: ./.github/workflows/tauri.yml
+    with:
+      mac_runner: ${{ inputs.mac_runner || 'macos-15' }}
   publish:
     needs: [prepare, verify, build]
     if: needs.prepare.outputs.publish_mode == 'auto'

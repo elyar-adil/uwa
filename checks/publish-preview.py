@@ -86,9 +86,10 @@ def recover_run(repo, marker):
         "prepare", "verify / linux",
         "build / build (windows-latest, windows-x64, nsis)",
         "build / build (ubuntu-22.04, linux-x64, deb)",
-        "build / build (macos-26, mac-arm64, app)",
     }
-    if success != expected or len(jobs) != len(expected) + 1 or not any(
+    mac = success & {"build / build (macos-15, mac-arm64, app)",
+                     "build / build (macos-26, mac-arm64, app)"}
+    if len(mac) != 1 or success != expected | mac or len(jobs) != len(expected) + 2 or not any(
         job["name"] == "publish" and job["conclusion"] == "failure" for job in jobs
     ):
         raise ValueError("Recovery requires all three native builds and exact source verification to have succeeded")

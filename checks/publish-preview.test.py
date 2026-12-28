@@ -27,6 +27,9 @@ class PublishTests(unittest.TestCase):
         jobs={"jobs":[{"name":n,"conclusion":"success"} for n in names]+[{"name":"publish","conclusion":"failure"}]}
         with patch.object(publish,"api",side_effect=[run,jobs]):
             self.assertEqual(publish.recover_run("owner/repo",{"run_id":42,"source_sha":source}),(source,42))
+        jobs["jobs"][4]["name"]="build / build (macos-15, mac-arm64, app)"
+        with patch.object(publish,"api",side_effect=[run,jobs]):
+            self.assertEqual(publish.recover_run("owner/repo",{"run_id":42,"source_sha":source}),(source,42))
         jobs["jobs"][2]["conclusion"]="failure"
         with patch.object(publish,"api",side_effect=[run,jobs]):
             with self.assertRaisesRegex(ValueError,"all three"):

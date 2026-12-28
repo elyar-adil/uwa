@@ -8,8 +8,9 @@ from pathlib import Path
 WORKFLOW = "auto-preview-release.yml"
 NAME = "Publish verified desktop preview"
 MAX_RETRIES = 5
+MAC_RUNNERS = {"build / build (macos-15, mac-arm64, app)",
+               "build / build (macos-26, mac-arm64, app)"}
 PLATFORMS = {
-    "build / build (macos-26, mac-arm64, app)",
     "build / build (ubuntu-22.04, linux-x64, deb)",
     "build / build (windows-latest, windows-x64, nsis)",
 }
@@ -58,16 +59,17 @@ def unallocated(job):
 
 def retryable_jobs(response):
     jobs = response.get("jobs", [])
-    if response.get("total_count") != len(EXPECTED) or len(jobs) != len(EXPECTED):
+    if response.get("total_count") != len(EXPECTED) + 1 or len(jobs) != len(EXPECTED) + 1:
         return False
     by_name = {j.get("name"): j for j in jobs}
-    if set(by_name) != EXPECTED or any(j.get("status") != "completed" for j in jobs):
+    mac = set(by_name) & MAC_RUNNERS
+    if len(mac) != 1 or set(by_name) != EXPECTED | mac or any(j.get("status") != "completed" for j in jobs):
         return False
     if any(by_name[n].get("conclusion") != "success" for n in ("prepare", "verify / linux")):
         return False
     if by_name["publish"].get("conclusion") != "skipped":
         return False
-    platforms = [by_name[n] for n in PLATFORMS]
+    platforms = [by_name[n] for n in PLATFORMS | mac]
     return any(unallocated(j) for j in platforms) and all(
         j.get("conclusion") == "success" or unallocated(j) for j in platforms
     )
