@@ -51,6 +51,7 @@ jobs:
           bash checks/upgrade-discovery-ssh-ci.sh
       - run: xvfb-run -a node_modules/.bin/electron --no-sandbox checks/team.cjs
       - run: xvfb-run -a node_modules/.bin/electron --no-sandbox checks/memory-desktop.cjs
+      - run: xvfb-run -a node_modules/.bin/electron --no-sandbox checks/member-identity-desktop.cjs
       - run: xvfb-run -a node checks/daemon-desktop.cjs
       - run: xvfb-run -a node checks/composer-desktop.cjs
       - run: xvfb-run -a node_modules/.bin/electron --no-sandbox checks/queue-reconcile-desktop.cjs

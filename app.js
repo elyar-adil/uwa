@@ -6,6 +6,7 @@ import { chatTimelines } from "./timeline.js";
 import { createReadingPositions, captureReading, restoreReading, readingId, localReadingId, markReading } from "./reading-position.js";
 import { recordTool, activity } from "./activity.js";
 import { contacts, addContact } from "./contacts.js";
+import { catalogIdentityChanges, applyMemberIdentityChanges, hasMemberIdentityChanges } from "./member-identity.js";
 import { showChatMenu } from "./chat-menu.js";
 import { botMentions, canMentionAfter, fileMention, memberAddress, mentionQuery, roomRoute } from "./room.js";
 import { proposalGuide, readProposal } from "./bot-proposals.js";
@@ -1909,39 +1910,31 @@ function refreshBotDefaults(profile, next) {
     if (syncPrimaryIdentity(group, next)) saveGroup(group);
   }
 }
-function syncMemberIdentities(catalog) {
-  const people = new Map(catalog.filter(b => !b.remote).map(b => [b.id,b]));
-  const modified=[];
-  for (const g of groups) {
-    if (g.primary) continue;
-    let changed = false;
-    for (const member of g.bots) {
-      const profile = people.get(member.profileId || (g.mode === "solo" && g.profile?.id));
-      if (!profile) continue;
-      const patch = botIdentity(profile);
-      // A collaborative assignment has editable project-specific duties and
-      // preferences. Only regular chats inherit those from the Bot catalog.
-      if (g.mode !== "room" && g.mode !== "solo") {
-        delete patch.role;
-        delete patch.memory;
-      }
-      if (g.mode === "room") patch.role ||= "参与群聊，按用户要求完成任务。";
-      if (Object.keys(patch).every(k => member[k] === patch[k])) continue;
-      Object.assign(member,patch);
-      if (g.mode === "solo") g.profile = {...profile};
-      changed = true;
+async function syncMemberIdentities(previous, catalog, migrate) {
+  const changes = catalogIdentityChanges(previous, catalog, migrate);
+  if (!changes.size) return;
+  const modified = groups.filter(g => hasMemberIdentityChanges(g, changes));
+  if (!modified.length) return;
+  // Update the stored identity fields in place, not a whole in-memory chat
+  // snapshot. Rendering and queue recovery may materialize default fields
+  // in memory; catalog edits must not persist unrelated changes or replace
+  // a concurrently saved transcript, queue or provider context.
+  const database = await openDb();
+  await new Promise((resolve, reject) => {
+    const tx = database.transaction("tasks", "readwrite");
+    tx.oncomplete = resolve;
+    tx.onabort = () => reject(Error("保存 Bot 身份变更失败，请检查本地磁盘空间"));
+    const store = tx.objectStore("tasks");
+    for (const g of modified) {
+      const read = store.get(g.id);
+      read.onsuccess = () => {
+        if (read.result && applyMemberIdentityChanges(read.result, changes))
+          store.put(read.result);
+      };
     }
-    if (changed) modified.push(g);
-  }
-  if(!modified.length)return;
-  // A catalog migration can touch every conversation of a renamed Bot.
-  // Issue one transaction before any later run or deletion is persisted.
-  try{
-    const tx=db.transaction("tasks","readwrite");
-    const store=tx.objectStore("tasks");
-    tx.onabort=()=>notice("保存 Bot 身份变更失败，请检查本地磁盘空间");
-    for(const g of modified)store.put(g);
-  }catch(e){notice(e);}
+  });
+  for (const g of modified)
+    if (groups.includes(g)) applyMemberIdentityChanges(g, changes);
 }
 // Only the owner's explicit confirmation on a chat card calls this function.
 async function applyBotProposal({ id, name, agent, model, role = "", memory = "" }) {
@@ -2362,7 +2355,7 @@ async function syncProfileCatalog(migrate) {
     : await serviceRequest("bot.list");
   const json = JSON.stringify(next);
   const changed = JSON.stringify(old) !== json;
-  if (migrate || changed) syncMemberIdentities(next);
+  if (changed) await syncMemberIdentities(old, next, migrate);
   if (!changed) return false;
   localStorage["uwa.contacts.profiles"] = json;
   return true;
