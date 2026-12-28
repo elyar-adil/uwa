@@ -24,3 +24,63 @@ Linux headless uses Electron flags `--headless --ozone-platform=headless`, plus 
 ## Recorded result
 
 Linux cloud checkout: complete `npm test` passed 31/31, Vite build passed, real Electron inbox fixture passed in all three screenshot viewports (1360×880 light/dark, 920×600 light), actual complete Electron process restart/one replay passed, composer/queue, team, memory and no-fold sidebar fixtures passed. `UWA_PINNED_GUI=1 UWA_HEADLESS=1 bash checks/remote-ssh-ci.sh` passed using two isolated real loopback SSH listeners (node/root/base isolation and pinned remote task/delegation/cancel). The SSH fixture does not establish remote primary support; remote physical nodes and allocation of a real remote PTY are still outside this acceptance. Screenshots contain only deterministic fixture content, not private project data.
+
+## OpenCode provider identity conflict (matching runtime)
+
+A confirmed Stop still preserves the current established OpenCode provider
+session ID, including an early cancellation before a new JSON event. The
+managed primary/task runner directly resumes that ID after daemon restart;
+no renderer-supplied replacement is accepted. The actual OpenCode CLI adapter
+reads its top-level `sessionID` rather than the Codex/Claude field names.
+Once the managed OpenCode run has a valid provider identity, a contradictory
+session report is not a new continuation: Uwa records a bounded conflict
+marker, revokes the task credential, suppresses the contradictory identity
+and subsequent output, and requests termination of its actual CLI child.
+Only a terminal callback records the execution as unknown; the previous ID
+remains unchanged, and pending user/peer queue admission stays blocked.
+A dead runner with an already persisted conflict does not automatically
+close as a retryable failed turn. Deferred terminal receipts recover the
+same unknown without repeated execution. A direct local owner may explicitly
+reconcile the unknown record using the existing scoped acknowledgement;
+remote unknown execution remains blocked rather than claiming recovery.
+
+Validation: the pre-fix managed daemon incorrectly completed an actual
+fixture continuation that reported a different `sessionID`. The corrected
+`checks/service.test.cjs` regression runs real detached daemon processes and
+an isolated deterministic OpenCode-shaped executable (not a model account).
+It waits for real child exit, checks the original provider ID and absence of
+wrong ID/output, verifies credential/runner revocation, exact-key replay and
+blocked new local and remote admission, then checks explicit local owner
+reconciliation and preserves all existing confirmed-Stop, early-Stop,
+engine-change and daemon-restart tests. `checks/daemon-recovery.test.cjs`
+checks actual isolated runner exit and a deferred terminal event rollback
+with the conflict marker durable. `test.js` verifies the OpenCode event field
+boundary. This does not establish that real OpenCode versions always emit
+session IDs or support live steer, does not change other provider contracts,
+and does not use real provider accounts, physical remote nodes or native
+macOS/Windows. The remote runtime fingerprint changes; older released
+clients/servers must preserve their exact matching runtime. No automatic
+upgrade or implicit old-runtime replacement is enabled by this change.
+
+The real dual OpenSSH signed-owner channel fixture also admits the actual
+remote queued CLI continuation with the previously established provider ID,
+queues another message while the CLI is held, emits a contradictory provider
+session, and confirms the exact remote queue entry and task become unknown.
+The original ID is retained, the actual child exits, the task credential is
+revoked, the later message stays pending and cannot be resumed, and exact-key
+read/reconciliation does not launch the original again. Run with
+`UWA_SERVER_GUI=0 bash checks/server-ssh-ci.sh`; this fixture uses only
+synthetic provider output in disposable local SSH accounts. The separate full
+Electron fixture exposed an existing queue Delete dialog/refresh timing
+failure; this provider-only candidate does not change or waive that GUI gate.
+
+The integrated renderer candidate additionally addresses the independently
+reproduced owner-confirmation/quiet-read contention without changing the
+provider runtime contract: an accepted edit/delete awaits the existing
+signed read, then rechecks the exact original queue revision, visible
+entry, pin, workspace and modal scope before preparing a mutation. It never
+reinterprets an accepted older revision or retries a rejected/unknown
+mutation. The combined SSH/Electron fixture retains the previous known
+failure evidence and verifies actual native owner confirmation while a
+signed read is held, exact mutation count and stale competing-owner
+rejection, alongside the provider conflict and drag controls.

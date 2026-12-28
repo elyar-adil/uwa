@@ -146,8 +146,10 @@ function invocation(q, openCodeMajor=2) {
   }
   return [agent==="opencode" ? require("./local.cjs").managedOpenCode()||agent : agent, args, input];
 }
-function parseEvent(e, emit, primary=false) {
-  const session = e.thread_id || e.session_id || e.sessionID;
+function parseEvent(e, emit, primary=false, engine=null) {
+  // OpenCode's run --format json identifies its top-level provider session
+  // with sessionID; do not substitute fields belonging to other CLIs.
+  const session = engine==="opencode" ? e.sessionID : e.thread_id || e.session_id || e.sessionID;
   if (session) emit({ session });
   const text = (body) => {
     if (body) emit({ text: body });
@@ -459,7 +461,7 @@ function launchBot(q, output, openCodeMajor) {
         reconnecting=false;
         send({connection:"restored"});
       }
-      parseEvent(event, send, q.primary===true && !q.target && !q.expectedNode && ["cli","desktop"].includes(q.origin||"desktop"));
+      parseEvent(event, send, q.primary===true && !q.target && !q.expectedNode && ["cli","desktop"].includes(q.origin||"desktop"),q.agent);
     } catch {
       if (line.trim()) send({ tool: line.slice(0, 500) });
     }

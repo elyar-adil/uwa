@@ -873,3 +873,48 @@ test("Bot pagination filters root and node before paging, and redacts peer bindi
     finish({done:true});
   }
 });
+
+test("a persisted OpenCode session conflict survives actual runner loss and deferred terminal receipt",t=>{
+  const {state,query}=fixture(t);
+  const db=new DatabaseSync(path.join(state,"state.sqlite"));
+  const request={...query,requestKey:"chat-queue:provider-conflict-crash"};
+  function crash(request,terminal){
+    const child=spawnSync(process.execPath,["-e",`
+      const {trackedRun}=require("./service.cjs");
+      const run=trackedRun(${JSON.stringify(request)},()=>{},(_,emit)=>{
+        emit({session:"established-session"});
+        emit({session:"wrong-session"});
+        emit({text:"wrong transcript"});
+        ${terminal?'emit({done:true,exitCode:0});':''}
+      });
+      require("node:fs").writeSync(1,run.id);
+      process.exit(${terminal?'run.pendingResult ? 0 : 1':'0'});
+    `],{cwd:path.join(__dirname,".."),encoding:"utf8",windowsHide:true,timeout:10000});
+    assert.equal(child.status,0,child.stderr);return child.stdout;
+  }
+  function verify(id){
+    const page=service("task.events",{id});
+    assert.equal(page.task.state,"unknown");assert.equal(page.task.providerSession,"established-session");
+    assert(page.events.some(e=>e.event.providerSessionConflict===true));
+    assert(!JSON.stringify(page).includes("wrong-session"));assert(!JSON.stringify(page).includes("wrong transcript"));
+    assert.equal(db.prepare("SELECT count(*) n FROM task_credentials WHERE taskId=?").get(id).n,0);
+    assert.equal(db.prepare("SELECT count(*) n FROM local_chat_runners WHERE taskId=?").get(id).n,0);
+    return page;
+  }
+  try{
+    const lost=crash(request,false);verify(lost);
+    assert.throws(()=>trackedRun({...request,requestKey:"chat-queue:must-not-run"},()=>{},()=>assert.fail("unconfirmed provider replay")),/active or unconfirmed/);
+    // Explicit owner reconciliation is required before another admission.
+    const row=service("task.get",{id:lost});
+    service("task.acknowledgeInterrupted",{id:lost,botId:row.botId,sessionId:row.sessionId,updated:row.updated});
+    db.exec("CREATE TRIGGER reject_conflict_done BEFORE INSERT ON task_events WHEN json_extract(NEW.event,'$.done')=1 BEGIN SELECT RAISE(ABORT,'blocked'); END");
+    const deferred=crash({...request,requestKey:"chat-queue:provider-conflict-deferred"},true);
+    assert.equal(fs.readdirSync(path.join(state,"pending-results")).length,1);
+    assert.equal(service("task.get",{id:deferred}).state,"running");
+    db.exec("DROP TRIGGER reject_conflict_done");
+    const page=verify(deferred);assert.equal(page.events.filter(e=>e.event.done).length,1);
+    assert.equal(page.events.at(-1).event.state,"unknown");
+    assert.equal(fs.readdirSync(path.join(state,"pending-results")).length,0);
+    assert.equal(service("task.events",{id:deferred}).events.length,page.events.length);
+  }finally{db.exec("DROP TRIGGER IF EXISTS reject_conflict_done");db.close();}
+});

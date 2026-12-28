@@ -188,8 +188,33 @@ app.on("browser-window-created",(_,w)=>{
       await js(`document.querySelector('#modal textarea[name=body]').value=${literal(edited)}`);
       const rankEditButton=`${rankRows}.find(r=>r.innerText.includes('GUI_CHANGE_A'))?.querySelector('[data-remote-order=edit]')`;
       await wait(`${rankEditButton}&&!${rankEditButton}.disabled`);
-      channel.closeAll();process.env.UWA_CHANNEL_CASE="gui-edit-lost";fs.writeFileSync(path.join(f.dir,"channel-drop-gui-edit-lost"),"drop");
-      await js("document.querySelector('#modal').requestSubmit()");
+      const mutations=()=>{const db=new DatabaseSync(path.join(f.dir,"home",".uwa","service","state.sqlite"),{readOnly:true});try{return db.prepare("SELECT requestKey,receipt FROM primary_queue_mutations WHERE sessionId=? ORDER BY rowid").all(f.primaryId)}finally{db.close()}};
+      async function holdQuietView(scenario){
+        const held=path.join(f.dir,"channel-hold-"+scenario);
+        channel.closeAll();process.env.UWA_CHANNEL_CASE=scenario;fs.writeFileSync(held,"1");
+        const until=Date.now()+10000;
+        while(!events().some(e=>e.scenario===scenario&&e.type==="hold")){
+          if(Date.now()>until)throw Error("actual signed quiet refresh was not held: "+scenario);await new Promise(r=>setTimeout(r,50));
+        }
+        assert(await js(`document.querySelector('${pane} .remote-primary-view-heading button').disabled`));return held;
+      }
+      async function nativeClick(selector){
+        await js(`(()=>{window.__trustedOwnerConfirm=false;document.querySelector(${literal(selector)}).addEventListener('click',e=>window.__trustedOwnerConfirm=e.isTrusted,{once:true})})()`);
+        const cdp=c.debugger;cdp.attach("1.3");w.focus();c.focus();
+        try{
+          const point=await js(`(()=>{const r=document.querySelector(${literal(selector)}).getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2}})()`);
+          await cdp.sendCommand("Input.dispatchMouseEvent",{type:"mousePressed",...point,button:"left",buttons:1,clickCount:1});
+          await cdp.sendCommand("Input.dispatchMouseEvent",{type:"mouseReleased",...point,button:"left",buttons:0,clickCount:1});
+        }finally{cdp.detach();}
+        assert(await js("window.__trustedOwnerConfirm"));
+      }
+      const editBefore=mutations().length,heldEdit=await holdQuietView("gui-edit-lost");
+      await nativeClick("#modal .primary");
+      await new Promise(r=>setTimeout(r,150));assert.equal(mutations().length,editBefore);
+      assert(await js("document.querySelector('#modal .primary').disabled"));
+      // The current view's response is already held inside the transport;
+      // only the subsequent mutation response is deliberately dropped.
+      fs.writeFileSync(path.join(f.dir,"channel-drop-gui-edit-lost"),"drop");fs.unlinkSync(heldEdit);
       await wait(`document.querySelector('${pane} .remote-primary-composer > small').innerText.includes('队列操作未确认')`);
       assert(await js(`Object.keys(localStorage).filter(k=>k.startsWith('uwa.remote.primary:')).some(k=>JSON.parse(localStorage[k]).order?.action==='edit')`));
       await wait(`[...document.querySelectorAll('${pane} .remote-primary-actions button')].some(b=>b.innerText.includes('核对队列')&&!b.disabled)`);
@@ -197,10 +222,40 @@ app.on("browser-window-created",(_,w)=>{
       await wait(`${rankRows}[0].querySelector('span').textContent===${literal(edited)}`);
       await wait(`!Object.keys(localStorage).filter(k=>k.startsWith('uwa.remote.primary:')).some(k=>JSON.parse(localStorage[k]).order)`);
       assert.equal(await js(`document.querySelector(${literal(composer)}).value`),"KEEP_DRAFT");
+      assert.equal(mutations().length,editBefore+1);assert.equal(events().filter(e=>e.scenario==="gui-edit-lost"&&e.type==="drop").length,1);
       await rankClick("GUI_CHANGE_B","delete");await decide(false);
       await new Promise(r=>setTimeout(r,150));assert(await js(`${rankRows}.some(r=>r.innerText.includes('GUI_CHANGE_B'))`));
-      await rankClick("GUI_CHANGE_B","delete");await decide(true);
+      await rankClick("GUI_CHANGE_B","delete");
+      await wait("!!document.querySelector('dialog.owner-confirm[open]')");
+      // Hold the actual signed quiet-view response while the user confirms.
+      // The held provider prevents legitimate queue state changes.
+      const confirmationCase="gui-confirm-refresh",countBefore=mutations().length,held=await holdQuietView(confirmationCase);
+      await nativeClick("dialog.owner-confirm [data-decision=confirm]");await wait("!document.querySelector('dialog.owner-confirm')");
+      await new Promise(r=>setTimeout(r,150));assert.equal(mutations().length,countBefore);
+      fs.unlinkSync(held);
       await wait(`${rankRows}.length===2`);
+      assert.equal(mutations().length,countBefore+1);
+      assert.equal(events().filter(e=>e.scenario===confirmationCase&&e.type==="hold").length,1);
+      console.log("PASS actual trusted remote Edit/Delete confirmation held across a signed quiet refresh, exact one mutation each, dropped edit ACK reconciled");
+      await rankClick("GUI_CHANGE_CLIPPED","delete");await wait("!!document.querySelector('dialog.owner-confirm[open]')");
+      const staleBefore=mutations().length,staleHeld=await holdQuietView("gui-confirm-stale");
+      // A separately authenticated owner changes the queue revision after
+      // the actual old read response was held. The confirmed delete must
+      // never be reinterpreted at the new revision.
+      process.env.UWA_CHANNEL_CASE="gui-confirm-stale-other";
+      const dialogRequester=channel.createRequester(29),dialogPin=service("server.lookup",endpoint),dialogScope={binding:f.binding,id:f.primaryId,botId:f.botId};
+      const dialogPrior=await dialogRequester.request(dialogPin,"primary.desktopView",dialogScope);
+      const [first,clip]=dialogPrior.queue.filter(q=>q.state==="pending");
+      assert(first.body.includes("GUI_CHANGE_EDITED"));assert(clip.body.includes("GUI_CHANGE_CLIPPED"));
+      const moved=await dialogRequester.request(dialogPin,"primary.queueMove",{...dialogScope,key:"ssh-order:gui-confirm-stale-other",queueId:clip.id,anchorId:first.id,expectedRevision:dialogPrior.queueRevision,position:"before"});
+      assert.equal(moved.resultRevision,dialogPrior.queueRevision+1);
+      await nativeClick("dialog.owner-confirm [data-decision=confirm]");await wait("!document.querySelector('dialog.owner-confirm')");
+      assert.equal(mutations().length,staleBefore+1);fs.unlinkSync(staleHeld);
+      await wait(`${rankRows}[0].innerText.includes('GUI_CHANGE_CLIPPED')&&${rankRows}.length===2`);
+      await wait(`!Object.keys(localStorage).filter(k=>k.startsWith('uwa.remote.primary:')).some(k=>JSON.parse(localStorage[k]).order)`);
+      assert.equal(mutations().length,staleBefore+1,"stale owner confirmation must not commit or be replayed");
+      await rankClick("GUI_CHANGE_CLIPPED","down");await wait(`${rankRows}[0].innerText.includes('GUI_CHANGE_EDITED')`);
+      console.log("PASS signed competing owner changes revision during confirmed Delete; stale user action rejected, both messages preserved");
       await rankClick("GUI_CHANGE_CLIPPED","delete");await decide(true);await wait(`${rankRows}.length===1`);
       assert.equal(await js(`document.querySelector(${literal(composer)}).value`),"KEEP_DRAFT");
       fs.writeFileSync(path.join(f.root,"release-gui-change"),"go");await wait(`document.querySelector('${pane} .remote-primary-queue').hidden`);

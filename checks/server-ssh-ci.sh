@@ -246,6 +246,21 @@ cat > "$temp/bin/opencode" <<'NODE'
 const fs=require("node:fs");
 let prompt="";
 process.stdin.setEncoding("utf8").on("data",v=>prompt+=v).on("end",()=>{
+  const conflict=prompt.match(/PROVIDER_CONFLICT_(HOLD|LATER)/);
+  if(conflict){
+    const index=process.argv.indexOf("--session");
+    fs.appendFileSync("provider-conflict-order",JSON.stringify({marker:conflict[0],resume:index<0?null:process.argv[index+1],pid:process.pid})+"\n");
+    if(conflict[1]==="HOLD"){
+      const timer=setInterval(()=>{if(fs.existsSync("release-provider-conflict")){
+        clearInterval(timer);
+        console.log(JSON.stringify({type:"step_start",sessionID:"wrong-remote-session"}));
+        console.log(JSON.stringify({type:"text",sessionID:"wrong-remote-session",part:{text:"wrong remote output"}}));
+        setInterval(()=>{},1000);
+      }},50);
+      return;
+    }
+    throw Error("Forbidden queued provider launch after session conflict");
+  }
   const changed=prompt.match(/CHANGE_FIXTURE_[A-Z_]+/);
   if(changed){fs.appendFileSync("change-order",changed[0]+"\n");console.log(JSON.stringify({type:"text",sessionID:"server-receiver",part:{text:"CHANGE_REPLY"}}));return;}
   const guiChange=prompt.match(/GUI_CHANGE_[A-Z_]+/);

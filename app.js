@@ -2963,7 +2963,7 @@ function openRemotePrimary(p,bot,sessionId=bot.primaryId){
   }catch(error){storageOk=false;notice("无法读取远端草稿，发送已禁用");}
   input.value=persisted.draft||"";
   const guard=imeGuard(input);
-  let generation=0,disposed=false,verified=false,sending=false,queueView=null,refreshing=false;
+  let generation=0,disposed=false,verified=false,sending=false,queueView=null,refreshing=false,refreshCompletion=null;
   let pinnedProof=null,recovery=null,historyDialog=null,incomingOpen=false,remoteDrag=null,remoteDragTimer=null;
   const closeHistory=()=>{if(historyDialog?.open)historyDialog.close();};
   const clearRemoteData=()=>{endRemoteDrag();closeHistory();verified=false;log.replaceChildren();queuePane.replaceChildren();queuePane.hidden=true;incomingPane.replaceChildren();incomingPane.hidden=true;queueView=null;};
@@ -3080,6 +3080,10 @@ function openRemotePrimary(p,bot,sessionId=bot.primaryId){
     finally{sending=false;if(!disposed){controls();paint();}}
   }
   async function queueOrder(entry,anchor,position,reconcile=false,change=null,drag=null){
+    // Explicit edit/delete confirmation can arrive during a quiet read.
+    // Let that already-started read settle before persisting a mutation;
+    // never create an intent against a newer revision or different pin.
+    if(change&&refreshCompletion)await refreshCompletion;
     if(!verified||!pinnedReadReady()||!pinnedProof||!storageOk||sending||refreshing||guard.active||
       remoteCatalogKey(t.p)!==t.remoteIdentity||t.p.serverSetupPending||!Number.isSafeInteger(queueView?.queueRevision)){if(change)throw Error("队列暂不可操作，请稍后重试。");return;}
     // A drop is a request against the captured authoritative revision, not
@@ -3094,7 +3098,9 @@ function openRemotePrimary(p,bot,sessionId=bot.primaryId){
     }else{
       if(intent||persisted.intent||persisted.withdraw||serverSealed(t.p)||queueView.admissionSealed||
         entry?.state!=="pending"||entry.taskId!==null||(!change&&(anchor?.state!=="pending"||anchor.taskId!==null))){if(change)throw Error("队列暂不可操作，请刷新后重试。");return;}
-      if(change&&(!queueView.queueChanges||active!==t||queueView.queueRevision!==change.revision||
+      if(change&&(!queueView.queueChanges||active!==t||disposed||scope!==change.scope||!sameServerProof(proof,change.proof)||
+        queueView.queueRevision!==change.revision||
+        (change.dialogEpoch!==undefined&&(modalGeneration!==change.dialogEpoch||!$("dialog").open))||
         !queueView.queue.some(x=>x.id===entry.id&&x.state==="pending"&&x.taskId===null&&x.body===entry.body)))throw Error("队列已变化，请重新打开操作。");
       intent={requestKey:(change?"ssh-change:":"ssh-order:")+crypto.randomUUID(),expectedRevision:queueView.queueRevision,
         queueId:entry.id,...(change?{action:change.action,...(change.action==="edit"?{body:change.body}:{})}:{anchorId:anchor.id,position}),binding:{...snapshot.binding},proof};
@@ -3116,19 +3122,20 @@ function openRemotePrimary(p,bot,sessionId=bot.primaryId){
       notice(error);void t.refresh();
     }finally{sending=false;if(!disposed){controls();paint();}}
   }
+  const queueChangeScope=()=>({revision:queueView?.queueRevision,scope:t.remoteIdentity,proof:pinnedProof&&{...pinnedProof}});
   function editRemoteQueued(entry){
     if(entry.clipped||!queueView?.queueChanges)return;
-    const revision=queueView.queueRevision;
+    const captured=queueChangeScope(),dialogEpoch=modalGeneration+1;
     modal("编辑待发送消息",[["body","消息",entry.body,"textarea"]],async({body})=>{
       if(!body.trim()||new TextEncoder().encode(body).length>16384)throw Error("消息必须为 1–16384 字节");
       if(body===entry.body)return;
-      await queueOrder(entry,null,null,false,{action:"edit",body,revision});
+      await queueOrder(entry,null,null,false,{...captured,action:"edit",body,dialogEpoch});
     });
   }
   async function deleteRemoteQueued(entry){
-    const revision=queueView?.queueRevision;
+    const captured=queueChangeScope();
     if(await confirmOwner("删除这条尚未开始的队列消息？不会恢复到草稿。")){
-      try{await queueOrder(entry,null,null,false,{action:"delete",revision});}catch(error){notice(error);}
+      try{await queueOrder(entry,null,null,false,{...captured,action:"delete"});}catch(error){notice(error);}
     }
   }
   // This is an explicit read-only disclosure, not a new send/stop/retry.
@@ -3346,10 +3353,13 @@ function openRemotePrimary(p,bot,sessionId=bot.primaryId){
       // dispatch an unbounded retry loop or reset the finite budget.
       recovery.nextAt=null;
     }else if(recovering){recovery.attempts=0;recovery.nextAt=null;}
-    refreshing=true;refresh.disabled=true;controls();
-    if(recovering)status.textContent="正在重连 · 核对原 Server 与工作区…";
-    else if(!quiet)status.textContent="正在核对远端身份与读取真实历史…";
+    let completeRefresh;
+    const completion=new Promise(resolve=>{completeRefresh=resolve;});
+    refreshCompletion=completion;refreshing=true;
     try{
+      refresh.disabled=true;controls();
+      if(recovering)status.textContent="正在重连 · 核对原 Server 与工作区…";
+      else if(!quiet)status.textContent="正在核对远端身份与读取真实历史…";
       let recoveredHealth,recoveredCatalog;
       if(recovering){
         if(!expected||observed?.previousSelected||!snapshot.serverRequired)throw Error("原 Server 身份或模式已变化，请重新打开会话");
@@ -3421,7 +3431,10 @@ function openRemotePrimary(p,bot,sessionId=bot.primaryId){
         }
         if(current===t.p)records(t.p);
       }
-    }finally{refreshing=false;if(!disposed){refresh.disabled=false;controls();paint();if(token!==generation&&active===t)void t.refresh();}}
+    }finally{
+      refreshing=false;if(refreshCompletion===completion)refreshCompletion=null;completeRefresh();
+      if(!disposed){refresh.disabled=false;controls();paint();if(token!==generation&&active===t)void t.refresh();}
+    }
   };
   controls();records(p);paint();void t.refresh();
 }

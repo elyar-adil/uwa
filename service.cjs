@@ -978,6 +978,10 @@ function closeInterrupted(db, id, error) {
   db.prepare("INSERT INTO task_events(taskId,time,event) VALUES (?,?,?)")
     .run(id, now, JSON.stringify({taskId:id, done:true, state:"failed", error}));
 }
+const providerConflictError="OpenCode 会话身份发生变化；原请求的执行结果未知，请核对原会话后再继续。";
+function hasProviderConflict(db,id) {
+  return !!db.prepare("SELECT 1 FROM task_events WHERE taskId=? AND json_extract(event,'$.providerSessionConflict')=1 LIMIT 1").get(id);
+}
 function expire(db) {
   // Recover a final reply before considering an interrupted runner. A trigger,
   // disk or lock failure must not convert that reply into "runner lost".
@@ -987,8 +991,15 @@ function expire(db) {
   // failure. Desktop chat and scheduled admissions hold a PID until the
   // associated terminal state, transcript and receipt are committed together.
   for (const {taskId,pid} of db.prepare("SELECT taskId,pid FROM local_chat_runners").all()) {
-    if (!pending?.has(taskId) && pid !== process.pid && runnerGone(pid))
-      closeInterrupted(db,taskId,"后台服务已中断，未收到执行结果。原消息未重发，可以继续聊天。");
+    if (!pending?.has(taskId) && pid !== process.pid && runnerGone(pid)) {
+      if(hasProviderConflict(db,taskId)){
+        // A proven session mismatch is not an ordinary interrupted callback.
+        // Do not automatically make the original conversation runnable.
+        updateTask(db,taskId,row=>({...row,state:"unknown",error:providerConflictError}));
+        db.prepare("DELETE FROM task_credentials WHERE taskId=?").run(taskId);
+        db.prepare("DELETE FROM local_chat_runners WHERE taskId=?").run(taskId);
+      }else closeInterrupted(db,taskId,"后台服务已中断，未收到执行结果。原消息未重发，可以继续聊天。");
+    }
   }
   db.prepare(
     "UPDATE tasks SET state='unknown' WHERE state IN ('running','cancelling') AND updated<?",
@@ -2420,22 +2431,32 @@ function commitEvents(db, id, events, {cancelled,managed,delegates}) {
   for (const event of events) {
     const logged = {...event,taskId:id};
     if (event.done) {
+      const conflict=managed&&current.agent==="opencode"&&(event.providerSessionConflict===true||hasProviderConflict(db,id));
+      if(conflict)logged.error=providerConflictError;
       if (delegates && abandonDelegations(db,id) && !logged.error)
         logged.error = "Parent ended with unfinished delegations";
       const failed = !!logged.error;
       const final = updateTask(db,id,row => ({
         ...row,
-        state: cancelled && failed ? (row.target ? "unknown" : "cancelled") : failed ? "failed" : "completed",
+        state: conflict ? "unknown" : cancelled && failed ? (row.target ? "unknown" : "cancelled") : failed ? "failed" : "completed",
         exitCode: Number.isInteger(event.exitCode) ? event.exitCode : null,
-        error: failed ? "Agent execution failed; see original session output" : null,
+        error: conflict ? providerConflictError : failed ? "Agent execution failed; see original session output" : null,
         // Raw provider diagnostics can include unrelated private information.
-        inboxError: failed ? /ENOENT/.test(String(logged.error))
+        inboxError: conflict ? providerConflictError : failed ? /ENOENT/.test(String(logged.error))
           ? "Configured receiver engine executable is unavailable"
           : "Receiver execution failed" + (Number.isInteger(event.exitCode) ? " (exit code " + event.exitCode + ")" : "") + "; inspect the receiver task"
           : null,
         inboxFinalText:event.text,
       }));
       logged.state = final.state;
+      if(conflict){
+        // The actual child has exited. Unknown still blocks new admission,
+        // but its execution credentials/runner are no longer live.
+        db.prepare("DELETE FROM task_credentials WHERE taskId=?").run(id);
+        db.prepare("DELETE FROM local_chat_runners WHERE taskId=?").run(id);
+      }
+    } else if (event.providerSessionConflict===true&&managed&&current.agent==="opencode") {
+      db.prepare("DELETE FROM task_credentials WHERE taskId=?").run(id);
     } else if (event.session && (!managed || validProviderSession(event.session))) {
       updateTask(db,id,row => ({...row,providerSession:String(event.session)}));
     }
@@ -2553,6 +2574,7 @@ function trackedRun(q, emit, runner) {
     delegationRun,
     watcher,
     lastReconcile = 0;
+  let boundProviderSession=entry.providerSession,continuityConflict=false;
   const pending = [];
   const policy = () => ({cancelled,managed:!!primaryContext,delegates:!!(q.allowDelegation && credential)});
   function checkpoint() {
@@ -2594,6 +2616,24 @@ function trackedRun(q, emit, runner) {
   }
   function finish(event) {
     if (done) return;
+    // Managed OpenCode JSON events identify the actual provider session.
+    // A resumed or newly established session must never be silently replaced.
+    // Keep raw disallowed IDs/output out of the transcript and wait for the
+    // actual child exit before recording terminal unknown.
+    if(primaryContext&&q.agent==="opencode"){
+      if(!continuityConflict&&event.session){
+        if(boundProviderSession&&event.session!==boundProviderSession){
+          continuityConflict=true;
+          pending.push({providerSessionConflict:true});
+          if(!retry)flush();
+          queueMicrotask(()=>{try{child?.kill();}catch{};try{delegationRun?.cancel();}catch{}});
+        }else if(validProviderSession(event.session))boundProviderSession=event.session;
+      }
+      if(continuityConflict){
+        if(!event.done)return;
+        event={done:true,exitCode:event.exitCode,signal:event.signal,error:providerConflictError,providerSessionConflict:true};
+      }
+    }
     pending.push({...event});
     if (event.done) {
       done = true;
@@ -2612,7 +2652,7 @@ function trackedRun(q, emit, runner) {
     try { delegationRun?.cancel(); } catch {}
   }
   function kick() {
-    if (done || cancelled || !q.allowDelegation || !credential) return;
+    if (done || cancelled || continuityConflict || !q.allowDelegation || !credential) return;
     lastReconcile = Date.now();
     try {
       if (delegationRun) {

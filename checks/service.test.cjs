@@ -1824,9 +1824,20 @@ process.stdin.setEncoding("utf8").on("data",chunk=>prompt+=chunk).on("end",()=>{
   const index=process.argv.findIndex(v=>v==="--session"||v==="--resume");
   const resumed=index<0?null:process.argv[index+1];
   const id=resumed||("fixture-"+randomUUID());
-  fs.appendFileSync(process.env.UWA_CONTINUITY_LOG,JSON.stringify({marker,resumed,id})+"\\n");
+  fs.appendFileSync(process.env.UWA_CONTINUITY_LOG,JSON.stringify({marker,resumed,id,pid:process.pid})+"\\n");
   if(marker==="HOLD_NO_EVENT"||marker==="FIRST_NO_ID"){setInterval(()=>{},1000);return;}
   if(marker==="FIRST_INVALID"){console.log(JSON.stringify({type:"step_start",sessionID:"invalid/session"}));setInterval(()=>{},1000);return;}
+  if(["SESSION_MISMATCH","REMOTE_MISMATCH"].includes(marker)){
+    const mismatch=()=>{
+      console.log(JSON.stringify({type:"step_start",sessionID:"wrong-conversation"}));
+      console.log(JSON.stringify({type:"text",sessionID:"wrong-conversation",part:{text:"wrong conversation output"}}));
+      if(marker==="SESSION_MISMATCH")setInterval(()=>{},1000); // real child must be terminated
+    };
+    if(marker==="SESSION_MISMATCH"){
+      const gate=setInterval(()=>{if(fs.existsSync(process.env.UWA_CONTINUITY_LOG+".mismatch")){clearInterval(gate);mismatch();}},30);
+    }else mismatch();
+    return;
+  }
   console.log(JSON.stringify({type:"step_start",sessionID:id}));
   if(marker==="HOLD_FIRST"||marker==="REMOTE_HOLD"){setInterval(()=>{},1000);return;}
   if(marker==="FAIL"){console.error("isolated provider failure");process.exitCode=4;return;}
@@ -1927,6 +1938,46 @@ process.stdin.setEncoding("utf8").on("data",chunk=>prompt+=chunk).on("end",()=>{
   assert.equal(invocations().find(v=>v.marker==="REMOTE_AFTER").resumed,remoteId);
   assert.deepEqual(invocations().map(v=>v.marker),["HOLD_FIRST","AFTER_STOP","HOLD_NO_EVENT","AFTER_EARLY_STOP","FAIL","AFTER_FAILURE","FIRST_NO_ID","AFTER_NO_ID","FIRST_INVALID","AFTER_INVALID","ENGINE_CHANGE","ENGINE_BACK","REMOTE_HOLD","REMOTE_AFTER"]);
   assert.equal(service("task.list").length,14);
+
+  // A provider that ignores the exact --session is not a successful turn.
+  // The established ID, original durable key and queue lane must stay bound.
+  const mismatchKey="chat-queue:"+scope.sessionId+":"+scope.sessionId+":mismatch";
+  const mismatch=await launch(scope,"SESSION_MISMATCH",{origin:"desktop",requestKey:mismatchKey});
+  const beforeMismatchDb=new (require("node:sqlite").DatabaseSync)(path.join(process.env.UWA_STATE_DIR,"state.sqlite"),{readOnly:true});
+  try{
+    assert.equal(beforeMismatchDb.prepare("SELECT count(*) n FROM task_credentials WHERE taskId=?").get(mismatch.id).n,1);
+    assert.equal(beforeMismatchDb.prepare("SELECT count(*) n FROM local_chat_runners WHERE taskId=?").get(mismatch.id).n,1);
+  }finally{beforeMismatchDb.close();}
+  fs.writeFileSync(fixtureLog+".mismatch","go");
+  const mismatchFinal=await wait(()=>!["running","cancelling"].includes(row(mismatch.id).state)&&row(mismatch.id));running=null;
+  const oldId=invocations().find(v=>v.marker==="ENGINE_BACK").id;
+  assert.equal(mismatchFinal.state,"unknown");assert.equal(mismatchFinal.providerSession,oldId);
+  assert.throws(()=>process.kill(invocations().find(v=>v.marker==="SESSION_MISMATCH").pid,0),{code:"ESRCH"});
+  const stateDb=new (require("node:sqlite").DatabaseSync)(path.join(process.env.UWA_STATE_DIR,"state.sqlite"),{readOnly:true});
+  try{
+    assert.equal(stateDb.prepare("SELECT count(*) n FROM task_credentials WHERE taskId=?").get(mismatch.id).n,0);
+    assert.equal(stateDb.prepare("SELECT count(*) n FROM local_chat_runners WHERE taskId=?").get(mismatch.id).n,0);
+  }finally{stateDb.close();}
+  const mismatchEvents=service("task.events",{id:mismatch.id,after:0}).events.map(v=>v.event);
+  assert(mismatchEvents.some(e=>e.providerSessionConflict===true));
+  assert(!JSON.stringify(mismatchEvents).includes("wrong-conversation"));
+  assert(!JSON.stringify(mismatchEvents).includes("wrong conversation output"));
+  await assert.rejects(daemon.start({...scope,origin:"desktop",prompt:"CONTINUITY_TEST:FORBIDDEN_AFTER_MISMATCH",requestKey:"continuity:FORBIDDEN_AFTER_MISMATCH"}),/active or unconfirmed execution/);
+  const same=await daemon.start({...scope,origin:"desktop",prompt:"CONTINUITY_TEST:SESSION_MISMATCH",requestKey:mismatchKey});
+  assert.equal(same.id,mismatch.id);assert.equal(invocations().filter(v=>v.marker==="SESSION_MISMATCH").length,1);
+  // Only an explicit scoped owner acknowledgement can close this direct
+  // local unknown. The recorded original ID/history remains inspectable.
+  const closed=service("task.acknowledgeInterrupted",{id:mismatch.id,botId:scope.botId,sessionId:scope.sessionId,updated:mismatchFinal.updated});
+  assert.equal(closed.state,"failed");assert.equal(closed.providerSession,oldId);
+  assert.notEqual((await complete(await launch(scope,"AFTER_OWNER_RECONCILE"))).providerSession,oldId);
+  assert.equal(invocations().find(v=>v.marker==="AFTER_OWNER_RECONCILE").resumed,null);
+
+  const lost=enqueue("REMOTE_MISMATCH"),later=enqueue("REMOTE_FORBIDDEN_AFTER_MISMATCH");
+  const unknown=await wait(()=>{const q=remoteQueue(lost.id);return q?.state==="unknown"&&q;});
+  assert.equal(row(unknown.taskId).providerSession,remoteId);
+  assert(view().queuePaused);assert.equal(remoteQueue(later.id).state,"pending");
+  assert.throws(()=>service("primary.queueResume",remoteScope),/unknown|blocked|unconfirmed/i);
+  assert(!invocations().some(v=>v.marker==="REMOTE_FORBIDDEN_AFTER_MISMATCH"));
 });
 
 test("remote primary owner rank CAS is durable, immutable, bounded and rechecks stale admission",t=>{
