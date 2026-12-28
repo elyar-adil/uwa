@@ -103,13 +103,31 @@ app.on("browser-window-created", (_, w) => {
         const [created] = cli("bot", "list");
         assert.equal(created.agent, "opencode");
         assert.equal(await js("document.querySelector('#records .botName').textContent.trim()"), created.name);
-        assert(
-          await js(`
-          getComputedStyle(document.querySelector("main > header")).webkitAppRegion === "drag" &&
-          getComputedStyle(document.querySelector("#side")).webkitAppRegion === "no-drag" &&
-          document.querySelector("#side").getBoundingClientRect().right <= innerWidth - 150
-        `),
-        );
+        // Linux now has a real custom caption strip inside the draggable header.
+        // Verify its hit regions and actual clearance, not the former native strip's fixed width.
+        const chrome = await js(`(()=>{
+          const header=document.querySelector("main > header"), side=document.querySelector("#side"),
+            strip=header.querySelector(".window-controls"), buttons=[...strip.querySelectorAll("button")];
+          const region=e=>{const r=e.getBoundingClientRect();return {
+            left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height,
+            drag:getComputedStyle(e).webkitAppRegion,disabled:!!e.disabled,id:e.id,
+            insideHeader:header.contains(e),hit:document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.closest("button")===e
+          }};
+          return {viewport:innerWidth,header:region(header),side:region(side),strip:region(strip),buttons:buttons.map(region)};
+        })()`);
+        assert.equal(chrome.header.drag,"drag");
+        assert.equal(chrome.side.drag,"no-drag");
+        assert(chrome.side.hit&&!chrome.side.disabled,"The workspace side control must be hittable");
+        assert.equal(chrome.strip.drag,"no-drag");
+        assert(chrome.strip.insideHeader && chrome.strip.width>0 && chrome.strip.height>0 &&
+          chrome.strip.right<=chrome.viewport && chrome.side.right+8<=chrome.strip.left,
+          "Workspace controls must be separate from the actual caption strip: "+JSON.stringify(chrome));
+        assert.deepEqual(chrome.buttons.map(b=>b.id),["winMin","winMax","winClose"]);
+        assert(chrome.buttons.every((b,i)=>b.insideHeader && b.drag==="no-drag" && b.hit && !b.disabled &&
+          b.width>0 && b.height>0 && b.left>=chrome.strip.left && b.right<=chrome.strip.right &&
+          b.top>=chrome.strip.top && b.bottom<=chrome.strip.bottom &&
+          (i===0 || chrome.buttons[i-1].right<=b.left)),
+          "Caption controls must be visible, separate and independently hittable: "+JSON.stringify(chrome));
         const toggleRect=await js('JSON.stringify(document.querySelector("#collapse").getBoundingClientRect())');
         await js('window.__fixtureToggle=document.querySelector("#collapse");window.__fixtureToggle.click()');
         assert(await js('document.body.classList.contains("leftOff") && document.querySelector("#collapse")===window.__fixtureToggle && window.__fixtureToggle.getAttribute("aria-expanded")==="false"'));
@@ -212,8 +230,15 @@ app.on("browser-window-created", (_, w) => {
         await js(
           "document.querySelector('#brief').value='工作流集成测试';document.querySelector('#dispatch').click()",
         );
-        await wait('document.querySelectorAll(".lane textarea").length===2');
-        await js('document.querySelector("#board .primary").click()');
+        await wait('document.querySelectorAll(".flow-plan .flow-assignment textarea").length===2');
+        const assignments=await js(`Array.from(document.querySelectorAll(".flow-plan .flow-assignment")).map(card=>({id:card.dataset.step,name:card.querySelector(".flow-member strong").textContent,value:card.querySelector("textarea").value}))`);
+        assert.equal(new Set(assignments.map(a=>a.id)).size,2);
+        assert.equal(new Set(assignments.map(a=>a.name)).size,2);
+        assert.deepEqual(assignments.map(a=>a.value),["实现功能","编写测试"]);
+        assert(await js('document.querySelector(".flow-plan .flow-plan-foot small").innerText.includes("独立工作树") && !document.querySelector(".flow-approve").disabled'));
+        const beforeApproval=path.join(root,".uwa-worktrees");
+        assert(!fs.existsSync(beforeApproval) || fs.readdirSync(beforeApproval).every(id=>!fs.existsSync(path.join(beforeApproval,id,"result.txt"))),"No worker result may be produced before approval");
+        await js('document.querySelector(".flow-plan .flow-approve").click()');
         await wait('document.body.innerText.includes("集成测试汇总")');
         const trees = path.join(root, ".uwa-worktrees");
         assert.equal(
@@ -231,8 +256,14 @@ app.on("browser-window-created", (_, w) => {
       await wait('!!document.querySelector("#records button.active")');
 
       await wait('document.body.innerText.includes("集成测试汇总")');
-      assert.equal(await js('document.querySelectorAll(".lane").length'), 1);
+      // Workflow approval intentionally selects all workers; that focus is durable.
+      const restored=await js(`Array.from(document.querySelectorAll("#board .lane > .log")).map(log=>({id:log.id,text:log.innerText}))`);
+      assert.equal(restored.length,3);
+      assert.equal(new Set(restored.map(log=>log.id)).size,3);
+      assert.equal(restored.filter(log=>log.text.includes("集成测试汇总")).length,1);
+      assert.equal(restored.filter(log=>!log.text.includes("集成测试汇总")&&log.text.includes("任务完成")).length,2);
       await js("document.querySelector('#scope select').selectedIndex=1;document.querySelector('#scope select').dispatchEvent(new Event('change'))");
+      await wait('document.querySelectorAll("#board .lane").length===1');
       assert(
         await js(
           "document.querySelector('.log').id === 'log-'+document.querySelector('#scope select').value",

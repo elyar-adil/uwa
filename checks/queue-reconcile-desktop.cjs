@@ -66,8 +66,14 @@ app.on("browser-window-created",(_,window)=>{
     const g=await readGroup(session),b=g.bots[0];
     assert.equal(b.log.filter(m=>m.kind==="user"&&m.body===text&&m.taskId===id).length,1);
     assert.equal(b.log.filter(m=>m.kind==="reply"&&m.body==="RESULT_"+text&&m.taskId===id).length,1);
-    const visible=await js(`(()=>{const log=document.querySelector('.lane .log');return {user:[...log.querySelectorAll('.msg.user')].filter(e=>e.innerText.trim()===${JSON.stringify(text)}).length,reply:[...log.querySelectorAll('.msg.reply')].filter(e=>e.innerText.trim()===${JSON.stringify("RESULT_"+text)}).length}})()`);
-    assert.deepEqual(visible,{user:1,reply:1});
+    // The primary reply includes a separate author header and receipt/actions.
+    // Count the actual visible reply body exactly, and its owner separately.
+    const visible=await js(`(()=>{const log=document.querySelector('.lane .log');const shown=e=>!!e.getClientRects().length;
+      const user=[...log.querySelectorAll('.msg.user')].filter(e=>shown(e)&&e.innerText.trim()===${JSON.stringify(text)});
+      const replies=[...log.querySelectorAll('.msg.reply')].filter(e=>shown(e)&&[...e.querySelectorAll(':scope > p')].map(p=>p.innerText.trim()).join('\\n')===${JSON.stringify("RESULT_"+text)});
+      const author=replies.filter(e=>{const a=e.querySelector(':scope > .reply-author');return a&&shown(a)&&a.innerText.trim()===${JSON.stringify(bot.name)}});
+      return {user:user.length,reply:replies.length,author:author.length}})()`);
+    assert.deepEqual(visible,{user:1,reply:1,author:1});
    }
    // Already-admitted active run: original desktop acknowledgement is lost;
    // cached message includes only the persisted admission intent.
