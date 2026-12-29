@@ -892,3 +892,16 @@ body > article > header button svg {width: 15px;height: 15px;stroke-width: 1.75}
 .remote-overview-context:last-child {border-bottom:0}
 .remote-overview-context[data-stale="true"] small {color:var(--muted)}
 @media(max-width:540px){.remote-overview-dialog.inbox{padding:14px;width:94vw}.remote-overview-context,.remote-overview-workspace{padding:8px 4px}}
+
+.remote-primary-view-heading .remote-inbox-settings-open {width:auto;flex:none}
+.remote-inbox-settings.inbox {width:min(520px,92vw);max-height:88vh;overflow:auto}
+.remote-inbox-settings-head {align-items:center;gap:8px}
+.remote-inbox-settings-head h2 {margin:0;font-size:17px}
+.remote-inbox-settings-root {font:12px/1.5 ui-monospace,monospace;color:var(--muted);overflow-wrap:anywhere;margin:8px 0 14px}
+.remote-inbox-settings-summary {font-weight:600;font-size:14px;margin:12px 0}
+.remote-inbox-settings-panel p {font-size:13px;line-height:1.5;margin:10px 0}
+.remote-inbox-settings-panel small {overflow-wrap:anywhere}
+.remote-inbox-settings-confirm {flex-direction:row;align-items:flex-start;gap:8px;margin:12px 0;cursor:pointer}
+.remote-inbox-settings-confirm input {width:auto;flex:none;margin-top:3px}
+.remote-inbox-settings-actions {flex-wrap:wrap;gap:8px;margin-top:12px}
+.remote-inbox-settings-actions button,.remote-inbox-settings-head button {width:auto}

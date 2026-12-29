@@ -113,6 +113,18 @@ function database(busyTimeout = 5000) {
     const fence = hasEpochs ? sealedEpoch(db) : null;
     if (fence || (installedSchema && installedSchema === schemaCatalog(db))) return {db, fence};
     db.exec(`CREATE TABLE IF NOT EXISTS profiles (id TEXT PRIMARY KEY, name TEXT COLLATE NOCASE NOT NULL UNIQUE, data TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS bot_inbox_control (
+      botId TEXT PRIMARY KEY, revision INTEGER NOT NULL, paused INTEGER NOT NULL CHECK(paused IN (0,1))
+    );
+    CREATE TABLE IF NOT EXISTS bot_inbox_receipts (
+      requestKey TEXT PRIMARY KEY, botId TEXT NOT NULL, fingerprint TEXT NOT NULL, receipt TEXT NOT NULL
+    );
+    CREATE TRIGGER IF NOT EXISTS bot_inbox_profile_revision AFTER UPDATE OF data ON profiles
+      WHEN OLD.data IS NOT NEW.data BEGIN
+      INSERT INTO bot_inbox_control VALUES(NEW.id,1,0)
+        ON CONFLICT(botId) DO UPDATE SET revision=revision+1,
+          paused=CASE WHEN json_extract(OLD.data,'$.inboxRoot') IS NOT json_extract(NEW.data,'$.inboxRoot') THEN 0 ELSE paused END;
+    END;
     CREATE TABLE IF NOT EXISTS deleted_profiles (id TEXT PRIMARY KEY);
     CREATE TABLE IF NOT EXISTS service_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS task_credentials (digest TEXT PRIMARY KEY, taskId TEXT NOT NULL UNIQUE REFERENCES tasks(id));
@@ -470,7 +482,7 @@ function desktopPrimaryCatalog(db,data) {
       const bot=JSON.parse(row.data);
       if(bot.remote)return null;
       return {id:row.botId,primaryId:row.primaryId,name:bot.name,agent:bot.agent,
-        inbox:bot.inboxRoot===binding.root,
+        inbox:bot.inboxRoot===binding.root&&!inboxControl(db,bot.id).paused,
         tasks:db.prepare("SELECT id,created FROM remote_task_sessions WHERE primaryId=? AND state='created' ORDER BY rowid DESC").all(row.primaryId)};
     }).filter(Boolean);
   return {binding,bots};
@@ -550,6 +562,66 @@ function managedConversationForRun(db,q) {
 }
 // Pending incoming messages are already attached to the authoritative
 // primary at submission. Do not let newer history displace unstarted work.
+function inboxControl(db,botId){
+  const r=db.prepare("SELECT revision,paused FROM bot_inbox_control WHERE botId=?").get(botId)||{revision:0,paused:0};
+  if(!Number.isSafeInteger(r.revision)||r.revision<0||![0,1].includes(r.paused))throw Error("Invalid durable inbox configuration");
+  return r;
+}
+function inboxWorkspaceSnapshot(db,primary,bot,binding,fence){
+  const control=inboxControl(db,bot.id),mode=!bot.inboxRoot?"manual":bot.inboxRoot!==binding.root?"other":control.paused?"paused":"active";
+  const pending=db.prepare(`SELECT COUNT(*) n FROM primary_messages p JOIN messages m ON m.id=p.messageId
+    JOIN message_routes r ON r.messageId=m.id WHERE p.sessionId=? AND r.nodeId=? AND r.root=? AND m.recipientId=?
+    AND m.state='pending' AND r.taskId IS NULL`).get(primary.id,primary.nodeId,primary.root,bot.id).n;
+  const cutoff=Date.now()-expiry;
+  const counts=db.prepare(`SELECT COALESCE(SUM(state='unknown' OR updated<?),0) unknown,
+    COALESCE(SUM(state<>'unknown' AND updated>=?),0) active FROM tasks
+    WHERE botId=? AND state IN ('running','cancelling','unknown')`).get(cutoff,cutoff,bot.id);
+  return {schema:1,binding,id:primary.id,botId:bot.id,revision:control.revision,mode,pending,
+    active:counts.active,unknown:counts.unknown,sealed:!!fence};
+}
+function desktopInboxSettings(db,method,data,context,fence){
+  if(context.inboxSettingsOwner!==true||!context.expectedNode||context.expectedNode!==data.binding?.nodeId)
+    throw Error("Verified current owner inbox configuration required");
+  const {primary,bot,binding}=queueScope(db,data);
+  if(primary.kind==="task"||bot.remote)throw Error("Inbox is bound only to the Bot's original primary workspace");
+  const projection=()=>inboxWorkspaceSnapshot(db,primary,getProfile(db,bot.id),binding,fence);
+  if(method==="primary.desktopInboxSettings")return projection();
+  if(typeof data.key!=="string"||!/^ssh-inbox:[a-zA-Z0-9_.-]{1,120}$/.test(data.key)||
+     !["enable","pause"].includes(data.action)||!Number.isSafeInteger(data.expectedRevision)||data.expectedRevision<0||
+     !Number.isSafeInteger(data.expectedPending)||data.expectedPending<0||data.confirmed!==true)
+    throw Error("Explicit confirmed inbox configuration and revision required");
+  const identity={schema:1,binding,id:primary.id,botId:bot.id,key:data.key,action:data.action,
+    expectedRevision:data.expectedRevision,expectedPending:data.expectedPending,confirmed:true};
+  const fingerprint=digest(JSON.stringify(identity)),prior=db.prepare("SELECT * FROM bot_inbox_receipts WHERE requestKey=?").get(data.key);
+  if(prior){
+    if(prior.botId!==bot.id||prior.fingerprint!==fingerprint)throw Error("Inbox configuration key belongs to a different operation");
+    return JSON.parse(prior.receipt);
+  }
+  if(method==="primary.desktopInboxReceipt")return null;
+  if(fence)throw fenceError();
+  const before=projection();
+  if(before.revision!==data.expectedRevision||before.pending!==data.expectedPending)
+    throw Error("Inbox configuration or pending count changed; read and confirm again");
+  if(data.action==="enable"){
+    if(!["manual","paused"].includes(before.mode))throw Error("Cannot enable a Bot inbox already bound to another workspace or already enabled");
+    if(before.unknown)throw Error("Bot has an unconfirmed execution; reconcile before enabling incoming work");
+    if(before.mode==="manual"){
+      // Do not mutate the old primary/provider, existing owner queue or any peer route.
+      const updated=profile({...bot,inboxRoot:binding.root});
+      db.prepare("UPDATE profiles SET data=? WHERE id=?").run(JSON.stringify(updated),bot.id);
+    }else db.prepare("UPDATE bot_inbox_control SET paused=0,revision=revision+1 WHERE botId=?").run(bot.id);
+  }else{
+    if(before.mode!=="active")throw Error("Can only pause automatic incoming work for the exact currently bound workspace");
+    // Keep the original root so existing authorized peers can still enqueue;
+    // new inbox admission rechecks this flag inside its transaction.
+    db.prepare("INSERT INTO bot_inbox_control VALUES(?,1,1) ON CONFLICT(botId) DO UPDATE SET paused=1,revision=revision+1").run(bot.id);
+  }
+  const after=projection(),mode=data.action==="enable"?"active":"paused";
+  if(after.revision!==data.expectedRevision+1||after.mode!==mode||after.pending!==before.pending)throw Error("Inbox configuration transaction mismatch");
+  const receipt={...identity,resultRevision:after.revision,mode};
+  db.prepare("INSERT INTO bot_inbox_receipts VALUES(?,?,?,?)").run(data.key,bot.id,fingerprint,JSON.stringify(receipt));
+  return receipt;
+}
 function primaryIncomingQueue(db,primary,recent){
   const where=` FROM primary_messages p JOIN messages m ON m.id=p.messageId
     JOIN message_routes r ON r.messageId=m.id WHERE p.sessionId=? AND
@@ -1178,7 +1250,7 @@ function discovery(db, actor) {
       nodeId: bot.remote?.nodeId || node,
       ...(bot.remote ? { remote: true } : {}),
       inbox: bot.remote || (scope && bot.inboxRoot && bot.inboxRoot !== scope)
-        ? "unreachable" : bot.inboxRoot ? "automatic" : "manual",
+        ? "unreachable" : bot.inboxRoot&&!inboxControl(db,bot.id).paused ? "automatic" : "manual",
       status: bot.remote
         ? db
             .prepare(
@@ -1225,6 +1297,7 @@ function inboxEligibility(db, row, route, peerError=peers.inboundError(db,row.id
   if (!bot.inboxRoot) return { delivery: "manual", reason: "Recipient automatic inbox is disabled or not configured", reasonCode:"inbox-disabled" };
   if (bot.inboxRoot !== route.root)
     return { delivery: "unreachable", reason: "Recipient inbox is bound to a different workspace", reasonCode:"inbox-workspace-mismatch" };
+  if(inboxControl(db,bot.id).paused)return {delivery:"manual",reason:"Owner paused new automatic incoming work",reasonCode:"inbox-paused"};
   try {
     if (canonicalInboxRoot(route.root) !== route.root)
       throw Error("Workspace identity changed");
@@ -2126,7 +2199,7 @@ function service(method, data = {}, context = {}) {
   return withDb((db,fence) => {
     if(context.expectedNode && nodeId(db)!==context.expectedNode)
       throw Error("Pinned SSH node identity mismatch; refusing service operation");
-    if(!fence&&method!=="primary.desktopOverview")expire(db);
+    if(!fence&&!["primary.desktopOverview","primary.desktopInboxSettings","primary.desktopInboxChange","primary.desktopInboxReceipt"].includes(method))expire(db);
     // The owner transport is local OS-user access. Bot requests are scoped to
     // the run credential, never an ID supplied in the command.
     const actor = Object.hasOwn(context, "credential")
@@ -2215,6 +2288,10 @@ function service(method, data = {}, context = {}) {
         return primaryQueueService(db,method,data);
       case "primary.desktopTaskCreate":
         return desktopTaskCreate(db,data);
+      case "primary.desktopInboxSettings":
+      case "primary.desktopInboxChange":
+      case "primary.desktopInboxReceipt":
+        return desktopInboxSettings(db,method,data,context,fence);
       case "primary.desktopOverview":
         if(!context.overviewOwner||!context.expectedNode||context.expectedNode!==data.binding?.nodeId)
           throw Error("Verified current owner overview required");
@@ -2314,6 +2391,8 @@ function service(method, data = {}, context = {}) {
           JSON.stringify(bot),
           bot.id,
         );
+        if(Object.hasOwn(data,"inboxRoot")&&bot.inboxRoot&&bot.inboxRoot===previous.inboxRoot&&inboxControl(db,bot.id).paused)
+          db.prepare("UPDATE bot_inbox_control SET paused=0,revision=revision+1 WHERE botId=?").run(bot.id);
         if(bot.inboxRoot)ensurePrimary(db,bot.id,bot.inboxRoot);
         return bot;
       }

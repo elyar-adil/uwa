@@ -91,3 +91,20 @@ jobs:
         run: |
           git fetch --depth 1 origin 915232bd8b9db4626275c46454b3e68dc3b83788 45a0b9690408db37e8cb6c2834693e538dd48037 e32e9744c7e0413f3bd0eb5b3e43c1f3ddb8a635 3cc670415e28fec4700f5dc6589136df45fe9603
           UWA_UPGRADE_NEW_ONLY=1 UWA_NEW_MATCHING_GUI=1 bash checks/upgrade-discovery-ssh-ci.sh
+
+  remote-inbox-settings:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: npm ci --no-audit
+      - name: Verify explicit scoped inbox configuration, real resident daemon pause and authorized peer pending preservation
+        run: UWA_REMOTE_INBOX_SETTINGS_ONLY=1 bash checks/scoped-peer-ssh-ci.sh

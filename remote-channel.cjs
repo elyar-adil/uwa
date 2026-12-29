@@ -123,6 +123,14 @@ async function dispatch(method,data,node,runtime,channelFingerprint){
     // inside the SQLite transaction. Never expose peer.send or raw admin.
     return service(method,q,{expectedNode:node});
   }
+  if(["primary.desktopInboxSettings","primary.desktopInboxChange","primary.desktopInboxReceipt"].includes(method)){
+    const read=method==="primary.desktopInboxSettings",q=scoped(data,node,["id","botId",...(!read?["key","action","expectedRevision","expectedPending","confirmed"]:[])]);
+    if(![q.id,q.botId].every(v=>typeof v==="string"&&v.length>0&&v.length<=160)||
+       (!read&&(!/^ssh-inbox:[a-zA-Z0-9_.-]{1,120}$/.test(q.key||"")||!["enable","pause"].includes(q.action)||
+       !Number.isSafeInteger(q.expectedRevision)||q.expectedRevision<0||!Number.isSafeInteger(q.expectedPending)||q.expectedPending<0||q.confirmed!==true)))
+      throw Error("Explicit typed scoped inbox configuration required");
+    return service(method,q,{expectedNode:node,inboxSettingsOwner:true});
+  }
   if(method==="primary.taskStateHistory"){
     const q=scoped(data,node,["sessionId","botId","taskId","before"]);
     if(!["sessionId","botId","taskId"].every(k=>typeof q[k]==="string"&&q[k].length>0&&q[k].length<=160)||
