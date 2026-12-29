@@ -7,7 +7,7 @@ chmod 700 "$temp"
 printf '{"type":"commonjs"}\n' > "$temp/package.json"
 pids=()
 cleanup(){
-  touch "$temp/a/probe-release" "$temp/a/verification-release" "$temp/a/repo/overview-release" "$temp/a/repo/group-release" "$temp/b/repo/group-release" "$temp/a/repo/history-release-RECOVER" "$temp/a/repo/history-release-CANCEL" "$temp/a/repo/incoming-release-LOCAL" "$temp/b/repo/incoming-release-PEER" 2>/dev/null || true
+  touch "$temp/b/repo/inbox-config-release" "$temp/a/probe-release" "$temp/a/verification-release" "$temp/a/repo/overview-release" "$temp/a/repo/group-release" "$temp/b/repo/group-release" "$temp/a/repo/history-release-RECOVER" "$temp/a/repo/history-release-CANCEL" "$temp/a/repo/incoming-release-LOCAL" "$temp/b/repo/incoming-release-PEER" 2>/dev/null || true
   for alias in desktop-a desktop-b; do
     UWA_STATE_DIR="$temp/desktop-state" UWA_SSH_CONFIG="$temp/desktop-config" node cli.cjs service stop --ssh "$alias" >/dev/null 2>&1 || true
   done
@@ -188,6 +188,19 @@ process.stdin.setEncoding("utf8").on("data",s=>prompt+=s).on("end",()=>{
   if(prompt.includes("PAGE_TASK_")){
     console.log(JSON.stringify({type:"text",sessionID:session("page-history-task"),part:{text:"PAGE_TASK_REPLY"}}));return;
   }
+  if(prompt.includes("INBOX_CONFIG_SEND")){
+    const routes=uwa("peer","routes");if(routes.length!==1)throw Error("Expected independent explicit owner route only");
+    const msg=uwa("peer","send",routes[0].id,"--body","INBOX_CONFIG_PEER","--key","inbox-config-peer");
+    fs.writeFileSync("inbox-config-peer-id",msg.id);
+    console.log(JSON.stringify({type:"text",sessionID:session("inbox-config-source"),part:{text:"peer sent"}}));return;
+  }
+  const configMessage=prompt.match(/sent message [^:\n]+:\s*INBOX_CONFIG_(HOLD|SECOND|PEER)(?:\s|$)/);
+  if(configMessage){
+    const marker=configMessage[1];fs.appendFileSync("inbox-config-runs",marker+"\n");
+    console.log(JSON.stringify({type:"text",sessionID:session("inbox-config-"+marker),part:{text:"INBOX_CONFIG_REPLY_"+marker}}));
+    if(marker==="HOLD"){fs.writeFileSync("inbox-config-held","1");const timer=setInterval(()=>{if(fs.existsSync("inbox-config-release"))clearInterval(timer);},50);}
+    return;
+  }
   if(prompt.includes("OVERVIEW_HOLD")){
     const service=require(process.env.HOME+"/.uwa/remote-runtime/service.cjs").service;
     require("node:assert/strict").throws(()=>service("primary.desktopOverview",{},{credential:process.env.UWA_BOT_TOKEN}),/Bot credential cannot perform owner operation/);
@@ -314,6 +327,17 @@ if [[ "${UWA_REMOTE_CONVERSATION_HISTORY_ONLY:-0}" == 1 ]]; then
     node_modules/.bin/electron --no-sandbox --disable-gpu --headless --ozone-platform=headless --ozone-override-screen-size=1360,880 checks/remote-conversation-history-desktop.cjs
   else
     xvfb-run -a node_modules/.bin/electron --no-sandbox checks/remote-conversation-history-desktop.cjs
+  fi
+  exit 0
+fi
+if [[ "${UWA_REMOTE_INBOX_SETTINGS_ONLY:-0}" == 1 ]]; then
+  node checks/remote-inbox-settings-ssh.cjs "$temp"
+  npm run build
+  export UWA_REMOTE_INBOX_FIXTURE="$temp/inbox-settings.json" UWA_FIXTURE_NODE="$(command -v node)"
+  if [[ "${UWA_HEADLESS:-0}" == 1 ]]; then
+    node_modules/.bin/electron --no-sandbox --disable-gpu --headless --ozone-platform=headless --ozone-override-screen-size=1360,880 checks/remote-inbox-settings-desktop.cjs
+  else
+    xvfb-run -a node_modules/.bin/electron --no-sandbox checks/remote-inbox-settings-desktop.cjs
   fi
   exit 0
 fi

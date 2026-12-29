@@ -429,6 +429,44 @@ async function remoteConversationHistory(q){
     throw Error("Remote conversation history scope or bounded page mismatch");
   return result;
 }
+async function remoteInboxConfiguration(q){
+  const map={remotePrimaryInboxSettings:"primary.desktopInboxSettings",remotePrimaryInboxChange:"primary.desktopInboxChange",remotePrimaryInboxReceipt:"primary.desktopInboxReceipt"};
+  const fields=["nodeId","root","repoRoot","base","branch"],b=q.binding,settings=q.op==="remotePrimaryInboxSettings",read=q.op==="remotePrimaryInboxReceipt";
+  const id=x=>typeof x==="string"&&x.length>0&&x.length<=160,count=n=>Number.isSafeInteger(n)&&n>=0;
+  const exact=(o,keys)=>!!o&&typeof o==="object"&&!Array.isArray(o)&&Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k));
+  let pin,data,binding;
+  try{
+    if(!q.target||!b||q.root!==b.root||!b.nodeId||!b.root||!b.repoRoot||typeof b.branch!=="string"||
+       !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(b.base||"")||!Object.hasOwn(q,"expectedServer")||![q.primaryId,q.botId].every(id))
+      throw Error("Verified current Server and exact primary inbox workspace required");
+    ({pin}=expectedCurrentServer(q));
+    binding=Object.fromEntries(fields.map(k=>[k,b[k]]));
+    data={binding,id:q.primaryId,botId:q.botId};
+    if(!settings){
+      if(typeof q.requestKey!=="string"||!/^ssh-inbox:[a-zA-Z0-9_.-]{1,120}$/.test(q.requestKey)||
+         !["enable","pause"].includes(q.action)||!count(q.expectedRevision)||!count(q.expectedPending)||q.confirmed!==true)
+        throw Error("Explicit confirmed inbox workspace configuration required");
+      Object.assign(data,{key:q.requestKey,action:q.action,expectedRevision:q.expectedRevision,expectedPending:q.expectedPending,confirmed:true});
+    }
+  }catch(error){throw Error("REMOTE_REJECTED: "+error.message);}
+  try{
+    const value=await require("./remote-channel.cjs").request(pin,map[q.op],data);
+    expectedCurrentServer(q);
+    if(read&&value===null)return null;
+    const scope=value?.schema===1&&value.id===data.id&&value.botId===data.botId&&exact(value.binding,fields)&&fields.every(k=>value.binding[k]===binding[k]);
+    if(settings){
+      if(!scope||!exact(value,["schema","binding","id","botId","revision","mode","pending","active","unknown","sealed"])||
+         !["manual","active","paused","other"].includes(value.mode)||![value.revision,value.pending,value.active,value.unknown].every(count)||typeof value.sealed!=="boolean")
+        throw Error("Remote inbox settings identity or metadata mismatch");
+    }else{
+      const expected={schema:1,id:data.id,botId:data.botId,key:data.key,action:data.action,expectedRevision:data.expectedRevision,
+        expectedPending:data.expectedPending,confirmed:true,resultRevision:data.expectedRevision+1,mode:data.action==="enable"?"active":"paused"};
+      if(!scope||!exact(value,[...Object.keys(expected),"binding"])||Object.entries(expected).some(([k,v])=>value[k]!==v))
+        throw Error("Remote inbox configuration receipt mismatch");
+    }
+    return value;
+  }catch(error){throw Error((error.known&&!error.uncertain?"REMOTE_REJECTED: ":"REMOTE_UNCONFIRMED: ")+error.message);}
+}
 async function remoteTaskHistory(q){
   const fields=["nodeId","root","repoRoot","base","branch"],b=q.binding;
   if(!q.target||!b||q.root!==b.root||!b.nodeId||!b.root||!b.repoRoot||typeof b.branch!=="string"||
@@ -458,7 +496,7 @@ async function remoteTaskHistory(q){
 // Only an exact proof-guarded current view exposes this additional summary.
 function validIncomingQueue(value){
   const keys=(obj,names)=>!!obj&&Object.keys(obj).length===names.length&&names.every(k=>Object.hasOwn(obj,k));
-  const reasons={manual:["legacy-provenance","inbox-disabled"],blocked:["execution-unknown"],
+  const reasons={manual:["legacy-provenance","inbox-disabled","inbox-paused"],blocked:["execution-unknown"],
     queued:["recipient-busy","waiting-executor"],unreachable:["peer-binding-unavailable","recipient-missing","recipient-remote",
       "inbox-workspace-mismatch","workspace-unavailable","executor-unavailable"]};
   return value===null||keys(value,["total","limit","rows"])&&value.limit===20&&Number.isSafeInteger(value.total)&&value.total>=0&&
@@ -532,10 +570,11 @@ function remoteConflictClosure(q){
   }).catch(error=>{throw Error((error.known&&!error.uncertain?"REMOTE_REJECTED: ":"REMOTE_UNCONFIRMED: ")+error.message);});
 }
 function request(q) {
-  if(Object.hasOwn(q,"expectedServer")&&!["remoteServerStatus","remotePrimaryCatalog","remotePrimaryOverview","remotePrimaryHistory","remotePrimaryView","remotePeerOutbox","remotePeerGet","remoteMaintenanceCandidateStatus","remoteTaskStateHistory","remotePrimaryQueueMove","remotePrimaryQueueEdit","remotePrimaryQueueDelete","remotePrimaryQueueMutationReceipt","remotePrimaryQueueConflictClose","remotePrimaryQueueConflictReceipt"].includes(q.op))
+  if(Object.hasOwn(q,"expectedServer")&&!["remoteServerStatus","remotePrimaryCatalog","remotePrimaryOverview","remotePrimaryHistory","remotePrimaryInboxSettings","remotePrimaryInboxChange","remotePrimaryInboxReceipt","remotePrimaryView","remotePeerOutbox","remotePeerGet","remoteMaintenanceCandidateStatus","remoteTaskStateHistory","remotePrimaryQueueMove","remotePrimaryQueueEdit","remotePrimaryQueueDelete","remotePrimaryQueueMutationReceipt","remotePrimaryQueueConflictClose","remotePrimaryQueueConflictReceipt"].includes(q.op))
     throw Error("Expected Server pin is restricted to recovery reads");
   if(q.op?.startsWith("engine."))return require("./engine-manager.cjs").request(q,command);
   if(q.op==="remotePrimaryOverview")return remotePrimaryOverview(q);
+  if(["remotePrimaryInboxSettings","remotePrimaryInboxChange","remotePrimaryInboxReceipt"].includes(q.op))return remoteInboxConfiguration(q);
   if(q.op==="remoteTaskStateHistory")return remoteTaskHistory(q);
   if(q.op==="remotePrimaryHistory")return remoteConversationHistory(q);
   if(["remotePrimaryQueueConflictClose","remotePrimaryQueueConflictReceipt"].includes(q.op))return remoteConflictClosure(q);

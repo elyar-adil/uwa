@@ -1,6 +1,7 @@
 import { chooseWorktreeBaseline, validWorktreeBaseline, baselineLabel } from "./worktree-baseline-ui.js";
 import "./worktree-baseline-ui.css";
 import { confirmOwner } from "./confirm-owner.js";
+import {openRemoteInboxSettingsUI} from "./remote-inbox-settings-ui.js";
 import { remoteQueueMovable, remoteQueueDrop } from "./remote-queue-drag.js";
 import { prepareServerOnConnect, inspectServerOnConnect, matchingOldClient, openMatchingOldClient, serverInstallInFlight } from "./ssh-connect.js";
 import { openOfficial } from "./update-ui.js";
@@ -2976,7 +2977,7 @@ function remoteStatus(value){
 }
 const incomingDeliveryLabels={queued:"排队中",manual:"等待手动处理",blocked:"等待核对",unreachable:"不可达"};
 const incomingReasonLabels={
-  "legacy-provenance":"缺少已验证工作区来源","inbox-disabled":"未启用自动收件",
+  "legacy-provenance":"缺少已验证工作区来源","inbox-disabled":"未启用自动收件","inbox-paused":"已暂停新自动收件",
   "execution-unknown":"上次执行待核对","recipient-busy":"Bot 正在执行","waiting-executor":"等待执行器",
   "peer-binding-unavailable":"跨节点授权或工作区待核对","recipient-missing":"收件 Bot 已不可用",
   "recipient-remote":"收件 Bot 不是此节点执行者","inbox-workspace-mismatch":"收件工作区不匹配",
@@ -3005,6 +3006,7 @@ function openRemotePrimary(p,bot,sessionId=bot.primaryId){
   const refresh=btn(header,"refresh-cw","刷新",()=>void t.refresh());
   const conversationHistory=btn(header,"history","会话历史",()=>openConversationHistory());
   conversationHistory.className="remote-conversation-history-open";conversationHistory.disabled=true;
+  const inboxSettings=btn(header,"settings-2","收件设置",()=>openInboxSettings());inboxSettings.className="remote-inbox-settings-open";inboxSettings.disabled=true;inboxSettings.hidden=isTask;
   const status=el("div",t.surface);status.className="remote-primary-status";
   const log=el("div",t.surface);log.className="remote-primary-log";log.setAttribute("role","log");
   const incomingPane=el("div",t.surface);incomingPane.className="remote-incoming-queue";incomingPane.hidden=true;
@@ -3065,6 +3067,10 @@ function openRemotePrimary(p,bot,sessionId=bot.primaryId){
     conversationHistory.disabled=!historyAvailable;
     conversationHistory.querySelector("u").textContent=!historyAvailable&&currentBinding&&verified?"历史（需新版）":"会话历史";
     conversationHistory.title=historyAvailable?"显式分页查看原远端会话，不会发送或改变队列":"当前连接尚未验证新版会话历史能力；仍可查看最近记录，旧会话保留";
+    const settingsAvailable=!isTask&&verified&&currentBinding&&!!pinnedProof&&t.remoteSnapshot.serverRequired&&
+      remoteServers.get(serverEndpointKey(t.p))?.capabilities?.includes("primary.desktopInboxSettings");
+    inboxSettings.disabled=!settingsAvailable;
+    inboxSettings.title=settingsAvailable?"显式核对原主会话自动收件设置":"匹配新版 Server 后可管理收件设置；不改变现有来信";
     input.disabled=!verified||!currentBinding;
     send.disabled=sealed||!verified||!currentBinding||!storageOk||sending||!!persisted.intent||!!persisted.withdraw||!!persisted.order||!input.value.trim();
     retryOrder.hidden=!persisted.order;
@@ -3300,6 +3306,22 @@ function openRemotePrimary(p,bot,sessionId=bot.primaryId){
       }
     }
     d.showModal();paint();void load();
+  }
+  function openInboxSettings(){
+    const snapshot=t.remoteSnapshot,scope=t.remoteIdentity,proof=pinnedProof;
+    const valid=()=>!isTask&&!disposed&&active===t&&verified&&snapshot.serverRequired&&
+      remoteCatalogKey(t.p)===scope&&t.remoteIdentity===scope&&
+      sameServerProof(currentServerProof(remoteServers.get(serverEndpointKey(t.p))),proof)&&
+      remoteServers.get(serverEndpointKey(t.p))?.capabilities?.includes("primary.desktopInboxSettings");
+    if(!valid())return notice("请先核对匹配新版 Server 与原主会话");
+    closeHistory();
+    const dialog=openRemoteInboxSettingsUI({name:bot.name,binding:snapshot.binding,proof,
+      key:"uwa.remote.inbox:"+JSON.stringify([snapshot.binding.nodeId,snapshot.binding.root,bot.id,sessionId]),valid,
+      request:(op,extra={})=>api(snapshot,op,{...extra,primaryId:sessionId,botId:bot.id,expectedServer:proof}),
+      onChanged:()=>{if(valid())void t.refresh();},
+      onClose:()=>{if(historyDialog===dialog)historyDialog=null;if(valid()&&!historyDialog)inboxSettings.focus({preventScroll:true});}
+    });
+    historyDialog=dialog;
   }
   function openStateHistory(taskId){
     const snapshot=t.remoteSnapshot,scope=t.remoteIdentity,proof=pinnedProof;

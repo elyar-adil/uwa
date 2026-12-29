@@ -46,6 +46,12 @@ app.on("browser-window-created",(_,w)=>{
       assert.equal(historyReads,beforeHistory);
       const actualBot=await js("document.querySelector('.remote-primary-cards [data-remote-bot-id]').dataset.remoteBotId");
       await assert.rejects(request("remotePrimaryHistory",{sessionId:f.primaryId,botId:actualBot,kind:"primary",before:null,expectedServer:null}),/Verified current Server|Expected current Server/);
+      const inboxSettings=pane+" .remote-inbox-settings-open";
+      assert(await js(`document.querySelector(${literal(inboxSettings)})?.disabled`));
+      await js(`document.querySelector(${literal(inboxSettings)}).click()`);
+      assert(!await js("!!document.querySelector('.remote-inbox-settings')"));
+      const originalBot=await js("document.querySelector('.remote-primary-cards [data-remote-bot-id]').dataset.remoteBotId");
+      await assert.rejects(request("remotePrimaryInboxSettings",{primaryId:f.primaryId,botId:originalBot,expectedServer:null}),/Verified current Server|Expected current Server/);
       await js(`{const x=document.querySelector(${literal(input)});x.value="OLD_GUI_COMPAT";x.dispatchEvent(new Event("input",{bubbles:true}));}`);
       const send=pane+" .remote-primary-actions button:last-child";
       await wait(`!document.querySelector(${literal(send)}).disabled`);await js(`document.querySelector(${literal(send)}).click()`);
