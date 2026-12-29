@@ -29,6 +29,24 @@ module.exports=async function fixture({a,owner,cli,wait,dir}){
     const stopping=await req(clients[1],"primary.queueStop",{...payload,queueId:first.value.id});
     assert(["cancelling","cancelled"].includes(stopping.value.state));
     await wait(()=>{const s=admin("status");return Object.values(s.blockers).every(n=>n===0)&&s});
+    assert((await req(clients[0],"primary.queueResume",payload)).value.resumed);
+    const lingering=await req(clients[0],"primary.queueEnqueue",{...payload,key:"maintenance-group",body:"MAINT_GROUP"});
+    assert(lingering.value.id);
+    await wait(()=>fs.existsSync(path.join(a.binding.root,"group-held")));
+    await wait(()=>{const s=admin("status");return s.blockers.tasks===0&&s.blockers.managedProviderGroups===1;});
+    fail(()=>admin("seal",...exact,"--key","group-blocks-seal"),/managedProviderGroups/);
+    const groupScope={nodeId,runtime};
+    const beforeGroup=(await req(clients[1],"maintenance.providerGroupRecheck",groupScope)).value;
+    assert.equal(beforeGroup.blockers.managedProviderGroups,1);
+    // Real Server restart does not forget its terminal task's live group.
+    const beforeGroupRestart=cli("service","status","--ssh",a.ssh);
+    assert(cli("service","stop","--ssh",a.ssh).stopped);
+    await wait(()=>!fs.existsSync(path.join(dir,"a",".uwa","service","daemon.json")));
+    const fresh=cli("service","start","--ssh",a.ssh);assert.notEqual(beforeGroupRestart.pid,fresh.pid);
+    assert.equal((await req(clients[0],"maintenance.providerGroupRecheck",groupScope)).value.blockers.managedProviderGroups,1);
+    fs.writeFileSync(path.join(a.binding.root,"group-release"),"1");
+    await wait(()=>admin("provider-recheck",...exact).blockers.managedProviderGroups===0);
+    assert.equal((await req(clients[1],"maintenance.providerGroupRecheck",groupScope)).value.blockers.managedProviderGroups,0);
     // The first accepted create reply is intentionally dropped AFTER actual
     // remote acceptance. A different previously authenticated client can
     // recover the same request key while sealed, without mutation.
@@ -85,8 +103,7 @@ module.exports=async function fixture({a,owner,cli,wait,dir}){
     const again=await req(clients[1],"primary.desktopTaskCreate",{...payload,key:"maintenance-new-create"});
     assert(again.value.id&&again.value.id!==recovered.value.id&&again.proofs===1);
     assert(!admin("status").admissionSealed);
-    // Cancellation pauses queue explicitly; resume for the remaining normal
-    // peer fixture only after owner release.
+    // Idempotent explicit resume before returning to the normal peer fixture.
     assert((await req(clients[0],"primary.queueResume",payload)).value.resumed);
     console.log("PASS real preauthenticated dual SSH + direct owner admission fence, busy refusal, lost accepted IPC recovery, exact epoch release, daemon restart durability and stale-key/tombstone safety");
   }finally{

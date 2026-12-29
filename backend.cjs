@@ -267,7 +267,8 @@ const maintenanceOps={
   remoteMaintenanceStatus:"maintenance.status",
   remoteMaintenanceCandidateStatus:"maintenance.candidateStatus",
   remoteMaintenanceSeal:"maintenance.seal",
-  remoteMaintenanceRelease:"maintenance.release"
+  remoteMaintenanceRelease:"maintenance.release",
+  remoteMaintenanceProviderGroupRecheck:"maintenance.providerGroupRecheck"
 };
 // Metadata only. Never expose a candidate stage/upload/execute adapter.
 // The existing authenticated Server verifies the inactive directory and
@@ -295,7 +296,7 @@ function inactiveCandidateSummary(value,scope,remote){
   return {state:"validated-inactive",...scope,sourceRevision:value.sourceRevision,
     candidateRuntime:value.candidateRuntime,executed:false,upgradeSupported:false,quiescenceVerified:false};
 }
-const maintenanceBlockerKeys=["tasks","queues","messages","delegations","workers","peerOutbound","peerInbound","credentials","waiters","finalEvents"];
+const maintenanceBlockerKeys=["tasks","queues","messages","delegations","workers","peerOutbound","peerInbound","credentials","waiters","finalEvents","managedProviderGroups"];
 
 async function remoteMaintenanceOwner(q){
   const method=maintenanceOps[q.op],candidate=method==="maintenance.candidateStatus",write=method!=="maintenance.status"&&!candidate;

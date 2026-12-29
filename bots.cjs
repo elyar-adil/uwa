@@ -383,14 +383,14 @@ function openCodeVersion(q, callback) {
   probe.stdin?.end();
   return probe;
 }
-function runBot(q, output) {
+function runBot(q, output, lifecycle) {
   validateEffort(q);
-  if (q.agent!=="opencode" || !q.effort) return launchBot(q,output);
+  if (q.agent!=="opencode" || !q.effort) return launchBot(q,output,undefined,lifecycle);
   let stopped=false, child;
   const probe=openCodeVersion(q,major=>{
     if (stopped) return;
     if (!major) return output({done:true,error:"无法确认 OpenCode 版本，请检查引擎或使用默认推理强度"});
-    try { child=launchBot(q,output,major); }
+    try { child=launchBot(q,output,major,lifecycle); }
     catch(error) { output({done:true,error:error.message}); }
   });
   return {kill(){
@@ -401,7 +401,7 @@ function runBot(q, output) {
     output({done:true,signal:"SIGTERM",error:"已取消"});
   }};
 }
-function launchBot(q, output, openCodeMajor) {
+function launchBot(q, output, openCodeMajor, lifecycle) {
   if(q.agent==="codex" && !q.target && ["desktop","cli"].includes(q.origin||"desktop")) {
     const guide="较长任务需要调用工具时，请在开始和每次重要进展时向用户发一条简短、具体的状态更新。内容由你根据当前实际工作决定。每条更新单独成行，以【进度】开头，限 90 字。只描述可公开的进展，不含内部推理、命令、密钥或敏感内容。最终回复和普通问答不加该标记。";
     if(q.prompt?.trim() && q.prompt.length+guide.length<99998)q={...q,prompt:guide+"\n\n"+q.prompt};
@@ -423,12 +423,15 @@ function launchBot(q, output, openCodeMajor) {
     env.UWA_BOT_TOKEN = q.serviceCredential || "unbound";
     if(q.serviceCredential) agentCli(env);
   }
+  lifecycle?.reserve();
   const child = spawn(bin, args, {
     cwd: q.target ? require("os").homedir() : q.root,
     windowsHide: true,
     detached: process.platform !== "win32",
     env,
   });
+  lifecycle?.spawned(child.pid);
+  let spawnFailed=false;
   const forward = providerStream(delivery ? delivery.observe(output) : output);
   let diag = "",
     error = "",
@@ -466,10 +469,11 @@ function launchBot(q, output, openCodeMajor) {
       if (line.trim()) send({ tool: line.slice(0, 500) });
     }
   });
-  child.on("error", (e) => (error = e.message));
+  child.on("error", (e) => {spawnFailed=!child.pid;error=e.message;});
   child.on("close", (code, signal) => {
     closed = true;
     clearTimeout(killTimer);
+    lifecycle?.closed(child.pid,spawnFailed);
     forward({
       done: true,
       exitCode: code,

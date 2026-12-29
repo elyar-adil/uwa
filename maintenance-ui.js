@@ -1,5 +1,5 @@
 import {confirmOwner} from "./confirm-owner.js";
-const labels={tasks:"执行任务",queues:"消息队列",messages:"Bot 来信",delegations:"委派",workers:"远端工人任务",peerOutbound:"跨节点发信",peerInbound:"跨节点收件",credentials:"任务凭据",waiters:"等待回执",finalEvents:"未完成日志"};
+const labels={tasks:"执行任务",queues:"消息队列",messages:"Bot 来信",delegations:"委派",workers:"远端工人任务",peerOutbound:"跨节点发信",peerInbound:"跨节点收件",credentials:"任务凭据",waiters:"等待回执",finalEvents:"未完成日志",managedProviderGroups:"未确认退出的受管 Provider 进程组"};
 const el=(parent,tag,text="",cls="")=>{const e=document.createElement(tag);e.textContent=text;if(cls)e.className=cls;parent.append(e);return e;};
 const button=(p,label,fn)=>{const b=el(p,"button",label);b.type="button";b.onclick=fn;return b;};
 const uuid=s=>typeof s==="string"&&/^[a-f0-9-]{36}$/.test(s);
@@ -145,6 +145,12 @@ export async function openMaintenanceUI({identity,candidateReadable=false,invoke
     status.textContent=report.admissionSealed?"新准入已封锁":"新准入开放";
     if(report.admissionSealed)el(body,"div","当前维护代次："+report.epoch?.id,"maintenance-epoch peer-route-hint");
     else el(body,"div","最近维护代次："+(report.lastEpochId||"无"),"maintenance-epoch peer-route-hint");
+    if(!report.admissionSealed&&report.blockers.managedProviderGroups>0){
+      const check=button(controls,"复核 Provider 进程组",()=>void run(async()=>{
+        if(!await confirmOwner("只复核已有真实退出事件的受管 Provider 进程组；不会停止进程，也不宣称整机空闲。"))return;
+        guard();await request("remoteMaintenanceProviderGroupRecheck",{authorized:true});await refresh();onChanged();
+      }));check.disabled=busy;
+    }
     const rows=Object.entries(report.blockers).filter(([,count])=>count!==0);
     if(rows.length){
       el(body,"h4","需先处理的未完成记录");

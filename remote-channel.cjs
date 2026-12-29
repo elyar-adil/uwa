@@ -86,10 +86,10 @@ async function dispatch(method,data,node,runtime,channelFingerprint){
       throw Error("Exact same-session candidate node/runtime/Server fingerprint required");
     return service(method,data,{maintenanceOwner:true,expectedNode:node,channelFingerprint});
   }
-  if(method==="maintenance.status"||method==="maintenance.seal"||method==="maintenance.release"){
+  if(method==="maintenance.status"||method==="maintenance.seal"||method==="maintenance.release"||method==="maintenance.providerGroupRecheck"){
     // Only this already-authenticated current-runtime channel can invoke a
     // remote owner admission command. Never expose runtime replacement.
-    const fields=method==="maintenance.status"?[]:method==="maintenance.seal"?["nodeId","runtime","key","expectedLastEpoch"]:["nodeId","runtime","id"];
+    const fields=method==="maintenance.status"?[]:method==="maintenance.seal"?["nodeId","runtime","key","expectedLastEpoch"]:method==="maintenance.release"?["nodeId","runtime","id"]:["nodeId","runtime"];
     select(data,fields);
     if(method!=="maintenance.status"&&(data.nodeId!==node||data.runtime!==runtime))
       throw Error("Exact verified maintenance node and runtime required");
