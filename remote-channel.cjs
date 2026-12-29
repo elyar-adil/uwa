@@ -138,6 +138,14 @@ async function dispatch(method,data,node,runtime,channelFingerprint){
       throw Error("Explicit typed scoped inbox configuration required");
     return service(method,q,{expectedNode:node,inboxSettingsOwner:true});
   }
+  if(["primary.desktopIncomingReview","primary.desktopIncomingDismiss","primary.desktopIncomingDismissReceipt"].includes(method)){
+    const review=method==="primary.desktopIncomingReview",q=scoped(data,node,["id","botId","messageId",...(!review?["key","expectedUpdated","confirmed"]:[])]);
+    if(![q.id,q.botId,q.messageId].every(v=>typeof v==="string"&&v.length>0&&v.length<=160)||
+       (!review&&(!/^ssh-incoming-dismiss:[a-zA-Z0-9_.-]{1,120}$/.test(q.key||"")||
+       !Number.isSafeInteger(q.expectedUpdated)||q.expectedUpdated<0||q.confirmed!==true)))
+      throw Error("Explicit typed scoped incoming rejection required");
+    return service(method,q,{expectedNode:node,incomingDismissOwner:true});
+  }
   if(method==="primary.taskStateHistory"){
     const q=scoped(data,node,["sessionId","botId","taskId","before"]);
     if(!["sessionId","botId","taskId"].every(k=>typeof q[k]==="string"&&q[k].length>0&&q[k].length<=160)||

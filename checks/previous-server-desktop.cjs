@@ -61,6 +61,9 @@ app.on("browser-window-created",(_,w)=>{
       assert(!await js("document.querySelector('.remote-history-open')"));
       assert(await js("document.querySelector('.remote-incoming-queue')?.innerText.includes('不可读取')"));
       assert(!await js("document.querySelector('.remote-incoming-queue')?.innerText.includes('0 待处理')"));
+      assert(!await js("document.querySelector('.remote-incoming-dismiss-open')"));
+      await assert.rejects(request("remotePrimaryIncomingReview",{primaryId:f.primaryId,botId:originalBot,messageId:"fixture",expectedServer:null}),/Verified current Server|Expected current Server/);
+
       await js("document.querySelector('.peer-routes-entry button').click()");
       await wait("document.querySelector('.peer-route-status')?.innerText.includes('匹配版本')");
       await js("[...document.querySelectorAll('.peer-routes-dialog button')].find(b=>b.innerText==='关闭').click()");

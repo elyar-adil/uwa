@@ -920,3 +920,19 @@ body > article > header button svg {width: 15px;height: 15px;stroke-width: 1.75}
 .remote-inbox-settings-confirm input {width:auto;flex:none;margin-top:3px}
 .remote-inbox-settings-actions {flex-wrap:wrap;gap:8px;margin-top:12px}
 .remote-inbox-settings-actions button,.remote-inbox-settings-head button {width:auto}
+
+.remote-incoming-row .remote-incoming-dismiss-open {flex:none;width:24px;height:24px;padding:4px;color:var(--muted)}
+.remote-incoming-row .remote-incoming-dismiss-open:hover {color:var(--ink);background:var(--hover)}
+.remote-incoming-dismiss-recover {width:auto!important;margin-block:4px}
+.remote-incoming-dismiss-dialog.inbox {width:min(560px,92vw);max-height:88vh;overflow:auto}
+.remote-incoming-dismiss-head {align-items:center;gap:8px}
+.remote-incoming-dismiss-head h2 {margin:0;font-size:17px}
+.remote-incoming-dismiss-head button,.remote-incoming-dismiss-actions button {width:auto}
+.remote-incoming-dismiss-root {font:12px/1.5 ui-monospace,monospace;color:var(--muted);overflow-wrap:anywhere;margin:8px 0 14px}
+.remote-incoming-dismiss-summary {font-size:14px;font-weight:600}
+.remote-incoming-dismiss-panel small {overflow-wrap:anywhere}
+.remote-incoming-dismiss-panel p {font-size:13px;line-height:1.5;margin:10px 0}
+.remote-incoming-dismiss-body {white-space:pre-wrap;overflow-wrap:anywhere;max-height:32vh;overflow:auto;overscroll-behavior:contain;padding:12px 0;font-size:13px;line-height:1.5}
+.remote-incoming-dismiss-confirm {flex-direction:row;align-items:flex-start;gap:8px;margin:12px 0}
+.remote-incoming-dismiss-confirm input {width:auto;flex:none;margin-top:3px}
+.remote-incoming-dismiss-actions {gap:8px;flex-wrap:wrap;margin-top:12px}

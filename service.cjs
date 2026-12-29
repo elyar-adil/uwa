@@ -116,6 +116,10 @@ function database(busyTimeout = 5000) {
     CREATE TABLE IF NOT EXISTS bot_inbox_control (
       botId TEXT PRIMARY KEY, revision INTEGER NOT NULL, paused INTEGER NOT NULL CHECK(paused IN (0,1))
     );
+    CREATE TABLE IF NOT EXISTS primary_incoming_dismiss_receipts (
+      requestKey TEXT PRIMARY KEY, sessionId TEXT NOT NULL, messageId TEXT NOT NULL, fingerprint TEXT NOT NULL, receipt TEXT NOT NULL
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS primary_incoming_dismiss_once ON primary_incoming_dismiss_receipts(sessionId,messageId);
     CREATE TABLE IF NOT EXISTS bot_inbox_receipts (
       requestKey TEXT PRIMARY KEY, botId TEXT NOT NULL, fingerprint TEXT NOT NULL, receipt TEXT NOT NULL
     );
@@ -622,6 +626,58 @@ function desktopInboxSettings(db,method,data,context,fence){
   db.prepare("INSERT INTO bot_inbox_receipts VALUES(?,?,?,?)").run(data.key,bot.id,fingerprint,JSON.stringify(receipt));
   return receipt;
 }
+const ownerDismissedMessage="Owner dismissed without execution";
+function scopedIncomingDismiss(db,method,data,context,fence){
+  if(context.incomingDismissOwner!==true||!context.expectedNode||context.expectedNode!==data.binding?.nodeId)
+    throw Error("Verified current owner incoming message review required");
+  const {primary,bot,binding}=queueScope(db,data);
+  if(primary.kind==="task"||bot.remote)throw Error("Incoming messages belong only to the original primary conversation");
+  if(typeof data.messageId!=="string"||!data.messageId||data.messageId.length>160)throw Error("Exact incoming message ID required");
+  const review=method==="primary.desktopIncomingReview",read=method==="primary.desktopIncomingDismissReceipt";
+  const base={schema:1,binding,id:primary.id,botId:bot.id,messageId:data.messageId};
+  let identity,fingerprint;
+  if(!review){
+    if(typeof data.key!=="string"||!/^ssh-incoming-dismiss:[a-zA-Z0-9_.-]{1,120}$/.test(data.key)||
+       !Number.isSafeInteger(data.expectedUpdated)||data.expectedUpdated<0||data.confirmed!==true)
+      throw Error("Explicit confirmed incoming rejection and exact observed update required");
+    identity={...base,key:data.key,expectedUpdated:data.expectedUpdated,confirmed:true};
+    fingerprint=digest(JSON.stringify(identity));
+    const prior=db.prepare("SELECT * FROM primary_incoming_dismiss_receipts WHERE requestKey=?").get(data.key);
+    if(prior){
+      if(prior.sessionId!==primary.id||prior.messageId!==data.messageId||prior.fingerprint!==fingerprint)
+        throw Error("Incoming rejection key belongs to a different operation");
+      return JSON.parse(prior.receipt);
+    }
+    if(read)return null;
+    if(fence)throw fenceError();
+  }
+  const row=db.prepare(`SELECT m.id,m.senderId,m.created,m.updated,m.state,m.body,r.taskId,r.result,
+    i.id inboundId,s.name senderName FROM primary_messages p JOIN messages m ON m.id=p.messageId
+    JOIN message_routes r ON r.messageId=m.id LEFT JOIN profiles s ON s.id=m.senderId
+    LEFT JOIN peer_inbound i ON i.id=m.id AND i.state='accepted'
+    WHERE p.sessionId=? AND r.nodeId=? AND r.root=? AND m.recipientId=? AND m.id=?`)
+    .get(primary.id,primary.nodeId,primary.root,bot.id,data.messageId);
+  if(!row||row.state!=="pending"||row.taskId!==null||row.result!==null)
+    throw Error("Only the exact unstarted pending incoming message may be rejected");
+  if(review){
+    let sourceName=row.senderName||row.senderId,sourceKind="local";
+    if(row.inboundId){sourceKind="peer";let peer;try{peer=peers.provenance(db,row.id);}catch{}
+      sourceName=peer?peer.name+" · "+peer.nodeId.slice(0,8):"跨节点 Bot（来源待核对）";}
+    const body=conversationHistoryText(row.body),sender=conversationHistoryText(sourceName,256);
+    return {...base,state:"pending",sourceKind,sourceName:sender.text,body:body.text,clipped:body.clipped||sender.clipped,
+      created:row.created,updated:row.updated,sealed:!!fence};
+  }
+  if(row.updated!==data.expectedUpdated)throw Error("Incoming message changed; review before rejecting");
+  const updated=Math.max(Date.now(),row.updated+1);
+  if(!Number.isSafeInteger(updated))throw Error("Invalid incoming rejection update");
+  const change=db.prepare(`UPDATE messages SET state='failed',updated=?,error=? WHERE id=? AND state='pending' AND updated=?
+    AND EXISTS(SELECT 1 FROM message_routes r WHERE r.messageId=messages.id AND r.taskId IS NULL AND r.result IS NULL)`)
+    .run(updated,ownerDismissedMessage,row.id,row.updated);
+  if(change.changes!==1)throw Error("Incoming message changed before rejection");
+  const receipt={...identity,state:"failed",disposition:"owner-dismissed",taskId:null,resultUpdated:updated};
+  db.prepare("INSERT INTO primary_incoming_dismiss_receipts VALUES(?,?,?,?,?)").run(data.key,primary.id,row.id,fingerprint,JSON.stringify(receipt));
+  return receipt;
+}
 function primaryIncomingQueue(db,primary,recent){
   const where=` FROM primary_messages p JOIN messages m ON m.id=p.messageId
     JOIN message_routes r ON r.messageId=m.id WHERE p.sessionId=? AND
@@ -676,7 +732,8 @@ function desktopConversationHistory(db,data,context){
     .all(session.id,session.botId,session.root,historyCursor(before?.turns),size+1);
   const messageRows=session.kind==="task"||before?.messages===null?[]:db.prepare(`SELECT m.rowid rowKey,m.id,m.state,m.created time,m.updated,
     m.body,r.result,m.senderId,s.name senderName,t.state taskState,t.updated taskUpdated,
-    i.id inboundId FROM primary_messages p JOIN messages m ON m.id=p.messageId
+    i.id inboundId,(m.state='failed' AND m.error='Owner dismissed without execution' AND r.taskId IS NULL AND
+      EXISTS(SELECT 1 FROM primary_incoming_dismiss_receipts d WHERE d.sessionId=p.sessionId AND d.messageId=m.id)) ownerDismissed FROM primary_messages p JOIN messages m ON m.id=p.messageId
     JOIN message_routes r ON r.messageId=m.id LEFT JOIN profiles s ON s.id=m.senderId
     LEFT JOIN tasks t ON t.id=r.taskId LEFT JOIN peer_inbound i ON i.id=m.id AND i.state='accepted'
     WHERE p.sessionId=? AND r.nodeId=? AND r.root=? AND m.recipientId=? AND m.rowid<?
@@ -702,7 +759,7 @@ function desktopConversationHistory(db,data,context){
       source="peer";let peer;try{peer=peers.provenance(db,r.id);}catch{}
       sender=peer?peer.name+" · "+peer.nodeId.slice(0,8):"跨节点 Bot（来源待核对）";
     }
-    const observed=active.includes(r.state)&&r.taskState?
+    const observed=r.ownerDismissed?"dismissed":active.includes(r.state)&&r.taskState?
       (state(r.taskState,r.taskUpdated)==="unknown"?"unknown":r.state):r.state;
     return record(r,source,sender,observed);
   });
@@ -726,6 +783,15 @@ function desktopPrimaryView(db,data,context={}) {
     for(const turn of projection.turns)if(turn.state==="failed"&&closed.has(turn.id)){
       turn.providerConflictClosed=true;turn.originalResult="unknown";
     }
+  }
+  if(verifiedOwner&&projection.messages.length){
+    // Only an actual durable explicit owner receipt, never a Bot-supplied
+    // error string on its own, proves the incoming rejection decision.
+    const dismissed=new Set(db.prepare(`SELECT messageId FROM primary_incoming_dismiss_receipts
+      WHERE sessionId=? AND messageId IN (SELECT value FROM json_each(?))`)
+      .all(primary.id,JSON.stringify(projection.messages.map(m=>m.id))).map(r=>r.messageId));
+    for(const m of projection.messages)if(dismissed.has(m.id)&&m.state==="failed"&&m.taskId===null&&m.error===ownerDismissedMessage)
+      m.ownerDismissed=true;
   }
   return {...projection,binding,
     bot:{id:bot.id,name:bot.name,agent:bot.agent},readOnly:false,canSend:true,
@@ -2265,7 +2331,7 @@ function service(method, data = {}, context = {}) {
   return withDb((db,fence) => {
     if(context.expectedNode && nodeId(db)!==context.expectedNode)
       throw Error("Pinned SSH node identity mismatch; refusing service operation");
-    if(!fence&&!["primary.desktopOverview","primary.desktopHistory","primary.desktopInboxSettings","primary.desktopInboxChange","primary.desktopInboxReceipt"].includes(method))expire(db);
+    if(!fence&&!["primary.desktopOverview","primary.desktopHistory","primary.desktopInboxSettings","primary.desktopInboxChange","primary.desktopInboxReceipt","primary.desktopIncomingReview","primary.desktopIncomingDismiss","primary.desktopIncomingDismissReceipt"].includes(method))expire(db);
     // The owner transport is local OS-user access. Bot requests are scoped to
     // the run credential, never an ID supplied in the command.
     const actor = Object.hasOwn(context, "credential")
@@ -2354,6 +2420,10 @@ function service(method, data = {}, context = {}) {
         return primaryQueueService(db,method,data);
       case "primary.desktopTaskCreate":
         return desktopTaskCreate(db,data);
+      case "primary.desktopIncomingReview":
+      case "primary.desktopIncomingDismiss":
+      case "primary.desktopIncomingDismissReceipt":
+        return scopedIncomingDismiss(db,method,data,context,fence);
       case "primary.desktopInboxSettings":
       case "primary.desktopInboxChange":
       case "primary.desktopInboxReceipt":

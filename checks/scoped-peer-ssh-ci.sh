@@ -7,7 +7,7 @@ chmod 700 "$temp"
 printf '{"type":"commonjs"}\n' > "$temp/package.json"
 pids=()
 cleanup(){
-  touch "$temp/b/repo/inbox-config-release" "$temp/a/probe-release" "$temp/a/verification-release" "$temp/a/repo/overview-release" "$temp/a/repo/group-release" "$temp/b/repo/group-release" "$temp/a/repo/history-release-RECOVER" "$temp/a/repo/history-release-CANCEL" "$temp/a/repo/incoming-release-LOCAL" "$temp/b/repo/incoming-release-PEER" 2>/dev/null || true
+  touch "$temp/b/repo/incoming-dismiss-release" "$temp/b/repo/inbox-config-release" "$temp/a/probe-release" "$temp/a/verification-release" "$temp/a/repo/overview-release" "$temp/a/repo/group-release" "$temp/b/repo/group-release" "$temp/a/repo/history-release-RECOVER" "$temp/a/repo/history-release-CANCEL" "$temp/a/repo/incoming-release-LOCAL" "$temp/b/repo/incoming-release-PEER" 2>/dev/null || true
   for alias in desktop-a desktop-b; do
     UWA_STATE_DIR="$temp/desktop-state" UWA_SSH_CONFIG="$temp/desktop-config" node cli.cjs service stop --ssh "$alias" >/dev/null 2>&1 || true
   done
@@ -188,6 +188,20 @@ process.stdin.setEncoding("utf8").on("data",s=>prompt+=s).on("end",()=>{
   if(prompt.includes("PAGE_TASK_")){
     console.log(JSON.stringify({type:"text",sessionID:session("page-history-task"),part:{text:"PAGE_TASK_REPLY"}}));return;
   }
+  if(prompt.includes("DISMISS_PEER_SEND")){
+    const routes=uwa("peer","routes");if(routes.length!==1)throw Error("Expected explicitly authorized fixture peer");
+    const msg=uwa("peer","send",routes[0].id,"--body","DISMISS_PEER","--key","incoming-dismiss-peer");
+    fs.writeFileSync("incoming-dismiss-peer-id",msg.id);
+    console.log(JSON.stringify({type:"text",sessionID:session("incoming-dismiss-source"),part:{text:"peer submitted"}}));return;
+  }
+  const dismissMessage=prompt.match(/sent message [^:\n]+:\s*DISMISS_(LOCAL|KEEP_HOLD|PEER)(?:\s|$)/);
+  if(dismissMessage){
+    const marker=dismissMessage[1];fs.appendFileSync("incoming-dismiss-runs",marker+"\n");
+    if(marker!=="KEEP_HOLD"){fs.writeFileSync("incoming-dismiss-unexpected",marker);throw Error("Rejected fixture unexpectedly launched");}
+    console.log(JSON.stringify({type:"text",sessionID:session("incoming-dismiss-keep"),part:{text:"KEEP_REPLY"}}));
+    fs.writeFileSync("incoming-dismiss-held","1");
+    const timer=setInterval(()=>{if(fs.existsSync("incoming-dismiss-release"))clearInterval(timer);},50);return;
+  }
   if(prompt.includes("INBOX_CONFIG_SEND")){
     const routes=uwa("peer","routes");if(routes.length!==1)throw Error("Expected independent explicit owner route only");
     const msg=uwa("peer","send",routes[0].id,"--body","INBOX_CONFIG_PEER","--key","inbox-config-peer");
@@ -338,6 +352,17 @@ if [[ "${UWA_REMOTE_INBOX_SETTINGS_ONLY:-0}" == 1 ]]; then
     node_modules/.bin/electron --no-sandbox --disable-gpu --headless --ozone-platform=headless --ozone-override-screen-size=1360,880 checks/remote-inbox-settings-desktop.cjs
   else
     xvfb-run -a node_modules/.bin/electron --no-sandbox checks/remote-inbox-settings-desktop.cjs
+  fi
+  exit 0
+fi
+if [[ "${UWA_REMOTE_INCOMING_DISMISS_ONLY:-0}" == 1 ]]; then
+  node checks/remote-incoming-dismiss-ssh.cjs "$temp"
+  npm run build
+  export UWA_INCOMING_DISMISS_FIXTURE="$temp/incoming-dismiss.json" UWA_FIXTURE_NODE="$(command -v node)"
+  if [[ "${UWA_HEADLESS:-0}" == 1 ]]; then
+    node_modules/.bin/electron --no-sandbox --disable-gpu --headless --ozone-platform=headless --ozone-override-screen-size=1360,880 checks/remote-incoming-dismiss-desktop.cjs
+  else
+    xvfb-run -a node_modules/.bin/electron --no-sandbox checks/remote-incoming-dismiss-desktop.cjs
   fi
   exit 0
 fi
