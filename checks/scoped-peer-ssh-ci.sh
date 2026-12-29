@@ -7,7 +7,7 @@ chmod 700 "$temp"
 printf '{"type":"commonjs"}\n' > "$temp/package.json"
 pids=()
 cleanup(){
-  touch "$temp/a/repo/group-release" "$temp/b/repo/group-release" "$temp/a/repo/history-release-RECOVER" "$temp/a/repo/history-release-CANCEL" "$temp/a/repo/incoming-release-LOCAL" "$temp/b/repo/incoming-release-PEER" 2>/dev/null || true
+  touch "$temp/a/probe-release" "$temp/a/verification-release" "$temp/a/repo/group-release" "$temp/b/repo/group-release" "$temp/a/repo/history-release-RECOVER" "$temp/a/repo/history-release-CANCEL" "$temp/a/repo/incoming-release-LOCAL" "$temp/b/repo/incoming-release-PEER" 2>/dev/null || true
   for alias in desktop-a desktop-b; do
     UWA_STATE_DIR="$temp/desktop-state" UWA_SSH_CONFIG="$temp/desktop-config" node cli.cjs service stop --ssh "$alias" >/dev/null 2>&1 || true
   done
@@ -173,6 +173,16 @@ function session(fresh){
   const reported=requested||fresh;
   fs.appendFileSync("provider-session-trace.jsonl",JSON.stringify({fixture:fresh,requested,reported})+"\n");return reported;
 }
+if(process.argv.includes("--version")){
+  const home=require("node:os").homedir(),path=require("node:path");
+  if(fs.existsSync(path.join(home,"probe-enable"))){
+    const held=path.join(home,"probe-held"),release=path.join(home,"probe-release");
+    const source=`const fs=require("node:fs");fs.writeFileSync(${JSON.stringify(held)},String(process.pid));
+      const timer=setInterval(()=>{if(fs.existsSync(${JSON.stringify(release)})){clearInterval(timer);process.exit(0);}},20);`;
+    cp.spawn(process.execPath,["-e",source],{stdio:"ignore"}).unref();
+  }
+  console.log("2.0.0");return;
+}
 let prompt="";
 process.stdin.setEncoding("utf8").on("data",s=>prompt+=s).on("end",()=>{
   if(prompt.includes("MAINT_GROUP")){
@@ -185,6 +195,10 @@ process.stdin.setEncoding("utf8").on("data",s=>prompt+=s).on("end",()=>{
     fs.writeFileSync("maintenance-hold","1");
     console.log(JSON.stringify({type:"text",sessionID:session("maintenance-hold"),part:{text:"MAINT_HOLD"}}));
     setTimeout(()=>{},30000);return;
+  }
+  const auxiliary=prompt.match(/MAINT_(PROBE|VERIFY)/);
+  if(auxiliary){
+    console.log(JSON.stringify({type:"text",sessionID:session("maintenance-aux-"+auxiliary[1]),part:{text:auxiliary[0]}}));return;
   }
   const history=prompt.match(/HISTORY_(COMPLETE|CANCEL|RECOVER)/);
   if(history){

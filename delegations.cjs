@@ -43,9 +43,10 @@ function execute(record, parent, api, limits = {}) {
     "PATHEXT",
   ])
     if (process.env[key] !== undefined) env[key] = process.env[key];
-  function command(file, args, cwd, timeout = 60000) {
+  function command(file, args, cwd, timeout = 60000, lifecycle=null) {
     return new Promise((resolve) => {
-      execFile(
+      const executeFile=lifecycle?(file,args,options,callback)=>require("./bots.cjs").managedExecFile(file,args,options,lifecycle,callback):execFile;
+      const processHandle=executeFile(
         file,
         args,
         {
@@ -69,6 +70,7 @@ function execute(record, parent, api, limits = {}) {
           });
         },
       );
+      if(lifecycle)processHandle.stdin?.end();
     });
   }
   async function git(cwd, ...args) {
@@ -183,6 +185,7 @@ function execute(record, parent, api, limits = {}) {
         record.checkArgv.slice(1),
         workspace,
         limits.checkMs ?? 120000,
+        api.verificationLifecycle?.(worker.id),
       );
       checkFinished = check.exitCode !== null;
       result.checkExitCode = check.exitCode;

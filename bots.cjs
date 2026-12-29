@@ -370,20 +370,63 @@ function providerStream(output) {
 }
 // OpenCode 1.x takes --variant. In 2.x the variant is part of the model ID.
 // Probe only for explicit variants. Never retry the user's actual prompt.
-function openCodeVersion(q, callback) {
+// Tracked Linux subprocesses use a detached group. A logical timeout,
+// cancellation, or maxBuffer failure is not close evidence. The lease is
+// retained until the actual leader close, and only absence retires it.
+function managedExecFile(file,args,options,lifecycle,callback){
+  if(!lifecycle)return execFile(file,args,options,callback);
+  if(options.signal?.aborted)throw Error("Cancelled before managed subprocess spawn");
+  lifecycle.reserve();
+  const child=spawn(file,args,{cwd:options.cwd,env:options.env,windowsHide:true,detached:true});
+  lifecycle.spawned(child.pid);
+  let error=null,failedBeforeSpawn=false,closed=false,deadline,killTimer;
+  const chunks={stdout:[],stderr:[]},size={stdout:0,stderr:0};
+  const kill=reason=>{
+    if(closed)return;
+    error ||= reason||Error("Managed subprocess cancelled");
+    // Preserve previous execFile semantics: terminate the actual leader,
+    // not arbitrary descendants. Its remaining group stays a blocker.
+    try{if(child.pid&&child.exitCode===null&&child.signalCode===null)child.kill("SIGTERM");}catch{}
+    child.stdin.destroy();child.stdout.destroy();child.stderr.destroy();
+    if(!killTimer)killTimer=setTimeout(()=>{
+      try{if(!closed&&child.pid&&child.exitCode===null&&child.signalCode===null)child.kill("SIGKILL");}catch{}
+    },1000);
+  };
+  const abort=()=>kill(Error("Managed subprocess cancelled"));
+  for(const name of ["stdout","stderr"]){
+    child[name].on("data",chunk=>{
+      const n=Math.min(chunk.length,Math.max(0,options.maxBuffer-size[name]));
+      if(n){chunks[name].push(chunk.subarray(0,n));size[name]+=n;}
+      if(n<chunk.length)kill(Error(name+" maxBuffer exceeded"));
+    });
+  }
+  child.stdin.on("error",()=>{});
+  child.on("error",e=>{failedBeforeSpawn=!child.pid;error ||= e;});
+  child.on("close",(code,signal)=>{
+    closed=true;clearTimeout(deadline);clearTimeout(killTimer);options.signal?.removeEventListener("abort",abort);
+    lifecycle.closed(child.pid,failedBeforeSpawn);
+    if(!error&&code!==0)error=Object.assign(Error("Managed subprocess failed"),{code,signal});
+    callback(error,Buffer.concat(chunks.stdout).toString("utf8"),Buffer.concat(chunks.stderr).toString("utf8"));
+  });
+  options.signal?.addEventListener("abort",abort,{once:true});
+  if(options.signal?.aborted)abort();
+  if(options.timeout>0)deadline=setTimeout(()=>kill(Error("Managed subprocess timed out")),options.timeout);
+  return {stdin:child.stdin,kill};
+}
+function openCodeVersion(q, callback, lifecycle) {
   const [bin,args]=command(q,true,["opencode","--version"]);
   if (q.target) args[args.indexOf("-tt")]="-T";
-  const probe=execFile(bin,args,{
+  const probe=managedExecFile(bin,args,{
     cwd:os.homedir(),windowsHide:true,timeout:q.target?15000:8000,maxBuffer:32768,
     env:{...process.env,NO_COLOR:"1",OPENCODE_DISABLE_AUTOUPDATE:"true",UWA_BOT_TOKEN:"unbound"},
-  },(error,stdout)=>{
+  },lifecycle,(error,stdout)=>{
     const version=!error && /^\s*(?:opencode\s+)?v?([12])\.\d+\.\d+(?:[-+][\w.-]+)?\s*$/im.exec(stdout);
     callback(version ? Number(version[1]) : null);
   });
   probe.stdin?.end();
   return probe;
 }
-function runBot(q, output, lifecycle) {
+function runBot(q, output, lifecycle, probeLifecycle) {
   validateEffort(q);
   if (q.agent!=="opencode" || !q.effort) return launchBot(q,output,undefined,lifecycle);
   let stopped=false, child;
@@ -392,7 +435,7 @@ function runBot(q, output, lifecycle) {
     if (!major) return output({done:true,error:"无法确认 OpenCode 版本，请检查引擎或使用默认推理强度"});
     try { child=launchBot(q,output,major,lifecycle); }
     catch(error) { output({done:true,error:error.message}); }
-  });
+  },probeLifecycle);
   return {kill(){
     if (child) return child.kill();
     if (stopped) return;
@@ -499,4 +542,4 @@ function launchBot(q, output, openCodeMajor, lifecycle) {
     },
   };
 }
-module.exports = { invocation, runBot, parseEvent, providerStream, validateEffort };
+module.exports = { invocation, runBot, parseEvent, providerStream, validateEffort, managedExecFile };

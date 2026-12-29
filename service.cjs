@@ -286,6 +286,13 @@ function database(busyTimeout = 5000) {
     taskId TEXT PRIMARY KEY REFERENCES tasks(id), bootId TEXT NOT NULL, scope TEXT NOT NULL,
     pid INTEGER, startTicks TEXT, leaderClosed INTEGER NOT NULL DEFAULT 0 CHECK(leaderClosed IN (0,1)),
     drained INTEGER NOT NULL DEFAULT 0 CHECK(drained IN (0,1)), created INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS managed_auxiliary_groups (
+    id TEXT PRIMARY KEY, taskId TEXT NOT NULL REFERENCES tasks(id), operationId TEXT,
+    kind TEXT NOT NULL CHECK(kind IN ('version-probe','verification-command','remote-verification-command')),
+    bootId TEXT NOT NULL, scope TEXT NOT NULL, pid INTEGER, startTicks TEXT,
+    leaderClosed INTEGER NOT NULL DEFAULT 0 CHECK(leaderClosed IN (0,1)),
+    drained INTEGER NOT NULL DEFAULT 0 CHECK(drained IN (0,1)), created INTEGER NOT NULL
   );`);
     installedSchema = schemaCatalog(db);
     return {db, fence};
@@ -1875,7 +1882,7 @@ function workerService(db, method, data) {
 // A lease is reserved before a managed Linux provider can spawn. A task's
 // terminal event cannot prove that its original process group has disappeared.
 // This covers only the observed managed provider group, never detached
-// descendants, probes, legacy launches, arbitrary user processes or OS quiet.
+// descendants, legacy launches, arbitrary user processes or OS quiet.
 function linuxBootId(){
   if(process.platform!=="linux")return null;
   try{const id=fs.readFileSync("/proc/sys/kernel/random/boot_id","utf8").trim();
@@ -1896,7 +1903,9 @@ function providerGroupIdentity(pid,boot){
     if(end<0||!stat.startsWith(pid+" (")||fs.statSync(dir).uid!==process.getuid())return null;
     const fields=stat.slice(end+2).trim().split(/\s+/);
     // Linux /proc field 5=pgrp, 6=session, 22=starttime.
-    if(Number(fields[2])!==pid||Number(fields[3])!==pid||!/^\d+$/.test(fields[19]))return null;
+    const ns=fs.statSync(dir+"/ns/pid",{bigint:true});
+    if(Number(fields[1])!==process.pid||Number(fields[2])!==pid||Number(fields[3])!==pid||
+       process.getuid()+":"+ns.dev+":"+ns.ino!==linuxProcessScope()||!/^\d+$/.test(fields[19]))return null;
     return fields[19];
   }catch{return null;}
 }
@@ -1905,8 +1914,10 @@ function observedGroupAbsent(lease){
   try{process.kill(-lease.pid,0);return false;}
   catch(e){return e.code==="ESRCH";}
 }
-function managedProviderLifecycle(taskId){
+function managedProviderLifecycle(taskId,kind="provider",operationId=null){
   if(process.platform!=="linux")return null;
+  const provider=kind==="provider",table=provider?"managed_provider_groups":"managed_auxiliary_groups",
+    keyColumn=provider?"taskId":"id",leaseId=provider?taskId:randomUUID();
   let boot=null,scope=null;
   const update=fn=>{
     try{withDb(fn);}
@@ -1918,26 +1929,36 @@ function managedProviderLifecycle(taskId){
       if(!boot||!scope)throw Error("Cannot establish Linux managed provider group boot identity");
       withDb(db=>{
         const task=db.prepare("SELECT state,target FROM tasks WHERE id=?").get(taskId);
-        if(!task||!active.includes(task.state)||task.target)throw Error("Managed provider task admission changed");
-        db.prepare("INSERT INTO managed_provider_groups(taskId,bootId,scope,created) VALUES(?,?,?,?)").run(taskId,boot,scope,Date.now());
+        if(!task||task.target)throw Error("Managed provider task admission changed");
+        if(kind==="remote-verification-command"){
+          if(task.state!=="completed"||!db.prepare("SELECT 1 FROM worker_jobs WHERE id=? AND childTaskId=? AND state='running'").get(operationId,taskId))
+            throw Error("Managed remote worker verification admission changed");
+        }else if(provider?!active.includes(task.state):task.state!=="running")throw Error("Managed provider task admission changed");
+        if(provider)db.prepare("INSERT INTO managed_provider_groups(taskId,bootId,scope,created) VALUES(?,?,?,?)").run(taskId,boot,scope,Date.now());
+        else{
+          if(kind==="verification-command"&&!db.prepare("SELECT 1 FROM delegations WHERE id=? AND parentTaskId=? AND state='running'").get(operationId,taskId))
+            throw Error("Managed verification delegation admission changed");
+          db.prepare("INSERT INTO managed_auxiliary_groups(id,taskId,operationId,kind,bootId,scope,created) VALUES(?,?,?,?,?,?,?)")
+            .run(leaseId,taskId,operationId,kind,boot,scope,Date.now());
+        }
       });
     },
     spawned(pid){
       if(!Number.isSafeInteger(pid)||pid<=1)return;
       const ticks=providerGroupIdentity(pid,boot);
-      update(db=>db.prepare("UPDATE managed_provider_groups SET pid=?,startTicks=? WHERE taskId=? AND bootId=? AND pid IS NULL").run(pid,ticks,taskId,boot));
+      update(db=>db.prepare(`UPDATE ${table} SET pid=?,startTicks=? WHERE ${keyColumn}=? AND bootId=? AND pid IS NULL`).run(pid,ticks,leaseId,boot));
     },
     closed(pid,failedBeforeSpawn){
       update(db=>{
-        const lease=db.prepare("SELECT * FROM managed_provider_groups WHERE taskId=? AND bootId=?").get(taskId,boot);
+        const lease=db.prepare(`SELECT * FROM ${table} WHERE ${keyColumn}=? AND bootId=?`).get(leaseId,boot);
         if(!lease||lease.drained||linuxBootId()!==boot||linuxProcessScope()!==scope||lease.scope!==scope)return;
         // Node's actual no-PID spawn-error + close is the only no-child proof.
         if(failedBeforeSpawn&&!pid&&!lease.pid){
-          db.prepare("UPDATE managed_provider_groups SET leaderClosed=1,drained=1 WHERE taskId=?").run(taskId);return;
+          db.prepare(`UPDATE ${table} SET leaderClosed=1,drained=1 WHERE ${keyColumn}=?`).run(leaseId);return;
         }
         if(!pid||lease.pid!==pid||!lease.startTicks)return;
         const drained=observedGroupAbsent({...lease,leaderClosed:1})?1:0;
-        db.prepare("UPDATE managed_provider_groups SET leaderClosed=1,drained=? WHERE taskId=?").run(drained,taskId);
+        db.prepare(`UPDATE ${table} SET leaderClosed=1,drained=? WHERE ${keyColumn}=?`).run(drained,leaseId);
       });
     }
   };
@@ -1952,7 +1973,7 @@ function maintenanceBlockers(db) {
     peerOutbound:"SELECT COUNT(*) n FROM peer_outbox WHERE state NOT IN ('completed','received','failed','rejected','cancelled')",
     peerInbound:"SELECT COUNT(*) n FROM peer_inbound p LEFT JOIN messages m ON m.id=p.id WHERE p.state NOT IN ('rejected') AND (m.id IS NULL OR m.state NOT IN ('completed','received','failed','rejected','cancelled','dismissed'))",
     credentials:"SELECT COUNT(*) n FROM task_credentials",
-    managedProviderGroups:"SELECT COUNT(*) n FROM managed_provider_groups WHERE drained=0",
+    managedProviderGroups:"SELECT (SELECT COUNT(*) FROM managed_provider_groups WHERE drained=0)+(SELECT COUNT(*) FROM managed_auxiliary_groups WHERE drained=0) n",
     waiters:"SELECT COUNT(*) n FROM delegation_waiters WHERE state='waiting'",
     // An explicitly acknowledged provider identity conflict retains its
     // original unknown terminal event. Accept only the complete exact
@@ -1996,9 +2017,11 @@ function maintenanceService(db,method,data,context) {
     if(epoch)throw Error("Release exact maintenance epoch before checking provider groups");
     // Bounded owner operation; only groups with genuine leader close may be
     // rechecked. Missing identity/boot evidence is never repaired by polling.
-    const leases=db.prepare("SELECT * FROM managed_provider_groups WHERE drained=0 AND leaderClosed=1 AND pid IS NOT NULL AND startTicks IS NOT NULL ORDER BY created LIMIT 128").all();
-    const mark=db.prepare("UPDATE managed_provider_groups SET drained=1 WHERE taskId=? AND leaderClosed=1 AND drained=0");
-    for(const lease of leases)if(observedGroupAbsent(lease))mark.run(lease.taskId);
+    for(const [table,key] of [["managed_provider_groups","taskId"],["managed_auxiliary_groups","id"]]){
+      const leases=db.prepare(`SELECT * FROM ${table} WHERE drained=0 AND leaderClosed=1 AND pid IS NOT NULL AND startTicks IS NOT NULL ORDER BY created LIMIT 64`).all();
+      const mark=db.prepare(`UPDATE ${table} SET drained=1 WHERE ${key}=? AND leaderClosed=1 AND drained=0`);
+      for(const lease of leases)if(observedGroupAbsent(lease))mark.run(lease[key]);
+    }
     return report();
   }
   if(method==="maintenance.transferEnroll"){
@@ -2843,6 +2866,7 @@ function trackedRun(q, emit, runner) {
         getBot: (id) => service("bot.get", { id }),
         start: (data, output) => trackedRun(data, output, runner),
         record: recordDelegation,
+        verificationLifecycle:()=>managedProviderLifecycle(entry.id,"verification-command",next.id),
       });
       delegationRun.done.then(
         () => {
@@ -2882,7 +2906,8 @@ function trackedRun(q, emit, runner) {
       };
       if(hasPairedPeer) q={...q,prompt:q.prompt+"\n\nThe owner configured approved peer routes for this exact sender workspace. If the user's task warrants a cross-node message, inspect uwa peer routes and use uwa peer send ROUTE_ID --body MESSAGE --key STABLE_KEY, then uwa peer wait MESSAGE_ID or peer get. Only that route can address the recipient's main conversation; no direct SSH, route configuration, new key for an uncertain delivery, or implied reverse route/cancellation. Pending, accepted, running, reconcile and unknown are not completion. The recipient owner must also have authorized the route."};
     }
-    child = runner({ ...q, serviceCredential: credential }, finish, !q.target?managedProviderLifecycle(entry.id):null);
+    child = runner({ ...q, serviceCredential: credential }, finish, !q.target?managedProviderLifecycle(entry.id):null,
+      !q.target?managedProviderLifecycle(entry.id,"version-probe"):null);
     if (!done && q.allowDelegation && credential) {
       watcher = watchEvents(kick);
       kick();
@@ -2993,7 +3018,8 @@ function allowDaemonRefresh(dir) {
       EXISTS (SELECT 1 FROM worker_jobs WHERE state NOT IN ('completed','failed','cancelled','rejected')) OR
       EXISTS (SELECT 1 FROM peer_outbox WHERE state NOT IN ('completed','received','failed','rejected','cancelled')) OR
       EXISTS (SELECT 1 FROM local_chat_runners) OR
-      EXISTS (SELECT 1 FROM managed_provider_groups WHERE drained=0)`).get();
+      EXISTS (SELECT 1 FROM managed_provider_groups WHERE drained=0) OR
+      EXISTS (SELECT 1 FROM managed_auxiliary_groups WHERE drained=0)`).get();
   });
 }
 // Poll all local queues in one transaction. This is only a hint: begin()
@@ -3012,4 +3038,5 @@ function nextDaemonWork(checkPeer = true) {
     return {work, peerDue};
   });
 }
-module.exports = { service, trackedRun, waitEvent, serviceDir, daemonLaunchGeneration, invalidateDaemonLaunches, withDaemonStartup, allowDaemonRefresh, nextDaemonWork };
+const managedWorkerVerificationLifecycle=(workerId,childTaskId)=>managedProviderLifecycle(childTaskId,"remote-verification-command",workerId);
+module.exports = { managedWorkerVerificationLifecycle, service, trackedRun, waitEvent, serviceDir, daemonLaunchGeneration, invalidateDaemonLaunches, withDaemonStartup, allowDaemonRefresh, nextDaemonWork };

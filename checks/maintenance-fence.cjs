@@ -47,6 +47,42 @@ module.exports=async function fixture({a,owner,cli,wait,dir}){
     fs.writeFileSync(path.join(a.binding.root,"group-release"),"1");
     await wait(()=>admin("provider-recheck",...exact).blockers.managedProviderGroups===0);
     assert.equal((await req(clients[1],"maintenance.providerGroupRecheck",groupScope)).value.blockers.managedProviderGroups,0);
+    // Explicit-effort OpenCode version probe is a separate actual process
+    // group on the installed remote node; its successful provider task does
+    // not erase the probe's lingering descendant.
+    const aHome=path.join(dir,"a"),probeHeld=path.join(aHome,"probe-held"),probeRelease=path.join(aHome,"probe-release");
+    fs.writeFileSync(path.join(aHome,"probe-enable"),"1");
+    const probed=owner("a","bot","start",a.botId,"--root",a.binding.root,"--prompt","MAINT_PROBE",
+      "--model","fixture/model","--effort","high","--background","--key","maintenance-version-probe");
+    assert(probed.id);
+    await wait(()=>{
+      const state=owner("a","task","get",probed.id).state;
+      if(["failed","cancelled","unknown"].includes(state))throw Error("Actual probe fixture provider did not complete: "+state);
+      return fs.existsSync(probeHeld)&&state==="completed"&&admin("status").blockers.tasks===0&&admin("status").blockers.managedProviderGroups===1;
+    });
+    assert.equal((await req(clients[1],"maintenance.providerGroupRecheck",groupScope)).value.blockers.managedProviderGroups,1);
+    fs.writeFileSync(probeRelease,"1");await wait(()=>admin("provider-recheck",...exact).blockers.managedProviderGroups===0);
+    assert.equal((await req(clients[0],"maintenance.providerGroupRecheck",groupScope)).value.blockers.managedProviderGroups,0);
+    fs.unlinkSync(path.join(aHome,"probe-enable"));console.log("PASS actual installed SSH version probe and signed owner group retirement");
+
+    // Actual installed remote worker job completes its approved check while
+    // that check's group remains active, retaining the authenticated blocker.
+    const verifyHeld=path.join(aHome,"verification-held"),verifyRelease=path.join(aHome,"verification-release");
+    const verifyChild=`const fs=require("node:fs");fs.writeFileSync(${JSON.stringify(verifyHeld)},String(process.pid));
+      const timer=setInterval(()=>{if(fs.existsSync(${JSON.stringify(verifyRelease)})){clearInterval(timer);process.exit(0);}},20);`;
+    const argv=["node","-e",`require("node:child_process").spawn(process.execPath,["-e",${JSON.stringify(verifyChild)}],{stdio:"ignore"}).unref();`];
+    const job=owner("a","worker","start","--job-json",JSON.stringify({id:"maintenance-remote-check",recipientId:a.botId,
+      root:a.binding.root,base:a.binding.base,body:"MAINT_VERIFY",checkArgv:argv}));
+    assert.equal(job.id,"maintenance-remote-check");
+    await wait(()=>{
+      const current=owner("a","worker","get",job.id);
+      if(["failed","cancelled","unknown"].includes(current.state))throw Error("Remote verification fixture job did not complete: "+JSON.stringify({state:current.state,error:current.error,result:current.result?.checkExitCode}));
+      return fs.existsSync(verifyHeld)&&current.state==="completed"&&admin("status").blockers.managedProviderGroups===1;
+    });
+    assert.equal((await req(clients[1],"maintenance.providerGroupRecheck",groupScope)).value.blockers.managedProviderGroups,1);
+    fs.writeFileSync(verifyRelease,"1");await wait(()=>admin("provider-recheck",...exact).blockers.managedProviderGroups===0);
+    assert.equal((await req(clients[0],"maintenance.providerGroupRecheck",groupScope)).value.blockers.managedProviderGroups,0);
+    console.log("PASS actual installed SSH version probe and remote verification group lifetime, signed owner rechecks before/after real exit");
     // The first accepted create reply is intentionally dropped AFTER actual
     // remote acceptance. A different previously authenticated client can
     // recover the same request key while sealed, without mutation.

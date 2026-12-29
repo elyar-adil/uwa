@@ -3,7 +3,7 @@ const net = require("node:net");
 const fs = require("node:fs");
 const path = require("node:path");
 const { randomBytes, timingSafeEqual } = require("node:crypto");
-const { service, trackedRun, serviceDir, withDaemonStartup, invalidateDaemonLaunches, allowDaemonRefresh, nextDaemonWork } = require("./service.cjs");
+const { managedWorkerVerificationLifecycle, service, trackedRun, serviceDir, withDaemonStartup, invalidateDaemonLaunches, allowDaemonRefresh, nextDaemonWork } = require("./service.cjs");
 const { runBot } = require("./bots.cjs");
 const dir = serviceDir(),
   descriptor = path.join(dir, "daemon.json"),
@@ -157,6 +157,7 @@ function action(method, data) {
         {
           getBot: (id) => service("bot.get", { id }),
           start: (data, output) => trackedRun(data, output, runBot),
+          verificationLifecycle:childTaskId=>managedWorkerVerificationLifecycle(entry.id,childTaskId),
           record: (id, result, error, childTaskId, terminalState) =>
             service("worker.record", {
               id,
