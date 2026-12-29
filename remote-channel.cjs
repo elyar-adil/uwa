@@ -123,6 +123,13 @@ async function dispatch(method,data,node,runtime,channelFingerprint){
     // inside the SQLite transaction. Never expose peer.send or raw admin.
     return service(method,q,{expectedNode:node});
   }
+  if(method==="primary.desktopHistory"){
+    const q=scoped(data,node,["id","botId","before"]);
+    if(![q.id,q.botId].every(k=>typeof k==="string"&&k.length>0&&k.length<=160)||
+       !identity.validHistoryBefore(q.before,identity.historyScope(q.binding,q.botId,q.id)))
+      throw Error("Invalid typed scoped conversation history cursor");
+    return service(method,q,{expectedNode:node,conversationHistoryOwner:true});
+  }
   if(method==="primary.taskStateHistory"){
     const q=scoped(data,node,["sessionId","botId","taskId","before"]);
     if(!["sessionId","botId","taskId"].every(k=>typeof q[k]==="string"&&q[k].length>0&&q[k].length<=160)||

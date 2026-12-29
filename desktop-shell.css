@@ -892,3 +892,18 @@ body > article > header button svg {width: 15px;height: 15px;stroke-width: 1.75}
 .remote-overview-context:last-child {border-bottom:0}
 .remote-overview-context[data-stale="true"] small {color:var(--muted)}
 @media(max-width:540px){.remote-overview-dialog.inbox{padding:14px;width:94vw}.remote-overview-context,.remote-overview-workspace{padding:8px 4px}}
+
+.remote-primary-view-heading .remote-conversation-history-open {width:auto;flex:none}
+.remote-conversation-history.inbox {width:min(760px,92vw);max-height:88vh;display:flex;flex-direction:column;overflow:hidden}
+.remote-conversation-history > small {display:block;margin:4px 0;color:var(--muted);overflow-wrap:anywhere}
+.remote-conversation-history-content {min-height:0;overflow:auto;scrollbar-width:thin;overscroll-behavior:contain;margin:10px 0;max-height:60vh}
+.remote-conversation-history-section h3 {font-size:12px;color:var(--muted);margin:9px 0;font-weight:600}
+.remote-conversation-history-message {border-bottom:1px solid var(--line);padding:9px 0;min-width:0}
+.remote-conversation-history-meta {gap:6px;flex-wrap:wrap;align-items:baseline}
+.remote-conversation-history-meta strong {font-size:12px;overflow-wrap:anywhere}
+.remote-conversation-history-meta small {font-size:10px;color:var(--muted)}
+.remote-conversation-history-body,.remote-conversation-history-result {white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;line-height:1.55;margin:5px 0}
+.remote-conversation-history-result {padding-inline-start:10px;color:var(--muted)}
+.remote-conversation-history .remote-history-controls {flex:none;flex-wrap:wrap}
+.remote-conversation-history .remote-history-controls button {width:auto}
+.remote-conversation-history-content:focus-visible {outline:2px solid var(--focus-ring,var(--link));outline-offset:-1px}

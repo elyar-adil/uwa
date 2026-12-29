@@ -572,6 +572,72 @@ function primaryIncomingQueue(db,primary,recent){
       created:row.created,delivery:eligible.delivery,reasonCode:eligible.reasonCode};
   })};
 }
+// Read-only history pages are separate from the live conversation/queue.
+// Never include provider session IDs, tool payloads, memory, route packets,
+// task errors or executor commands. Limit *JSON encoded* bytes (including
+// escapes) to keep every signed frame bounded even for control characters.
+function conversationHistoryText(value,limit=serverIdentity.HISTORY_TEXT_BYTES){
+  if(typeof value!=="string")return {text:"",clipped:false};
+  const chars=Array.from(value.slice(0,limit+1));
+  let low=0,high=chars.length;
+  while(low<high){
+    const n=Math.ceil((low+high)/2);
+    if(Buffer.byteLength(JSON.stringify(chars.slice(0,n).join("")))<=limit)low=n;else high=n-1;
+  }
+  const text=chars.slice(0,low).join("");
+  return {text,clipped:text.length<value.length};
+}
+function desktopConversationHistory(db,data,context){
+  if(!context.conversationHistoryOwner||!context.expectedNode||context.expectedNode!==data.binding?.nodeId)
+    throw Error("Verified current owner conversation history required");
+  const binding=desktopPrimaryBinding(db,data.binding);
+  const session=remoteTaskScope(db,{botId:data.botId,root:binding.root,sessionId:data.id})||
+    primaryForRun(db,{botId:data.botId,root:binding.root,sessionId:data.id,primary:true});
+  if(getProfile(db,session.botId).remote)throw Error("Remote proxy has no conversation history");
+  const scope=serverIdentity.historyScope(binding,session.botId,session.id);
+  if(!serverIdentity.validHistoryBefore(data.before,scope))throw Error("Conversation history cursor belongs to another scope or is invalid");
+  const size=serverIdentity.HISTORY_PAGE_LIMIT,before=data.before,staleBefore=Date.now()-expiry;
+  const turnRows=before?.turns===null?[]:db.prepare(`SELECT t.rowid rowKey,t.id,t.state,t.started time,t.updated,
+    p.body FROM tasks t JOIN primary_inputs p ON p.taskId=t.id
+    WHERE t.sessionId=? AND t.botId=? AND t.root=? AND t.target IS NULL AND t.origin<>'bot-inbox'
+    AND t.rowid<? ORDER BY t.rowid DESC LIMIT ?`)
+    .all(session.id,session.botId,session.root,historyCursor(before?.turns),size+1);
+  const messageRows=session.kind==="task"||before?.messages===null?[]:db.prepare(`SELECT m.rowid rowKey,m.id,m.state,m.created time,m.updated,
+    m.body,r.result,m.senderId,s.name senderName,t.state taskState,t.updated taskUpdated,
+    i.id inboundId FROM primary_messages p JOIN messages m ON m.id=p.messageId
+    JOIN message_routes r ON r.messageId=m.id LEFT JOIN profiles s ON s.id=m.senderId
+    LEFT JOIN tasks t ON t.id=r.taskId LEFT JOIN peer_inbound i ON i.id=m.id AND i.state='accepted'
+    WHERE p.sessionId=? AND r.nodeId=? AND r.root=? AND m.recipientId=? AND m.rowid<?
+    ORDER BY m.rowid DESC LIMIT ?`)
+    .all(session.id,session.nodeId,session.root,session.botId,historyCursor(before?.messages),size+1);
+  const page=rows=>{
+    const earlier=rows.length>size;if(earlier)rows.pop();
+    const cursor=earlier?String(rows.at(-1).rowKey):null;rows.reverse();return cursor;
+  };
+  const turnCursor=page(turnRows),messageCursor=page(messageRows);
+  // Existing bounded text result reader only reads explicit reply events.
+  fillTurnResults(db,turnRows,serverIdentity.HISTORY_TEXT_BYTES+1,false,false);
+  const state=(value,updated)=>active.includes(value)&&updated<staleBefore?"unknown":value;
+  const record=(row,source,senderName,observedState)=>{
+    const body=conversationHistoryText(row.body),result=conversationHistoryText(row.result),sender=conversationHistoryText(senderName,256);
+    return {rowKey:String(row.rowKey),id:row.id,source,senderName:sender.text,state:observedState,
+      time:row.time,updated:row.updated,body:body.text,result:result.text,clipped:body.clipped||result.clipped||sender.clipped};
+  };
+  const turns=turnRows.map(r=>record(r,"owner","用户",state(r.state,r.updated)));
+  const messages=messageRows.map(r=>{
+    let sender=r.senderName||r.senderId,source="local";
+    if(r.inboundId){
+      source="peer";let peer;try{peer=peers.provenance(db,r.id);}catch{}
+      sender=peer?peer.name+" · "+peer.nodeId.slice(0,8):"跨节点 Bot（来源待核对）";
+    }
+    const observed=active.includes(r.state)&&r.taskState?
+      (state(r.taskState,r.taskUpdated)==="unknown"?"unknown":r.state):r.state;
+    return record(r,source,sender,observed);
+  });
+  const hasEarlier=turnCursor!==null||messageCursor!==null;
+  return {schema:1,binding,sessionId:session.id,botId:session.botId,kind:session.kind||"primary",before,
+    limit:size,turns,messages,hasEarlier,nextBefore:hasEarlier?{scope,turns:turnCursor,messages:messageCursor}:null};
+}
 function desktopPrimaryView(db,data,context={}) {
   const binding=desktopPrimaryBinding(db,data.binding);
   const primary=remoteTaskScope(db,{botId:data.botId,root:binding.root,sessionId:data.id})||primaryForRun(db,{botId:data.botId,root:binding.root,sessionId:data.id,primary:true});
@@ -2126,7 +2192,7 @@ function service(method, data = {}, context = {}) {
   return withDb((db,fence) => {
     if(context.expectedNode && nodeId(db)!==context.expectedNode)
       throw Error("Pinned SSH node identity mismatch; refusing service operation");
-    if(!fence&&method!=="primary.desktopOverview")expire(db);
+    if(!fence&&!["primary.desktopOverview","primary.desktopHistory"].includes(method))expire(db);
     // The owner transport is local OS-user access. Bot requests are scoped to
     // the run credential, never an ID supplied in the command.
     const actor = Object.hasOwn(context, "credential")
@@ -2219,6 +2285,8 @@ function service(method, data = {}, context = {}) {
         if(!context.overviewOwner||!context.expectedNode||context.expectedNode!==data.binding?.nodeId)
           throw Error("Verified current owner overview required");
         return desktopPrimaryOverview(db,data,fence);
+      case "primary.desktopHistory":
+        return desktopConversationHistory(db,data,context);
       case "primary.desktopCatalog":
         return desktopPrimaryCatalog(db,data);
       case "primary.desktopView":

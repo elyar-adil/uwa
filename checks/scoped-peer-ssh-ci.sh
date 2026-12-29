@@ -185,6 +185,9 @@ if(process.argv.includes("--version")){
 }
 let prompt="";
 process.stdin.setEncoding("utf8").on("data",s=>prompt+=s).on("end",()=>{
+  if(prompt.includes("PAGE_TASK_")){
+    console.log(JSON.stringify({type:"text",sessionID:session("page-history-task"),part:{text:"PAGE_TASK_REPLY"}}));return;
+  }
   if(prompt.includes("OVERVIEW_HOLD")){
     const service=require(process.env.HOME+"/.uwa/remote-runtime/service.cjs").service;
     require("node:assert/strict").throws(()=>service("primary.desktopOverview",{},{credential:process.env.UWA_BOT_TOKEN}),/Bot credential cannot perform owner operation/);
@@ -301,6 +304,17 @@ const [temp]=process.argv.slice(2);
   await require("./checks/worktree-usage-ssh.cjs")({temp,node1:a.binding.nodeId,node2:b.binding.nodeId,aliases});
 })().catch(e=>{console.error(e);process.exitCode=1;});
 NODE
+  exit 0
+fi
+if [[ "${UWA_REMOTE_CONVERSATION_HISTORY_ONLY:-0}" == 1 ]]; then
+  node checks/remote-conversation-history-ssh.cjs "$temp"
+  npm run build
+  export UWA_CONVERSATION_HISTORY_FIXTURE="$temp/conversation-history.json"
+  if [[ "${UWA_HEADLESS:-0}" == 1 ]]; then
+    node_modules/.bin/electron --no-sandbox --disable-gpu --headless --ozone-platform=headless --ozone-override-screen-size=1360,880 checks/remote-conversation-history-desktop.cjs
+  else
+    xvfb-run -a node_modules/.bin/electron --no-sandbox checks/remote-conversation-history-desktop.cjs
+  fi
   exit 0
 fi
 node checks/scoped-peer-ssh.cjs "$temp"

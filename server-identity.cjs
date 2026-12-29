@@ -15,9 +15,20 @@ CREATE TABLE IF NOT EXISTS server_pin_history (
 );
 `;
 const PROTOCOL=1;
-const READS=["maintenance.candidateStatus","maintenance.status","server.status","node.info","workspace.inspect","primary.desktopCatalog","primary.desktopOverview","primary.desktopView","primary.taskStateHistory","primary.queueMutationReceipt","primary.queueConflictReceipt","peer.desktopRoutes","peer.desktopGet","peer.desktopOutbox","peer.deliveryReceipt"];
+const READS=["maintenance.candidateStatus","maintenance.status","server.status","node.info","workspace.inspect","primary.desktopCatalog","primary.desktopOverview","primary.desktopHistory","primary.desktopView","primary.taskStateHistory","primary.queueMutationReceipt","primary.queueConflictReceipt","peer.desktopRoutes","peer.desktopGet","peer.desktopOutbox","peer.deliveryReceipt"];
 const MUTATIONS=["maintenance.candidateStage","maintenance.seal","maintenance.release","maintenance.providerGroupRecheck","primary.desktopTaskCreate","primary.queueEnqueue","primary.queueWithdraw","primary.queueStop","primary.queueResume","primary.queueMove","primary.queueEdit","primary.queueDelete","primary.queueConflictClose","peer.desktopOffer","peer.desktopAuthorize","peer.desktopActivate","peer.desktopRevoke","peer.delivery"];
 const CAPABILITIES=[...READS,...MUTATIONS].sort();
+// Cursor scope is a correlation guard, not an authentication credential.
+const HISTORY_PAGE_LIMIT=10,HISTORY_TEXT_BYTES=4096;
+const historyScope=(binding,botId,sessionId)=>createHash("sha256").update(JSON.stringify(
+  [binding.nodeId,binding.root,binding.repoRoot,binding.base,binding.branch,botId,sessionId])).digest("hex");
+const historyKey=value=>typeof value==="string"&&/^[1-9]\d{0,15}$/.test(value)&&Number.isSafeInteger(Number(value));
+function validHistoryBefore(value,scope){
+  if(value===null)return true;
+  return !!value&&typeof value==="object"&&!Array.isArray(value)&&Object.keys(value).length===3&&
+    ["scope","turns","messages"].every(k=>Object.hasOwn(value,k))&&value.scope===scope&&
+    [value.turns,value.messages].every(k=>k===null||historyKey(k))&&(value.turns!==null||value.messages!==null);
+}
 const TRANSFER_CAPABILITIES=["maintenance.transferBegin","maintenance.transferChunk","maintenance.transferFinish","maintenance.transferStatus"];
 const transferScope=s=>s&&same(Object.keys(s).sort(),["epochId","generation","nodeId","runtime","serverFingerprint"])&&nonce(s.runtime)&&nonce(s.serverFingerprint)&&nonce(s.generation)&&
   /^[a-f0-9-]{36}$/.test(s.nodeId||"")&&/^[a-f0-9-]{36}$/.test(s.epochId||"");
@@ -178,4 +189,4 @@ function channelCrypto(privateKey,otherPublicKey,hello,role){
     }
   };
 }
-module.exports={schema,service,CAPABILITIES,READS,MUTATIONS,PROTOCOL,TRANSFER_CAPABILITIES,transferScope,transferProof,verifyTransferHello,fingerprint,verifyHello,channelCrypto,x25519Public,MAX_CLEAR,MAX_FRAMES};
+module.exports={schema,service,HISTORY_PAGE_LIMIT,HISTORY_TEXT_BYTES,historyScope,historyKey,validHistoryBefore,CAPABILITIES,READS,MUTATIONS,PROTOCOL,TRANSFER_CAPABILITIES,transferScope,transferProof,verifyTransferHello,fingerprint,verifyHello,channelCrypto,x25519Public,MAX_CLEAR,MAX_FRAMES};

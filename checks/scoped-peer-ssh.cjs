@@ -158,6 +158,13 @@ const assertCliFails=(fn,re)=>assert.throws(fn,e=>re.test(e.stdout?.toString()||
   const inboxAudit=await backend.request({op:"remoteTaskStateHistory",target:b.ssh,root:b.binding.root,binding:b.binding,
     serverRequired:true,expectedServer:bProof,sessionId:b.primaryId,botId:b.botId,taskId:completed.receipt.taskId,before:null});
   assert.deepEqual(inboxAudit.events.map(e=>e.state),["running","completed"]);
+  const conversation=await backend.request({op:"remotePrimaryHistory",target:b.ssh,root:b.binding.root,binding:b.binding,
+    serverRequired:true,expectedServer:bProof,sessionId:b.primaryId,botId:b.botId,kind:"primary",before:null});
+  const incoming=conversation.messages.find(row=>row.id===first.id);
+  assert(incoming&&incoming.source==="peer"&&incoming.body==="SCOPED_PEER_BODY_FIRST"&&incoming.result==="REPLY_SCOPED_PEER_BODY_FIRST");
+  assert(incoming.senderName.includes(a.binding.nodeId.slice(0,8)));
+  assert(!conversation.turns.some(row=>row.id===completed.receipt.taskId));
+  console.log("PASS actual cross-node Bot message shown only in original signed conversation history");
   const finishedPage=await outbox(a,d.id);
   assert.equal(finishedPage.rows[0].id,first.id);assert.equal(finishedPage.rows[0].state,"completed");
   assert.equal(finishedPage.rows[0].receiverTaskId,completed.receipt.taskId);

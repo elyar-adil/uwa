@@ -4,7 +4,7 @@ const {app,shell}=require("electron"),fs=require("node:fs"),os=require("node:os"
 const f=JSON.parse(fs.readFileSync(process.env.UWA_PREVIOUS_FIXTURE,"utf8"));
 const home=fs.mkdtempSync(path.join(os.tmpdir(),"uwa-previous-gui-"));app.setPath("userData",home);
 const channel=require("../remote-channel.cjs"),backend=require("../backend.cjs");
-const opened=[];shell.openExternal=async url=>{opened.push(url);};
+const opened=[];let historyReads=0;const originalRequest=backend.request;backend.request=q=>{if(q.op==="remotePrimaryHistory")historyReads++;return originalRequest(q);};shell.openExternal=async url=>{opened.push(url);};
 let done=false;
 function finish(code,error){if(done)return;done=true;clearTimeout(deadline);if(error)console.error(error);channel.closeAll();fs.rmSync(home,{recursive:true,force:true});app.exit(code);}
 const deadline=setTimeout(()=>finish(1,Error("Previous compatibility GUI timeout")),150000);
@@ -38,6 +38,14 @@ app.on("browser-window-created",(_,w)=>{
       await js("document.querySelector('.remote-primary-cards .primary-thread button').click()");
       const pane="#panes section:not([hidden])",input=pane+" textarea[aria-label=远端主会话消息]";
       await wait(`!!document.querySelector(${literal(input)})&&!document.querySelector(${literal(input)}).disabled`);
+      const oldHistory=pane+" .remote-conversation-history-open";
+      assert(await js(`document.querySelector(${literal(oldHistory)})?.disabled&&document.querySelector(${literal(oldHistory)}).innerText.includes("需新版")`));
+      const beforeHistory=historyReads;
+      await js(`document.querySelector(${literal(oldHistory)}).click()`);
+      assert(!await js("document.querySelector('.remote-conversation-history')"));
+      assert.equal(historyReads,beforeHistory);
+      const actualBot=await js("document.querySelector('.remote-primary-cards [data-remote-bot-id]').dataset.remoteBotId");
+      await assert.rejects(request("remotePrimaryHistory",{sessionId:f.primaryId,botId:actualBot,kind:"primary",before:null,expectedServer:null}),/Verified current Server|Expected current Server/);
       await js(`{const x=document.querySelector(${literal(input)});x.value="OLD_GUI_COMPAT";x.dispatchEvent(new Event("input",{bubbles:true}));}`);
       const send=pane+" .remote-primary-actions button:last-child";
       await wait(`!document.querySelector(${literal(send)}).disabled`);await js(`document.querySelector(${literal(send)}).click()`);

@@ -3003,6 +3003,8 @@ function openRemotePrimary(p,bot,sessionId=bot.primaryId){
   small(heading,"SSH 节点 "+p.binding.nodeId.slice(0,8)+" · "+p.binding.root);
   el("b",header);
   const refresh=btn(header,"refresh-cw","刷新",()=>void t.refresh());
+  const conversationHistory=btn(header,"history","会话历史",()=>openConversationHistory());
+  conversationHistory.className="remote-conversation-history-open";conversationHistory.disabled=true;
   const status=el("div",t.surface);status.className="remote-primary-status";
   const log=el("div",t.surface);log.className="remote-primary-log";log.setAttribute("role","log");
   const incomingPane=el("div",t.surface);incomingPane.className="remote-incoming-queue";incomingPane.hidden=true;
@@ -3058,6 +3060,11 @@ function openRemotePrimary(p,bot,sessionId=bot.primaryId){
   function controls(){
     const currentBinding=remoteCatalogKey(t.p)===t.remoteIdentity&&pinnedReadReady()&&(!t.p.serverSetupPending||remoteServers.get(serverEndpointKey(t.p))?.state==="ready");
     const sealed=serverSealed(t.p)||queueView?.admissionSealed===true;
+    const historyAvailable=verified&&currentBinding&&!!pinnedProof&&t.remoteSnapshot.serverRequired&&
+      remoteServers.get(serverEndpointKey(t.p))?.capabilities?.includes("primary.desktopHistory");
+    conversationHistory.disabled=!historyAvailable;
+    conversationHistory.querySelector("u").textContent=!historyAvailable&&currentBinding&&verified?"历史（需新版）":"会话历史";
+    conversationHistory.title=historyAvailable?"显式分页查看原远端会话，不会发送或改变队列":"当前连接尚未验证新版会话历史能力；仍可查看最近记录，旧会话保留";
     input.disabled=!verified||!currentBinding;
     send.disabled=sealed||!verified||!currentBinding||!storageOk||sending||!!persisted.intent||!!persisted.withdraw||!!persisted.order||!input.value.trim();
     retryOrder.hidden=!persisted.order;
@@ -3226,6 +3233,74 @@ function openRemotePrimary(p,bot,sessionId=bot.primaryId){
   }
   // This is an explicit read-only disclosure, not a new send/stop/retry.
   // Keep it independent of the polled log DOM and discard stale replies.
+  function openConversationHistory(){
+    const snapshot=t.remoteSnapshot,scope=t.remoteIdentity,proof=pinnedProof;
+    const valid=()=>!disposed&&active===t&&verified&&snapshot.serverRequired&&
+      remoteCatalogKey(t.p)===scope&&t.remoteIdentity===scope&&
+      sameServerProof(currentServerProof(remoteServers.get(serverEndpointKey(t.p))),proof)&&
+      remoteServers.get(serverEndpointKey(t.p))?.capabilities?.includes("primary.desktopHistory");
+    if(!valid())return notice("当前连接不支持分页历史，请先核对匹配新版 Server；原会话不受影响");
+    closeHistory();
+    const d=historyDialog=el("dialog",document.body);d.className="inbox remote-conversation-history";
+    d.setAttribute("aria-label","远端会话历史");
+    const head=row(d,"remote-history-head");el("h2",head,"会话历史");el("b",head);
+    const close=btn(head,"x","",()=>d.close());close.setAttribute("aria-label","关闭会话历史");
+    small(d,bot.name+" · "+contextTitle+" · "+snapshot.binding.nodeId.slice(0,8));
+    small(d,"每页分别读取最多 10 条用户记录和 10 条 Bot 来信，只读快照；较长文本仅显示开头。");
+    const summary=small(d,"读取中…"),content=el("div",d);content.className="remote-conversation-history-content";
+    content.setAttribute("role","region");content.setAttribute("aria-label","历史记录");content.tabIndex=0;
+    const navigation=row(d,"remote-history-controls");
+    const visible=()=>d.open&&historyDialog===d&&valid();
+    let busy=false,trail=[null],request=null;
+    d.addEventListener("close",()=>{
+      if(historyDialog===d)historyDialog=null;
+      d.remove();if(valid()&&!historyDialog)conversationHistory.focus({preventScroll:true});
+    });
+    function nav(label,icon,fn,key){const b=btn(navigation,icon,label,fn);b.dataset.historyAction=key;return b;}
+    function section(title,entries,channel){
+      const group=el("div",content);group.className="remote-conversation-history-section";group.setAttribute("role","group");group.setAttribute("aria-label",title);
+      el("h3",group,title);if(!entries.length){small(group,"此页无记录");return;}
+      for(const entry of entries){
+        const item=el("div",group);item.className="remote-conversation-history-message";item.setAttribute("role","article");
+        item.dataset.historyRow=entry.rowKey;item.dataset.historyId=entry.id;item.dataset.historyChannel=channel;
+        const meta=row(item,"remote-conversation-history-meta");
+        el("strong",meta,entry.senderName||"来源待核对");el("b",meta);
+        small(meta,remoteStatus(entry.state));const time=new Date(entry.time);
+        if(!Number.isNaN(time.getTime()))small(meta,time.toLocaleString());
+        el("div",item,entry.body).className="remote-conversation-history-body";
+        if(entry.result)el("div",item,entry.result).className="remote-conversation-history-result";
+        if(entry.clipped)small(item,"文字已截取；原记录保留在远端。");
+      }
+    }
+    async function load(before=null,path=[null]){
+      if(!visible()||busy)return;
+      busy=true;request={before,path};
+      const focused=navigation.contains(document.activeElement)?document.activeElement.dataset.historyAction:null;
+      navigation.replaceChildren();content.replaceChildren();summary.textContent="正在读取原会话…";
+      try{
+        const result=await api(snapshot,"remotePrimaryHistory",{sessionId,botId:bot.id,kind:isTask?"task":"primary",before,expectedServer:proof});
+        if(!visible()){if(d.open)d.close();return;}
+        trail=path;summary.textContent="本页 "+result.turns.length+" 条用户记录"+(isTask?"":" · "+result.messages.length+" 条 Bot 来信")+
+          (result.hasEarlier?" · 还有更早记录":" · 已到该会话记录开头");
+        section("用户记录与回复",result.turns,"turns");
+        if(!isTask)section("Bot 来信与回执",result.messages,"messages");
+        content.scrollTop=0;
+        if(result.hasEarlier)nav("更早","chevron-left",()=>void load(result.nextBefore,[...trail,result.nextBefore].slice(-64)),"earlier");
+        if(trail.length>1)nav("较新","chevron-right",()=>void load(trail.at(-2),trail.slice(0,-1)),"newer");
+        nav(before===null?"刷新":"最新","refresh-cw",()=>void load(null,[null]),"latest");
+      }catch(error){
+        if(!visible()){if(d.open)d.close();return;}
+        summary.textContent="历史暂不可用；原会话及草稿不受影响。";
+        nav("重试读取","refresh-cw",()=>void load(request.before,request.path),"latest");
+      }finally{
+        busy=false;
+        if(focused&&visible()&&(document.activeElement===document.body||document.activeElement===d||navigation.contains(document.activeElement)))
+          (navigation.querySelector('[data-history-action="'+focused+'"]')||navigation.querySelector('[data-history-action="latest"]'))?.focus({preventScroll:true});
+        if(visible())paint();
+      }
+    }
+    d.showModal();paint();void load();
+  }
   function openStateHistory(taskId){
     const snapshot=t.remoteSnapshot,scope=t.remoteIdentity,proof=pinnedProof;
     const valid=()=>!disposed&&active===t&&verified&&snapshot.serverRequired&&

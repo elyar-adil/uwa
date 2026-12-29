@@ -389,6 +389,46 @@ async function remotePrimaryOverview(q){
      }))throw Error("Remote owner overview identity or bounded metadata mismatch");
   return value;
 }
+async function remoteConversationHistory(q){
+  const identity=require("./server-identity.cjs"),fields=["nodeId","root","repoRoot","base","branch"],b=q.binding;
+  const id=x=>typeof x==="string"&&x.length>0&&x.length<=160;
+  if(!q.target||!b||q.root!==b.root||!b.nodeId||!b.root||!b.repoRoot||typeof b.branch!=="string"||
+     !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(b.base||"")||!Object.hasOwn(q,"expectedServer")||
+     ![q.sessionId,q.botId].every(id)||!["primary","task"].includes(q.kind))
+    throw Error("Verified current Server and exact conversation required for history");
+  const binding=Object.fromEntries(fields.map(k=>[k,b[k]])),scope=identity.historyScope(binding,q.botId,q.sessionId);
+  if(!identity.validHistoryBefore(q.before,scope))throw Error("Invalid scoped conversation history cursor");
+  const {pin}=expectedCurrentServer(q);
+  const result=await require("./remote-channel.cjs").request(pin,"primary.desktopHistory",
+    {binding,id:q.sessionId,botId:q.botId,before:q.before});
+  expectedCurrentServer(q);
+  const exact=(o,keys)=>!!o&&typeof o==="object"&&!Array.isArray(o)&&Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k));
+  const sameCursor=(a,b)=>a===null?b===null:identity.validHistoryBefore(b,scope)&&b!==null&&a.turns===b.turns&&a.messages===b.messages;
+  const count=n=>Number.isSafeInteger(n)&&n>=0;
+  const text=(v,limit)=>typeof v==="string"&&Buffer.byteLength(JSON.stringify(v))<=limit;
+  const states=new Set(["queued","pending","running","cancelling","unknown","completed","received","failed","cancelled","rejected","dismissed"]);
+  const page=(rows,key,allowed,next)=>{
+    if(!Array.isArray(rows)||rows.length>identity.HISTORY_PAGE_LIMIT||new Set(rows.map(x=>x?.id)).size!==rows.length||
+       (q.before&&q.before[key]===null&&rows.length))return false;
+    if(rows.some((r,i)=>!exact(r,["rowKey","id","source","senderName","state","time","updated","body","result","clipped"])||
+       !identity.historyKey(r.rowKey)||!id(r.id)||!allowed.includes(r.source)||!states.has(r.state)||!count(r.time)||!count(r.updated)||
+       !text(r.senderName,256)||!text(r.body,identity.HISTORY_TEXT_BYTES)||!text(r.result,identity.HISTORY_TEXT_BYTES)||
+       typeof r.clipped!=="boolean"||(i>0&&Number(rows[i-1].rowKey)>=Number(r.rowKey))||
+       (q.before?.[key]!==undefined&&q.before[key]!==null&&Number(r.rowKey)>=Number(q.before[key]))))return false;
+    return next===null||rows.length===identity.HISTORY_PAGE_LIMIT&&next===rows[0].rowKey;
+  };
+  if(!exact(result,["schema","binding","sessionId","botId","kind","before","limit","turns","messages","hasEarlier","nextBefore"])||
+     result.schema!==1||!exact(result.binding,fields)||fields.some(k=>result.binding[k]!==binding[k])||
+     result.sessionId!==q.sessionId||result.botId!==q.botId||result.kind!==q.kind||
+     !sameCursor(q.before,result.before)||result.limit!==identity.HISTORY_PAGE_LIMIT||
+     typeof result.hasEarlier!=="boolean"||result.hasEarlier!==(result.nextBefore!==null)||
+     !identity.validHistoryBefore(result.nextBefore,scope)||
+     !page(result.turns,"turns",["owner"],result.nextBefore?.turns??null)||
+     !page(result.messages,"messages",["local","peer"],result.nextBefore?.messages??null)||
+     (q.kind==="task"&&(result.messages.length||result.nextBefore?.messages)))
+    throw Error("Remote conversation history scope or bounded page mismatch");
+  return result;
+}
 async function remoteTaskHistory(q){
   const fields=["nodeId","root","repoRoot","base","branch"],b=q.binding;
   if(!q.target||!b||q.root!==b.root||!b.nodeId||!b.root||!b.repoRoot||typeof b.branch!=="string"||
@@ -492,11 +532,12 @@ function remoteConflictClosure(q){
   }).catch(error=>{throw Error((error.known&&!error.uncertain?"REMOTE_REJECTED: ":"REMOTE_UNCONFIRMED: ")+error.message);});
 }
 function request(q) {
-  if(Object.hasOwn(q,"expectedServer")&&!["remoteServerStatus","remotePrimaryCatalog","remotePrimaryOverview","remotePrimaryView","remotePeerOutbox","remotePeerGet","remoteMaintenanceCandidateStatus","remoteTaskStateHistory","remotePrimaryQueueMove","remotePrimaryQueueEdit","remotePrimaryQueueDelete","remotePrimaryQueueMutationReceipt","remotePrimaryQueueConflictClose","remotePrimaryQueueConflictReceipt"].includes(q.op))
+  if(Object.hasOwn(q,"expectedServer")&&!["remoteServerStatus","remotePrimaryCatalog","remotePrimaryOverview","remotePrimaryHistory","remotePrimaryView","remotePeerOutbox","remotePeerGet","remoteMaintenanceCandidateStatus","remoteTaskStateHistory","remotePrimaryQueueMove","remotePrimaryQueueEdit","remotePrimaryQueueDelete","remotePrimaryQueueMutationReceipt","remotePrimaryQueueConflictClose","remotePrimaryQueueConflictReceipt"].includes(q.op))
     throw Error("Expected Server pin is restricted to recovery reads");
   if(q.op?.startsWith("engine."))return require("./engine-manager.cjs").request(q,command);
   if(q.op==="remotePrimaryOverview")return remotePrimaryOverview(q);
   if(q.op==="remoteTaskStateHistory")return remoteTaskHistory(q);
+  if(q.op==="remotePrimaryHistory")return remoteConversationHistory(q);
   if(["remotePrimaryQueueConflictClose","remotePrimaryQueueConflictReceipt"].includes(q.op))return remoteConflictClosure(q);
   if(["remotePrimaryQueueMove","remotePrimaryQueueEdit","remotePrimaryQueueDelete","remotePrimaryQueueMutationReceipt"].includes(q.op))return remoteQueueOrder(q);
   if(Object.hasOwn(maintenanceOps,q.op))return remoteMaintenanceOwner(q);
