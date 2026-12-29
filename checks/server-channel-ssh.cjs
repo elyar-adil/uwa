@@ -262,9 +262,16 @@ const nothingSent=scenario=>{
   // the independently pinned private signing key. Never send a body.
   const otherDb=new DatabaseSync(path.join(dir,"home2",".uwa","service","state.sqlite"));
   try{
+    // This disposable node's actual daemon is still polling SQLite. Let its
+    // short transaction finish, then change the two fixture identity records
+    // atomically; never partially clone the public node ID. The signed
+    // wrong-key refusal and no-application-frame assertions remain unchanged.
+    otherDb.exec("PRAGMA busy_timeout=3000; BEGIN IMMEDIATE");
     otherDb.prepare("DELETE FROM server_identity").run();
     otherDb.prepare("UPDATE service_meta SET value=? WHERE key='nodeId'").run(f.binding.nodeId);
-  }finally{otherDb.close();}
+    otherDb.exec("COMMIT");
+  }catch(error){try{otherDb.exec("ROLLBACK");}catch{}throw error;}
+  finally{otherDb.close();}
   const otherKey=JSON.parse(execFileSync(process.execPath,[path.resolve(__dirname,"../cli.cjs"),"server","key"],{
     env:{...process.env,HOME:path.join(dir,"home2"),UWA_STATE_DIR:path.join(dir,"home2",".uwa","service")},encoding:"utf8"}));
   assert.notEqual(otherKey.fingerprint,pin.fingerprint);
