@@ -155,6 +155,7 @@ function database(busyTimeout = 5000) {
     );
     CREATE INDEX IF NOT EXISTS primary_message_session ON primary_messages(sessionId);
     CREATE INDEX IF NOT EXISTS primary_task_session ON tasks(sessionId);
+    CREATE INDEX IF NOT EXISTS primary_task_session_state ON tasks(sessionId,state);
     CREATE TABLE IF NOT EXISTS primary_run_settings (
       taskId TEXT PRIMARY KEY REFERENCES tasks(id), model TEXT, effort TEXT
     );
@@ -473,6 +474,43 @@ function desktopPrimaryCatalog(db,data) {
         tasks:db.prepare("SELECT id,created FROM remote_task_sessions WHERE primaryId=? AND state='created' ORDER BY rowid DESC").all(row.primaryId)};
     }).filter(Boolean);
   return {binding,bots};
+}
+// Current signed owner metadata only, no prompt, message, task result,
+// provider session, private profile fields, or automatic work admission.
+// The cap is explicit: primary + newest eight independent contexts per Bot,
+// at most 32 Bots. Omitted rows remain in the original remote directory.
+function desktopPrimaryOverview(db,data,fence){
+  const binding=desktopPrimaryBinding(db,data.binding),observedAt=Date.now(),staleBefore=observedAt-expiry;
+  const rows=db.prepare(`SELECT p.id AS primaryId,p.botId,p.created,profiles.name,json_extract(profiles.data,'$.agent') agent
+    FROM primary_sessions p JOIN profiles ON profiles.id=p.botId
+    WHERE p.nodeId=? AND p.root=? AND json_extract(profiles.data,'$.remote') IS NULL
+    ORDER BY profiles.name,p.id LIMIT 33`).all(binding.nodeId,binding.root);
+  let truncated=rows.length>32;
+  const tasks=db.prepare(`SELECT id,created FROM remote_task_sessions
+    WHERE primaryId=? AND nodeId=? AND root=? AND botId=? AND state='created'
+    ORDER BY created DESC,rowid DESC LIMIT 9`);
+  const counts=db.prepare(`SELECT CASE WHEN state IN ('running','cancelling') AND updated<? THEN 'unknown' ELSE state END observed,
+    COUNT(*) n FROM tasks WHERE sessionId=? AND botId=? AND root=? AND target IS NULL
+    AND state IN ('running','cancelling','unknown') GROUP BY observed`);
+  const queues=db.prepare(`SELECT state,COUNT(*) n FROM primary_queue WHERE sessionId=? AND botId=? AND nodeId=? AND root=?
+    AND state IN ('pending','blocked','unknown') GROUP BY state`);
+  const latest=db.prepare(`SELECT state,updated FROM tasks WHERE sessionId=? AND botId=? AND root=? AND target IS NULL ORDER BY rowid DESC LIMIT 1`);
+  const paused=db.prepare("SELECT 1 FROM primary_queue_pause WHERE sessionId=?");
+  const session=(row,id,kind,created)=>{
+    const taskCounts={running:0,cancelling:0,unknown:0},queueCounts={pending:0,blocked:0,unknown:0};
+    for(const x of counts.all(staleBefore,id,row.botId,binding.root))taskCounts[x.observed]=x.n;
+    for(const x of queues.all(id,row.botId,binding.nodeId,binding.root))queueCounts[x.state]=x.n;
+    const last=latest.get(id,row.botId,binding.root),state=last&&active.includes(last.state)&&last.updated<staleBefore?"unknown":last?.state;
+    return {id,kind,created,taskCounts,queueCounts,paused:!!paused.get(id),
+      latest:last?{state,updated:last.updated}:null};
+  };
+  const bots=rows.slice(0,32).map(row=>{
+    const independent=tasks.all(row.primaryId,binding.nodeId,binding.root,row.botId);
+    if(independent.length>8)truncated=true;
+    return {id:row.botId,primaryId:row.primaryId,name:row.name.slice(0,80),nameTruncated:row.name.length>80,agent:row.agent,
+      sessions:[session(row,row.primaryId,"primary",row.created),...independent.slice(0,8).map(t=>session(row,t.id,"task",t.created))]};
+  });
+  return {schema:1,binding,observedAt,admissionSealed:!!fence,truncated,bots};
 }
 // Creating an independent context doesn't launch a provider. The exact
 // create key permanently identifies its outcome, including a stale revision.
@@ -2088,7 +2126,7 @@ function service(method, data = {}, context = {}) {
   return withDb((db,fence) => {
     if(context.expectedNode && nodeId(db)!==context.expectedNode)
       throw Error("Pinned SSH node identity mismatch; refusing service operation");
-    if(!fence)expire(db);
+    if(!fence&&method!=="primary.desktopOverview")expire(db);
     // The owner transport is local OS-user access. Bot requests are scoped to
     // the run credential, never an ID supplied in the command.
     const actor = Object.hasOwn(context, "credential")
@@ -2177,6 +2215,10 @@ function service(method, data = {}, context = {}) {
         return primaryQueueService(db,method,data);
       case "primary.desktopTaskCreate":
         return desktopTaskCreate(db,data);
+      case "primary.desktopOverview":
+        if(!context.overviewOwner||!context.expectedNode||context.expectedNode!==data.binding?.nodeId)
+          throw Error("Verified current owner overview required");
+        return desktopPrimaryOverview(db,data,fence);
       case "primary.desktopCatalog":
         return desktopPrimaryCatalog(db,data);
       case "primary.desktopView":

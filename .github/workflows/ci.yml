@@ -41,7 +41,7 @@ jobs:
       - name: Verify scoped remote owners, admission fence, inactive candidate and peer delivery on two real SSH servers
         run: |
           git fetch --depth 1 origin 3cc670415e28fec4700f5dc6589136df45fe9603
-          UWA_MAINTENANCE_FENCE=1 UWA_CANDIDATE_STAGE=1 UWA_TRANSFER_STAGE=1 UWA_MAINTENANCE_GUI=1 UWA_SCOPED_PEER_GUI=1 bash checks/scoped-peer-ssh-ci.sh
+          UWA_MAINTENANCE_FENCE=1 UWA_CANDIDATE_STAGE=1 UWA_TRANSFER_STAGE=1 UWA_MAINTENANCE_GUI=1 UWA_SCOPED_PEER_GUI=1 UWA_REMOTE_OVERVIEW_GUI=1 bash checks/scoped-peer-ssh-ci.sh
       - name: Verify exact 2.0.18 proof, reject unsafe online upgrade and explicit desktop compatibility
         run: |
           git fetch --depth 1 origin b8b9f27ce16cf236fa45714e2c53822da18e785d

@@ -357,6 +357,38 @@ async function remoteMaintenanceOwner(q){
     throw error;
   }
 }
+async function remotePrimaryOverview(q){
+  const fields=["nodeId","root","repoRoot","base","branch"],b=q.binding;
+  if(!q.target||!b||q.root!==b.root||!b.nodeId||!b.root||!b.repoRoot||typeof b.branch!=="string"||
+     !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(b.base||"")||!Object.hasOwn(q,"expectedServer"))
+    throw Error("Verified current Server and exact workspace required for owner overview");
+  const {pin}=expectedCurrentServer(q);
+  const binding=Object.fromEntries(fields.map(k=>[k,b[k]])),value=await require("./remote-channel.cjs").request(pin,"primary.desktopOverview",{binding});
+  expectedCurrentServer(q);
+  const exact=(o,keys)=>!!o&&typeof o==="object"&&!Array.isArray(o)&&Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k));
+  const count=n=>Number.isSafeInteger(n)&&n>=0,id=x=>typeof x==="string"&&x.length>0&&x.length<=160;
+  const states=["running","cancelling","unknown","completed","failed","cancelled"];
+  const botIds=new Set(),sessionIds=new Set();
+  if(!exact(value,["schema","binding","observedAt","admissionSealed","truncated","bots"])||value.schema!==1||
+     !exact(value.binding,fields)||fields.some(k=>value.binding[k]!==binding[k])||
+     !count(value.observedAt)||typeof value.admissionSealed!=="boolean"||typeof value.truncated!=="boolean"||
+     !Array.isArray(value.bots)||value.bots.length>32||
+     !value.bots.every(bot=>{
+       if(!exact(bot,["id","primaryId","name","nameTruncated","agent","sessions"])||!id(bot.id)||botIds.has(bot.id)||!id(bot.primaryId)||
+          typeof bot.name!=="string"||!bot.name||bot.name.length>80||typeof bot.nameTruncated!=="boolean"||!["codex","claude","gemini","opencode"].includes(bot.agent)||
+          !Array.isArray(bot.sessions)||!bot.sessions.length||bot.sessions.length>9)return false;
+       botIds.add(bot.id);
+       return bot.sessions.every((s,i)=>{
+         if(!exact(s,["id","kind","created","taskCounts","queueCounts","paused","latest"])||!id(s.id)||sessionIds.has(s.id)||
+            (i===0?(s.kind!=="primary"||s.id!==bot.primaryId):s.kind!=="task")||!count(s.created)||
+            !exact(s.taskCounts,["running","cancelling","unknown"])||!Object.values(s.taskCounts).every(count)||
+            !exact(s.queueCounts,["pending","blocked","unknown"])||!Object.values(s.queueCounts).every(count)||
+            typeof s.paused!=="boolean"||!(s.latest===null||(exact(s.latest,["state","updated"])&&states.includes(s.latest.state)&&count(s.latest.updated))))return false;
+         sessionIds.add(s.id);return true;
+       });
+     }))throw Error("Remote owner overview identity or bounded metadata mismatch");
+  return value;
+}
 async function remoteTaskHistory(q){
   const fields=["nodeId","root","repoRoot","base","branch"],b=q.binding;
   if(!q.target||!b||q.root!==b.root||!b.nodeId||!b.root||!b.repoRoot||typeof b.branch!=="string"||
@@ -460,9 +492,10 @@ function remoteConflictClosure(q){
   }).catch(error=>{throw Error((error.known&&!error.uncertain?"REMOTE_REJECTED: ":"REMOTE_UNCONFIRMED: ")+error.message);});
 }
 function request(q) {
-  if(Object.hasOwn(q,"expectedServer")&&!["remoteServerStatus","remotePrimaryCatalog","remotePrimaryView","remotePeerOutbox","remotePeerGet","remoteMaintenanceCandidateStatus","remoteTaskStateHistory","remotePrimaryQueueMove","remotePrimaryQueueEdit","remotePrimaryQueueDelete","remotePrimaryQueueMutationReceipt","remotePrimaryQueueConflictClose","remotePrimaryQueueConflictReceipt"].includes(q.op))
+  if(Object.hasOwn(q,"expectedServer")&&!["remoteServerStatus","remotePrimaryCatalog","remotePrimaryOverview","remotePrimaryView","remotePeerOutbox","remotePeerGet","remoteMaintenanceCandidateStatus","remoteTaskStateHistory","remotePrimaryQueueMove","remotePrimaryQueueEdit","remotePrimaryQueueDelete","remotePrimaryQueueMutationReceipt","remotePrimaryQueueConflictClose","remotePrimaryQueueConflictReceipt"].includes(q.op))
     throw Error("Expected Server pin is restricted to recovery reads");
   if(q.op?.startsWith("engine."))return require("./engine-manager.cjs").request(q,command);
+  if(q.op==="remotePrimaryOverview")return remotePrimaryOverview(q);
   if(q.op==="remoteTaskStateHistory")return remoteTaskHistory(q);
   if(["remotePrimaryQueueConflictClose","remotePrimaryQueueConflictReceipt"].includes(q.op))return remoteConflictClosure(q);
   if(["remotePrimaryQueueMove","remotePrimaryQueueEdit","remotePrimaryQueueDelete","remotePrimaryQueueMutationReceipt"].includes(q.op))return remoteQueueOrder(q);

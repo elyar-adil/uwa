@@ -51,6 +51,7 @@ function scoped(data,expected,fields){
 }
 const PRIMARY_FIELDS={
   "primary.desktopCatalog":[],
+  "primary.desktopOverview":[],
   "primary.desktopView":["id","botId"],
   "primary.desktopTaskCreate":["id","botId","key"],
   "primary.queueEnqueue":["id","botId","key","body"],
@@ -147,7 +148,7 @@ async function dispatch(method,data,node,runtime,channelFingerprint){
   if(fields.some(k=>typeof q[k]!=="string"||!q[k]))throw Error("Missing typed server request field");
   // The authoritative service repeats node/root/repository/branch/HEAD,
   // Bot and primary/task identity checks and durable key admission.
-  return service(method,q,{expectedNode:node,...(method==="primary.desktopView"?{incomingQueueOwner:true}:{})});
+  return service(method,q,{expectedNode:node,...(method==="primary.desktopView"?{incomingQueueOwner:true}:method==="primary.desktopOverview"?{overviewOwner:true}:{})});
 }
 async function serve(clientNonce,clientPublicKey,leaseFD){
   const expected=process.env.UWA_EXPECTED_NODE,runtime=require("./remote-daemon.cjs").runtimeFingerprint();

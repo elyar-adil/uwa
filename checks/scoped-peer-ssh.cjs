@@ -222,6 +222,7 @@ const assertCliFails=(fn,re)=>assert.throws(fn,e=>re.test(e.stdout?.toString()||
   assert.equal(revokedPage.rows[1].receiverTaskId,completed.receipt.taskId);
   assert.equal(revokedPage.nextBefore,null);
   const incomingFixture=await require("./incoming-queue-ssh.cjs")({a,b,owner,wait,dir,aProof,bProof});
-  fs.writeFileSync(path.join(dir,"desktop-fixture.json"),JSON.stringify({dir,address,historyFixture,incomingFixture}));
+  const overviewFixture=process.env.UWA_REMOTE_OVERVIEW_GUI==="1"?await require("./remote-overview-ssh.cjs")({a,b,owner,wait,dir,aProof,bProof}):null;
+  fs.writeFileSync(path.join(dir,"desktop-fixture.json"),JSON.stringify({dir,address,historyFixture,incomingFixture,overviewFixture}));
   console.log("PASS actual dual OpenSSH typed owner routes, independent source-account pin, no owner send, durable offline/reconnect receipt, no missing-pin fallback, revocation and offer tombstone");
 })().catch(e=>{console.error(e.message,e.stdout?.toString());process.exitCode=1}).finally(()=>channel.closeAll());

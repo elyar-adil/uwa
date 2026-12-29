@@ -7,7 +7,7 @@ chmod 700 "$temp"
 printf '{"type":"commonjs"}\n' > "$temp/package.json"
 pids=()
 cleanup(){
-  touch "$temp/a/probe-release" "$temp/a/verification-release" "$temp/a/repo/group-release" "$temp/b/repo/group-release" "$temp/a/repo/history-release-RECOVER" "$temp/a/repo/history-release-CANCEL" "$temp/a/repo/incoming-release-LOCAL" "$temp/b/repo/incoming-release-PEER" 2>/dev/null || true
+  touch "$temp/a/probe-release" "$temp/a/verification-release" "$temp/a/repo/overview-release" "$temp/a/repo/group-release" "$temp/b/repo/group-release" "$temp/a/repo/history-release-RECOVER" "$temp/a/repo/history-release-CANCEL" "$temp/a/repo/incoming-release-LOCAL" "$temp/b/repo/incoming-release-PEER" 2>/dev/null || true
   for alias in desktop-a desktop-b; do
     UWA_STATE_DIR="$temp/desktop-state" UWA_SSH_CONFIG="$temp/desktop-config" node cli.cjs service stop --ssh "$alias" >/dev/null 2>&1 || true
   done
@@ -185,6 +185,16 @@ if(process.argv.includes("--version")){
 }
 let prompt="";
 process.stdin.setEncoding("utf8").on("data",s=>prompt+=s).on("end",()=>{
+  if(prompt.includes("OVERVIEW_HOLD")){
+    const service=require(process.env.HOME+"/.uwa/remote-runtime/service.cjs").service;
+    require("node:assert/strict").throws(()=>service("primary.desktopOverview",{},{credential:process.env.UWA_BOT_TOKEN}),/Bot credential cannot perform owner operation/);
+    fs.writeFileSync("overview-held","1");
+    console.log(JSON.stringify({type:"text",sessionID:session("overview-hold"),part:{text:"OVERVIEW_HOLD"}}));
+    const timer=setInterval(()=>{if(fs.existsSync("overview-release"))clearInterval(timer);},50);return;
+  }
+  if(prompt.includes("OVERVIEW_PENDING_PRIVATE")){
+    fs.writeFileSync("overview-unexpected","1");console.log(JSON.stringify({type:"text",sessionID:session("overview-pending"),part:{text:"unexpected fixture execution"}}));return;
+  }
   if(prompt.includes("MAINT_GROUP")){
     const c=cp.spawn(process.execPath,["-e",`const fs=require("node:fs");fs.writeFileSync("group-held",String(process.pid));
       const timer=setInterval(()=>{if(fs.existsSync("group-release")){clearInterval(timer);process.exit(0);}},25);`],{stdio:"ignore"});
@@ -261,14 +271,20 @@ chmod 700 "$temp/bin/opencode"
 export UWA_SSH_CONFIG="$temp/desktop-config" UWA_STATE_DIR="$temp/desktop-state"
 node checks/scoped-peer-ssh.cjs "$temp"
 
-if [[ "${UWA_SCOPED_PEER_GUI:-0}" == 1 ]]; then
+if [[ "${UWA_SCOPED_PEER_GUI:-0}" == 1 || "${UWA_REMOTE_OVERVIEW_GUI:-0}" == 1 ]]; then
   npm run build
   export UWA_SCOPED_PEER_FIXTURE="$temp/desktop-fixture.json" UWA_FIXTURE_NODE="$(command -v node)"
+  if [[ "${UWA_REMOTE_OVERVIEW_GUI:-0}" == 1 ]]; then
+    if [[ "${UWA_HEADLESS:-0}" == 1 ]]; then node_modules/.bin/electron --no-sandbox --disable-gpu --headless --ozone-platform=headless --ozone-override-screen-size=1360,880 checks/remote-overview-desktop.cjs
+    else xvfb-run -a node_modules/.bin/electron --no-sandbox checks/remote-overview-desktop.cjs; fi
+  fi
+  if [[ "${UWA_SCOPED_PEER_GUI:-0}" == 1 ]]; then
   if [[ "${UWA_HEADLESS:-0}" == 1 ]]; then
     if [[ "${UWA_MAINTENANCE_GUI:-0}" == 1 ]]; then node_modules/.bin/electron --no-sandbox --disable-gpu --headless --ozone-platform=headless --ozone-override-screen-size=1360,880 checks/maintenance-desktop.cjs; fi
     node_modules/.bin/electron --no-sandbox --disable-gpu --headless --ozone-platform=headless --ozone-override-screen-size=1360,880 checks/scoped-peer-desktop.cjs
   else
     if [[ "${UWA_MAINTENANCE_GUI:-0}" == 1 ]]; then xvfb-run -a node_modules/.bin/electron --no-sandbox checks/maintenance-desktop.cjs; fi
     xvfb-run -a node_modules/.bin/electron --no-sandbox checks/scoped-peer-desktop.cjs
+  fi
   fi
 fi

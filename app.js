@@ -2608,6 +2608,91 @@ const serverSealed=p=>remoteServers.get(serverEndpointKey(p))?.state==="ready"&&
 const currentServerProof=state=>state?.state==="ready"&&!state.busy&&!state.previousSelected&&state.pin&&state.status?.runtime?
   {...state.pin,runtime:state.status.runtime}:null;
 const sameServerProof=(a,b)=>!!a&&!!b&&["nodeId","fingerprint","created","runtime"].every(key=>a[key]===b[key]);
+// Cross-workspace SSH overview: ephemeral, strictly owner-read snapshots.
+// A passive sidebar/dialog render never calls an API or connects a project.
+const remoteOverviewCache=new Map(),remoteOverviewRequests=new Set();
+const overviewLimit=16;
+function putRemoteOverview(id,entry){
+  remoteOverviewCache.delete(id);remoteOverviewCache.set(id,entry);
+  while(remoteOverviewCache.size>overviewLimit)remoteOverviewCache.delete(remoteOverviewCache.keys().next().value);
+}
+function overviewStatus(p){
+  const id=remoteCatalogKey(p),entry=remoteOverviewCache.get(id),server=remoteServers.get(serverEndpointKey(p));
+  const proof=currentServerProof(server),pin=server?.pin;
+  const eligible=projects.includes(p)&&remotePrimaryReady(p)&&p.serverRequired===true&&!p.serverSetupPending;
+  // Cached metadata may be shown as stale only for the same previously
+  // verified pin. A changed or unavailable identity hides its old metadata.
+  const visible=!!(eligible&&entry?.overview&&pin&&["nodeId","fingerprint","created"].every(k=>pin[k]===entry.proof?.[k])&&
+    (!server.status?.runtime||server.status.runtime===entry.proof.runtime)&&!server.previousSelected);
+  const ready=!!(visible&&!entry.loading&&!entry.error&&sameServerProof(proof,entry.proof));
+  const note=!eligible?"请先打开此 SSH 项目并固定 Server 身份":
+    entry?.loading?"正在只读核对当前身份与工作区":
+    entry?.error?"读取未确认 · "+entry.error:
+    ready?"已验证快照（非实时）":
+    visible?"上次快照 · 待核对，不能打开":
+    entry?.overview?"身份或运行时已变化；旧快照不显示":
+    "尚未读取";
+  return {entry,visible,ready,note,canRead:eligible&&remoteOverviewRequests.size<3};
+}
+async function refreshRemoteOverview(p){
+  const id=remoteCatalogKey(p),endpoint=serverEndpointKey(p),prior=remoteOverviewCache.get(id);
+  if(!overviewStatus(p).canRead||remoteOverviewRequests.has(id))throw Error("请先确认已固定的工作区，或等待现有读取完成");
+  const binding=remoteSnapshot(p).binding,snapshot={target:p.target,port:p.port,root:p.root,binding,serverRequired:true},pending={...prior,loading:true,error:null};
+  remoteOverviewRequests.add(id);putRemoteOverview(id,pending);
+  const live=()=>projects.includes(p)&&remoteCatalogKey(p)===id&&serverEndpointKey(p)===endpoint&&remoteOverviewCache.get(id)===pending;
+  try{
+    const status=await api(snapshot,"remoteServerStatus");
+    if(!live())throw Error("工作区已变化，未接受旧快照");
+    remoteServers.set(endpoint,status);
+    const proof=currentServerProof(status);
+    if(!proof||proof.nodeId!==binding.nodeId)throw Error("仅支持独立固定身份的当前运行时 Server；旧版或离线 Server 未读取");
+    const overview=await api(snapshot,"remotePrimaryOverview",{expectedServer:proof});
+    if(!live()||!sameServerProof(currentServerProof(remoteServers.get(endpoint)),proof))
+      throw Error("Server 身份或工作区变化，未接受旧快照");
+    putRemoteOverview(id,{overview,proof:{...proof},readAt:now()});
+  }catch(error){if(live())putRemoteOverview(id,{...prior,loading:false,error:String(error.message||error).slice(0,280)});throw error;}
+  finally{remoteOverviewRequests.delete(id);if(current===p){records(p);paint();}}
+}
+async function openOverviewContext(p,entry,botId,primaryId,sessionId,dialogLive){
+  const id=remoteCatalogKey(p),proof=entry.proof;
+  const valid=()=>dialogLive()&&projects.includes(p)&&remoteCatalogKey(p)===id&&
+    remoteOverviewCache.get(id)===entry&&overviewStatus(p).ready;
+  if(!valid()||!entry.overview.bots.some(b=>b.id===botId&&b.primaryId===primaryId&&b.sessions.some(s=>s.id===sessionId)))
+    throw Error("快照已过期，请重新读取");
+  const readCatalog=async project=>{
+    const catalog=await api({...remoteSnapshot(project),serverRequired:true},"remotePrimaryCatalog",{expectedServer:proof});
+    const bot=catalog?.bots.find(b=>b.id===botId&&b.primaryId===primaryId&&
+      (sessionId===primaryId||b.tasks?.some(t=>t.id===sessionId)));
+    if(!bot)throw Error("原远端会话已不在已验证目录中");
+    return {catalog,bot};
+  };
+  // Preflight before leaving the current draft/workspace. Opening a verified
+  // observed context is explicit; restore mode never installs/upgrades.
+  let observed=await readCatalog(p);
+  if(!valid())throw Error("Server 身份或工作区已变化，未打开旧会话");
+  let destination=p;
+  if(current!==p){
+    const connected=await connect(p,{restore:true,quickSwitch:true});
+    if(!connected||current!==connected||remoteCatalogKey(connected)!==id||!dialogLive())
+      throw Error("未能打开原工作区；草稿和旧会话保持原处");
+    destination=connected;
+    const status=await api({...remoteSnapshot(destination),serverRequired:true},"remoteServerStatus",{expectedServer:proof});
+    if(!dialogLive()||current!==destination||remoteCatalogKey(destination)!==id||
+       !sameServerProof(currentServerProof(status),proof))throw Error("原 Server 身份已变化，未打开旧会话");
+    remoteServers.set(serverEndpointKey(destination),status);
+    observed=await readCatalog(destination);
+  }
+  if(!dialogLive()||current!==destination||remoteCatalogKey(destination)!==id||
+     remoteOverviewCache.get(id)!==entry||!sameServerProof(currentServerProof(remoteServers.get(serverEndpointKey(destination))),proof))
+    throw Error("工作区或 Server 已变化，未打开旧会话");
+  remotePrimaryCatalogs.set(id,{catalog:observed.catalog,readAt:now()});
+  openRemotePrimary(destination,observed.bot,sessionId);
+}
+async function openRemoteOverview(){
+  const {openRemoteOverviewUI}=await import("./remote-overview-ui.js");
+  openRemoteOverviewUI({projects:()=>projectOrder.slice(),status:overviewStatus,refresh:refreshRemoteOverview,
+    open:openOverviewContext,workspaceLabel:p=>remoteLabel(p)+" · "+p.root});
+}
 const remoteReadRetryDelays=[2500,5000,10000];
 const serverSnapshot=p=>({target:p.target,port:p.port,root:p.root,binding:p.binding?{...p.binding}:null,serverRequired:!!p.serverRequired});
 function rememberServerRequired(p){
@@ -3469,6 +3554,11 @@ function records(p) {
   };
   box.replaceChildren();
   remotePrimarySection(p,box,control);
+  if(projectOrder.some(w=>w.target)){
+    const bar=row(box,"remote-overview-entry");
+    const browse=control(btn(bar,"network","跨工作区 SSH Bots",()=>void openRemoteOverview()),"remote-overview","open");
+    browse.title="只浏览已缓存的远端 Bot 快照；读取和打开会话需明确操作";
+  }
   if (peerPlugin.enabled) {
     const bar = row(box, "peer-routes-entry");
     const peer = control(btn(bar, "network", "跨节点路由", async () => {

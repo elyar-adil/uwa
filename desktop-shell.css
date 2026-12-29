@@ -870,3 +870,25 @@ body > article > header button svg {width: 15px;height: 15px;stroke-width: 1.75}
 #tab-menu button:disabled {opacity:.45;cursor:default}
 #tab-menu button:last-child {margin-top:5px; position:relative}
 #tab-menu button:last-child::before {content:"";position:absolute;inset:-3px 5px auto;height:1px;background:var(--line)}
+
+/* Cross-workspace SSH Bot snapshots are a compact read-only overview. */
+#records .remote-overview-entry {margin:2px 4px 7px;display:flex;justify-content:flex-end}
+#records .remote-overview-entry button {width:auto;font-size:11px;min-height:24px;padding:3px 8px;gap:5px;color:var(--muted)}
+#records .remote-overview-entry svg {width:13px;height:13px}
+.remote-overview-dialog.inbox {width:min(680px,92vw);max-height:88vh;display:flex;flex-direction:column;overflow:hidden}
+.remote-overview-dialog .execution-inbox-header {display:flex;align-items:center;justify-content:space-between;gap:10px}
+.remote-overview-dialog .execution-inbox-header button,.remote-overview-dialog .remote-overview-context button,.remote-overview-dialog .remote-overview-workspace button {width:auto;min-width:54px;flex-shrink:0;align-self:flex-start;padding:5px 10px}
+.remote-overview-intro,.remote-overview-error {margin:8px 0;line-height:1.5;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+.remote-overview-error {color:var(--danger);margin-bottom:0}
+.remote-overview-error:empty {display:none}
+.remote-overview-body {overflow:auto;min-height:0;scrollbar-width:thin;padding:2px 2px 8px}
+.remote-overview-body h3 {font-size:12px;font-weight:600;color:var(--muted);margin:12px 0 6px}
+.remote-overview-workspace,.remote-overview-context {display:flex;align-items:flex-start;justify-content:space-between;gap:10px;padding:9px 10px;border-bottom:1px solid var(--line)}
+.remote-overview-workspace>div,.remote-overview-context>div {min-width:0;flex:1}
+.remote-overview-workspace strong,.remote-overview-context strong,.remote-overview-bot header strong {display:block;overflow-wrap:anywhere;font-size:13px;font-weight:600}
+.remote-overview-workspace small,.remote-overview-context small,.remote-overview-bot header small {display:block;font-size:11px;color:var(--muted);line-height:1.45;overflow-wrap:anywhere;margin-top:3px}
+.remote-overview-bot {border:1px solid var(--line);border-radius:8px;margin:7px 0 10px;overflow:hidden}
+.remote-overview-bot header {padding:9px 10px;border-bottom:1px solid var(--line);display:flex;gap:12px;align-items:center;justify-content:space-between;min-width:0}
+.remote-overview-context:last-child {border-bottom:0}
+.remote-overview-context[data-stale="true"] small {color:var(--muted)}
+@media(max-width:540px){.remote-overview-dialog.inbox{padding:14px;width:94vw}.remote-overview-context,.remote-overview-workspace{padding:8px 4px}}

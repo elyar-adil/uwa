@@ -15,7 +15,7 @@ CREATE TABLE IF NOT EXISTS server_pin_history (
 );
 `;
 const PROTOCOL=1;
-const READS=["maintenance.candidateStatus","maintenance.status","server.status","node.info","workspace.inspect","primary.desktopCatalog","primary.desktopView","primary.taskStateHistory","primary.queueMutationReceipt","primary.queueConflictReceipt","peer.desktopRoutes","peer.desktopGet","peer.desktopOutbox","peer.deliveryReceipt"];
+const READS=["maintenance.candidateStatus","maintenance.status","server.status","node.info","workspace.inspect","primary.desktopCatalog","primary.desktopOverview","primary.desktopView","primary.taskStateHistory","primary.queueMutationReceipt","primary.queueConflictReceipt","peer.desktopRoutes","peer.desktopGet","peer.desktopOutbox","peer.deliveryReceipt"];
 const MUTATIONS=["maintenance.candidateStage","maintenance.seal","maintenance.release","maintenance.providerGroupRecheck","primary.desktopTaskCreate","primary.queueEnqueue","primary.queueWithdraw","primary.queueStop","primary.queueResume","primary.queueMove","primary.queueEdit","primary.queueDelete","primary.queueConflictClose","peer.desktopOffer","peer.desktopAuthorize","peer.desktopActivate","peer.desktopRevoke","peer.delivery"];
 const CAPABILITIES=[...READS,...MUTATIONS].sort();
 const TRANSFER_CAPABILITIES=["maintenance.transferBegin","maintenance.transferChunk","maintenance.transferFinish","maintenance.transferStatus"];
