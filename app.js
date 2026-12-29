@@ -1,3 +1,5 @@
+import { chooseWorktreeBaseline, validWorktreeBaseline, baselineLabel } from "./worktree-baseline-ui.js";
+import "./worktree-baseline-ui.css";
 import { confirmOwner } from "./confirm-owner.js";
 import { remoteQueueMovable, remoteQueueDrop } from "./remote-queue-drag.js";
 import { prepareServerOnConnect, inspectServerOnConnect, matchingOldClient, openMatchingOldClient, serverInstallInFlight } from "./ssh-connect.js";
@@ -4990,10 +4992,19 @@ function renderSetup(p) {
     check.checked = isolated;
     check.onchange = () => {
       chatTab.isolated=isolated=check.checked;
+      baseline.disabled=!check.checked;
       persistTabOrder(p,liveTabOrder(p));
     };
     scope.append("独立工作树");
-    scope.title = "从 HEAD 创建独立分支，不含未提交文件";
+    scope.title = "从指定提交创建独立分支，不含未提交文件";
+    const tab=chatTab,chosen=tab.worktreeBase;
+    const baseline=btn(scope,"git-branch",validWorktreeBaseline(chosen)?baselineLabel(chosen)+" · "+chosen.sha.slice(0,8):chosen===undefined?"基线：HEAD":"基线需核对",()=>{
+      void chooseWorktreeBaseline({project:{...p},api,selected:tab.worktreeBase,
+        isCurrent:()=>current===p&&chatTab===tab&&!selectedGroup&&isolated&&mode.value!=="relay"&&mode.value!=="solo",
+        apply:choice=>{tab.worktreeBase=choice;persistTabOrder(p,liveTabOrder(p));teamView(p);}});
+    });
+    baseline.className="worktree-baseline-button";baseline.setAttribute("aria-label","选择工作树基线");baseline.disabled=!isolated;
+    baseline.title=validWorktreeBaseline(chosen)?chosen.sha:"选择已存在的引用或历史提交";
   }
   brief.placeholder = "描述团队目标，/ 选指令，@ 引用文件…";
   $("#dispatch").lastChild.textContent =
@@ -5330,7 +5341,7 @@ function run(g, b, message, taskType = "chat", room, resume = false, attachments
         return;
       }
       if (g.isolate && (!b.work || step)) {
-        const work=await ensureWorktree(g.p,b.id,api,b.work);
+        const work=await ensureWorktree(g.p,b.id,api,b.work,g.worktreeBase);
         if (!busy(b) || runs.get(b.id) !== token) return;
         b.work = work;
         saveGroup(g);
@@ -6813,6 +6824,7 @@ async function dispatch() {
     return notice("协调者模式至少需要两位成员");
   const isolate =
     !!current.head && !["relay", "solo"].includes(mode.value) && isolated;
+  if(isolate&&chatTab.worktreeBase!==undefined&&!validWorktreeBaseline(chatTab.worktreeBase))return notice("工作树基线选择无效，请重新选择");
   if(!isolate && mode.value!=="relay" && members.length>1){
     const context=brief.dataset.context,project=current,tab=chatTab,dispatchMode=mode.value,rosterBefore=JSON.stringify(members);
     if(!await confirmOwner("将共享当前目录，多个 Bot 可能同时修改文件。继续？")||current!==project||chatTab!==tab||selectedGroup!==g||mode.value!==dispatchMode||brief.dataset.context!==context||brief.value!==raw||JSON.stringify(roster)!==rosterBefore)return;
@@ -6826,6 +6838,7 @@ async function dispatch() {
     teamName: chatTab.teamName,
     mode: mode.value,
     isolate,
+    ...(isolate&&validWorktreeBaseline(chatTab.worktreeBase)?{worktreeBase:{...chatTab.worktreeBase}}:{}),
     time: now(),
     bots: members.map((b) => ({ ...b, id: uid(), log: [] })),
   };

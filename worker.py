@@ -393,9 +393,49 @@ def tree_workspace(ctx,row,base):
             repoRoot=str(row["dir"]),branch=row["branch"],base=row.get("head",base))
     return result
 
+def baseline_ref(ref):
+    return ref=="HEAD" or isinstance(ref,str) and len(ref)<=1024 and re.match(r"^refs/(heads|remotes)/",ref)
+
+def worktree_base_scope(ctx):
+    return dict(root=str(ctx["root"]),repoRoot=str(ctx["repo"]),commonDir=str(ctx["common"]),nodeId=(ctx["binding"] or {}).get("nodeId"))
+
+def same_baseline_scope(ctx,choice):
+    return isinstance(choice,dict) and all(k in choice and choice[k]==v for k,v in worktree_base_scope(ctx).items()) and isinstance(choice.get("sha"),str) and TREE_SHA.fullmatch(choice["sha"]) and "ref" in choice and (choice["ref"] is None or baseline_ref(choice["ref"]))
+
+def list_worktree_baselines(ctx):
+    scope=worktree_base_scope(ctx)
+    head=tree_git(ctx["root"],"rev-parse","--verify","HEAD")
+    if not TREE_SHA.fullmatch(head):raise ValueError("需要先提交项目基线")
+    choices=[dict(scope,ref="HEAD",sha=head)]
+    rows=tree_git(ctx["root"],"for-each-ref","--count=33","--sort=-committerdate","--format=%(objectname)%09%(refname)%09%(symref)","refs/heads","refs/remotes").splitlines()
+    for row in rows[:32]:
+        sha,ref,sym=row.split("\t")
+        if not sym and TREE_SHA.fullmatch(sha) and baseline_ref(ref):choices.append(dict(scope,ref=ref,sha=sha))
+    commits=tree_git(ctx["root"],"log","--max-count=17","--format=%H","HEAD").splitlines()
+    for sha in commits[1:16]:
+        if TREE_SHA.fullmatch(sha):choices.append(dict(scope,ref=None,sha=sha))
+    return dict(choices=choices,truncated=len(rows)>32 or len(commits)>16)
+
+def selected_worktree_base(ctx,q):
+    if "selection" not in q:return tree_git(ctx["root"],"rev-parse","--verify","HEAD")
+    choice=q["selection"]
+    if not same_baseline_scope(ctx,choice):raise ValueError("选定的基线工作区已变化，请重新选择")
+    sha,ref=choice["sha"],choice["ref"]
+    if ref is not None:
+        if ref!="HEAD":tree_git(ctx["root"],"check-ref-format",ref)
+        if tree_git(ctx["root"],"rev-parse","--verify",ref+"^{commit}")!=sha:raise ValueError("选定分支的提交已变化，请重新选择")
+    else:
+        try:tree_git(ctx["root"],"merge-base","--is-ancestor",sha,"HEAD")
+        except ValueError:raise ValueError("选定历史提交已不在当前 HEAD 历史中，请重新选择")
+    if tree_git(ctx["root"],"cat-file","-t",sha)!="commit":raise ValueError("选定基线不是提交")
+    nested=ctx["root"].relative_to(ctx["repo"]).as_posix()
+    if nested!="." and tree_git(ctx["root"],"cat-file","-t",sha+":"+nested)!="tree":raise ValueError("选定基线不包含项目目录")
+    return sha
+
 def worktrees(root,info,q):
     op=q["op"]
     ctx=tree_context(root,info)
+    if q["op"]=="worktreeBaselines":return list_worktree_baselines(ctx)
     registered=ctx["trees"]
     if op=="worktrees":
         known={}
@@ -416,7 +456,7 @@ def worktrees(root,info,q):
         folder=row["dir"]
         if os.path.lexists(folder.parent):checked_dir(folder.parent)
         if row["branch"] in registered or os.path.lexists(folder):raise ValueError("工作树已存在，请先核对来源")
-        base=tree_git(root,"rev-parse","--verify","HEAD")
+        base=selected_worktree_base(ctx,q)
         if not TREE_SHA.fullmatch(base):raise ValueError("需要先提交项目基线")
         tree_git(root,"worktree","add","-b",row["branch"],str(folder),base)
         marker=tree_marker(ctx,row)
@@ -434,7 +474,7 @@ def worktrees(root,info,q):
     if op=="worktreeRecover":
         if row["prefix"]!="uwa" or not result["recorded"] or base!=row["head"] or \
            any(result[k] for k in ("locked","tracked","untracked","ignored","conflicts")) or \
-           tree_git(root,"rev-parse","--verify","HEAD")!=base:
+           (("selection" in q and (not same_baseline_scope(ctx,q["selection"]) or q["selection"]["sha"]!=base)) or ("selection" not in q and tree_git(root,"rev-parse","--verify","HEAD")!=base)):
             raise ValueError("工作树已存在且状态无法安全找回，请在工作树管理中查看")
         tree_checkout(ctx,row)
         return tree_workspace(ctx,row,base)
@@ -459,7 +499,7 @@ def main(q):
         raise ValueError('路径超出项目范围')
     if info['binding'] and '.git' in p.relative_to(root).parts:
         raise ValueError('Git metadata must be changed through the Git operations')
-    if op in ("worktree","worktrees","worktreeInspect","worktreeRecover"):
+    if op in ("worktree","worktreeBaselines","worktrees","worktreeInspect","worktreeRecover"):
         return worktrees(root,info,q)
     if op=='integrate':
         if not TREE_ID.fullmatch(q['id']) or not TREE_SHA.fullmatch(q['base']):raise ValueError('工作树参数无效')

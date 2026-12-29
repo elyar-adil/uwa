@@ -475,8 +475,49 @@ async function treeRow(ctx,tree,known) {
   }
 }
 
+// A choice is an immutable commit together with its observed local repository.
+const baselineRef=ref=>ref==="HEAD"||typeof ref==="string"&&/^refs\/(heads|remotes)\//.test(ref)&&ref.length<=1024;
+function worktreeBaseScope(ctx){return {root:ctx.root,repoRoot:ctx.repo,commonDir:ctx.common,nodeId:null};}
+function sameBaselineScope(ctx,choice){
+  const scope=worktreeBaseScope(ctx);
+  return choice&&Object.keys(scope).every(k=>choice[k]===scope[k])&&hashId(choice.sha)&&
+    (choice.ref===null||baselineRef(choice.ref));
+}
+async function listWorktreeBaselines(ctx){
+  const scope=worktreeBaseScope(ctx),head=await treeGit(ctx.root,"rev-parse","--verify","HEAD");
+  if(!hashId(head))throw Error("需要先提交项目基线");
+  const choices=[{...scope,ref:"HEAD",sha:head}];
+  const refs=await treeGit(ctx.root,"for-each-ref","--count=33","--sort=-committerdate","--format=%(objectname)%09%(refname)%09%(symref)","refs/heads","refs/remotes");
+  const rows=refs?refs.split("\n"):[];
+  for(const line of rows.slice(0,32)){
+    const [sha,ref,sym]=line.split("\t");
+    if(!sym&&hashId(sha)&&baselineRef(ref))choices.push({...scope,ref,sha});
+  }
+  const history=await treeGit(ctx.root,"log","--max-count=17","--format=%H","HEAD");
+  const commits=history?history.split("\n"):[];
+  for(const sha of commits.slice(1,16))if(hashId(sha))choices.push({...scope,ref:null,sha});
+  return {choices,truncated:rows.length>32||commits.length>16};
+}
+async function selectedWorktreeBase(ctx,choice){
+  if(choice===undefined)return treeGit(ctx.root,"rev-parse","--verify","HEAD");
+  if(!sameBaselineScope(ctx,choice))throw Error("选定的基线工作区已变化，请重新选择");
+  const {sha,ref}=choice;
+  if(ref!==null){
+    if(ref!=="HEAD")await treeGit(ctx.root,"check-ref-format",ref);
+    if(await treeGit(ctx.root,"rev-parse","--verify",ref+"^{commit}")!==sha)
+      throw Error("选定分支的提交已变化，请重新选择");
+  }else{
+    try{await treeGit(ctx.root,"merge-base","--is-ancestor",sha,"HEAD");}
+    catch{throw Error("选定历史提交已不在当前 HEAD 历史中，请重新选择");}
+  }
+  if(await treeGit(ctx.root,"cat-file","-t",sha)!=="commit")throw Error("选定基线不是提交");
+  const nested=path.relative(ctx.repo,ctx.root).split(path.sep).join("/");
+  if(nested&&await treeGit(ctx.root,"cat-file","-t",sha+":"+nested)!=="tree")throw Error("选定基线不包含项目目录");
+  return sha;
+}
 async function worktrees(root,q) {
   const ctx=await treeContext(root);
+  if(q.op==="worktreeBaselines")return listWorktreeBaselines(ctx);
   if (q.op==="worktrees") {
     const list=new Map(ctx.trees);
     for (const entry of (Array.isArray(q.known)?q.known:[])) {
@@ -499,7 +540,7 @@ async function worktrees(root,q) {
     const parent=path.dirname(loc.dir);
     if (await optionalStat(parent)) await realDirectory(parent);
     if (ctx.trees.has(loc.branch) || await optionalStat(loc.dir)) throw Error("工作树已存在，请先核对来源");
-    const base=await treeGit(root,"rev-parse","--verify","HEAD");
+    const base=await selectedWorktreeBase(ctx,q.selection);
     if (!hashId(base)) throw Error("需要先提交项目基线");
     await treeGit(root,"worktree","add","-b",loc.branch,loc.dir,base);
     const marker=await treeAdmin(ctx,loc);
@@ -515,7 +556,7 @@ async function worktrees(root,q) {
   if (q.op==="worktreeRecover") {
     if (tree.prefix!=="uwa" || !result.recorded || !base || base!==tree.head || result.locked ||
         result.tracked || result.untracked || result.ignored || result.conflicts ||
-        base!==await treeGit(root,"rev-parse","--verify","HEAD"))
+        (q.selection!==undefined?(!sameBaselineScope(ctx,q.selection)||base!==q.selection.sha):base!==await treeGit(root,"rev-parse","--verify","HEAD")))
       throw Error("工作树已存在且状态无法安全找回，请在工作树管理中查看");
     await treeCheckout(ctx,tree);
     return workspace;
@@ -552,6 +593,7 @@ async function local(q) {
   const git = (...args) => run("git", ...args);
   switch (q.op) {
     case "worktree":
+    case "worktreeBaselines":
     case "worktrees":
     case "worktreeRecover":
     case "worktreeInspect":

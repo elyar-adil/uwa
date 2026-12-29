@@ -68,3 +68,12 @@ test("deleting a member retains the team draft, other dependencies and attachmen
   assert.deepEqual(recovered.roster[0].after,["cccccccccccc"]);
   assert.ok(!JSON.stringify(storage).includes("removed"));
 });
+
+test("exact chosen worktree baseline survives draft restoration; corrupt choice never silently becomes default HEAD",()=>{
+  const worktreeBase={root:"/workspace",repoRoot:"/workspace",commonDir:"/workspace/.git",nodeId:null,ref:"refs/heads/release",sha:"a".repeat(40)};
+  const selected={...tab,mode:"parallel",teamId:"demo",roster:[{name:"Review",agent:"codex"}],isolated:true,worktreeBase};
+  const row=describeDraft(selected,workspace);assert.deepEqual(restore(row).worktreeBase,worktreeBase);
+  const broken={...row,draft:{...row.draft,worktreeBase:{...worktreeBase,sha:"HEAD~1"}}};
+  assert.equal(restore(broken).worktreeBase,null);
+  assert.equal(restore(describeDraft({...selected,worktreeBase:undefined},workspace)).worktreeBase,undefined);
+});

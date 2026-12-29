@@ -186,3 +186,40 @@ test("page bounds, invalid markers and unrelated non-Uwa worktrees",async t=>{
   await assert.rejects(call("worktreeInspect",{mode:"open"}));
   assert.equal((await call("worktrees")).items[0].state,"blocked");
 });
+
+test("explicit baseline choices bind repository and exact commit, reject moved refs without mutating source",async t=>{
+  const {repo,git,call,id}=fixture(t);
+  const oldest=git("rev-parse","HEAD");git("branch","release",oldest);
+  fs.writeFileSync(path.join(repo,"README.md"),"second\n");git("add",".");git("commit","-qm","second");
+  const head=git("rev-parse","HEAD");fs.writeFileSync(path.join(repo,"README.md"),"dirty\n");
+  const choices=(await call("worktreeBaselines")).choices;
+  const branch=choices.find(x=>x.ref==="refs/heads/release"),commit=choices.find(x=>x.ref===null&&x.sha===oldest);
+  assert.equal(branch.sha,oldest);assert.equal(choices[0].sha,head);assert(commit);
+  const source=git("status","--porcelain");
+  git("branch","-f","release",head);
+  await assert.rejects(call("worktree",{selection:branch}),/提交已变化/);
+  assert.equal((await call("worktrees")).items.length,0);
+  await assert.rejects(call("worktree",{selection:{...commit,repoRoot:path.dirname(repo)}}),/工作区已变化/);
+  await assert.rejects(call("worktree",{selection:{...commit,sha:"f".repeat(40)}}),/当前 HEAD 历史/);
+  const created=await call("worktree",{selection:commit});assert.equal(created.base,oldest);
+  assert.equal(git("-C",created.root,"rev-parse","HEAD"),oldest);
+  assert.equal(fs.readFileSync(path.join(created.root,"README.md"),"utf8"),"one\n");
+  assert.equal(git("status","--porcelain"),source);assert.equal(fs.readFileSync(path.join(repo,"README.md"),"utf8"),"dirty\n");
+  assert.equal(git("branch","--show-current"),"main");
+  await assert.rejects(call("worktreeRecover"),/无法安全找回/);
+  await assert.rejects(call("worktreeRecover",{selection:{...commit,sha:head}}),/无法安全找回/);
+  assert.deepEqual(await call("worktreeRecover",{selection:commit}),created);
+  assert.equal((await call("worktreeInspect",{id})).base,oldest);
+});
+
+test("an exact historical baseline without the selected nested project directory cannot leave a worktree",async t=>{
+  const {repo,git,call}=fixture(t);
+  const old=git("rev-parse","HEAD");
+  const nested=path.join(repo,"future");fs.mkdirSync(nested);fs.writeFileSync(path.join(nested,"README"),"new project\n");
+  git("add",".");git("commit","-qm","add nested workspace");
+  const q=(op,extra={})=>local({op,root:nested,id:"aabbccddeeff",...extra});
+  const choice=(await q("worktreeBaselines")).choices.find(v=>v.ref===null&&v.sha===old);assert(choice);
+  await assert.rejects(q("worktree",{selection:choice}));
+  assert.equal((await q("worktrees")).items.length,0);
+  assert.equal((await call("worktrees")).items.length,0);
+});

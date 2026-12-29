@@ -1,3 +1,4 @@
+import { validWorktreeBaseline } from "./worktree-baseline-ui.js";
 import { effortMap } from "./effort.js";
 
 // Store only choices for a new task. Resolve identity and privileges from the
@@ -16,7 +17,7 @@ export function describeDraft(tab,workspace) {
   if (mode==="solo") return {id,draft:{workspace,mode,profileId:tab.profile?.id,
     agent:harness || tab.agent,model,harnessModels,efforts:effortMap(tab.efforts)}};
   if (!teamModes.has(mode)) return;
-  return {id,draft:{workspace,mode,teamId,teamName,isolated,roster:(tab.roster||[]).map(
+  return {id,draft:{workspace,mode,teamId,teamName,isolated,...(tab.worktreeBase!==undefined?{worktreeBase:tab.worktreeBase}:{}),roster:(tab.roster||[]).map(
     ({profileId,name,role,memory,agent,model,color,avatar,slotId,after,efforts})=>({
       profileId,role,memory,agent,model,slotId,after,efforts:effortMap(efforts),...(profileId?{}:{name,color,avatar}),
     }))}};
@@ -52,7 +53,7 @@ export function draftRestorer({workspace,profiles,engines,hasContent,head}) {
         avatar:numbers(avatar)?avatar:undefined,role:item.role??"",memory:item.memory??"",
         agent:item.agent,model:item.model??"",efforts:effortMap(item.efforts)});
     }
-    return {id,mode,teamId,teamName,roster:members,isolated:!!head && isolated===true};
+    return {id,mode,teamId,teamName,roster:members,isolated:!!head && isolated===true,...(draft.worktreeBase!==undefined?{worktreeBase:validWorktreeBaseline(draft.worktreeBase)?{...draft.worktreeBase}:null}:{})};
   };
 }
 

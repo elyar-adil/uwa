@@ -1,3 +1,4 @@
+import { validWorktreeBaseline } from "./worktree-baseline-ui.js";
 import {
   createElement as glyph, ArrowLeft, ChevronLeft, ChevronRight, CircleAlert, CircleCheck,
   FileDiff, FolderGit2, FolderOpen, GitBranch, GitCommitHorizontal, HardDrive,
@@ -7,9 +8,11 @@ import "./worktree-ui.css";
 
 // Only a duplicate checkout can be a lost receipt. Transport, permissions
 // and pin errors must keep their original meaning.
-export async function ensureWorktree(project,id,api,existing) {
+export async function ensureWorktree(project,id,api,existing,selection) {
+  if(selection!==undefined&&!validWorktreeBaseline(selection))throw Error("原任务的工作树基线无效，拒绝使用默认 HEAD");
   if (existing) {
     const {root,branch,base,binding}=existing;
+    if(selection&&base!==selection.sha)throw Error("原工作树不匹配选定的基线");
     const prefix=branch==="orbit/"+id?"orbit":"uwa";
     const {workspace}=await api(project,"worktreeInspect",{id,prefix,mode:"open",known:{id,root,branch,base}});
     if (workspace.root!==root || workspace.branch!==branch || workspace.base!==base ||
@@ -18,10 +21,10 @@ export async function ensureWorktree(project,id,api,existing) {
       throw Error("原工作树或远端基线已变化，请在工作树管理中核对");
     return existing;
   }
-  try {return await api(project,"worktree",{id});}
+  try {return await api(project,"worktree",{id,...(selection?{selection}:{})});}
   catch (error) {
     if (!String(error?.message||error).includes("工作树已存在")) throw error;
-    return api(project,"worktreeRecover",{id});
+    return api(project,"worktreeRecover",{id,...(selection?{selection}:{})});
   }
 }
 

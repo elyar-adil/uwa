@@ -115,6 +115,33 @@ class Worker(unittest.TestCase):
         self.assertEqual(alias.read_bytes(), original.read_bytes())
         self.assertTrue(os.path.samefile(alias, original))
 
+    def test_explicit_worktree_baseline_and_stale_branch(self):
+        def git(*args):
+            return subprocess.check_output(["git","-c","user.name=Fixture","-c","user.email=fixture@example.invalid",*args],cwd=self.root,env=self.env,encoding="utf-8").strip()
+        git("init","-q","--initial-branch=main")
+        file=self.root/"README"
+        file.write_text("old",encoding="utf-8")
+        git("add",".");git("commit","-qm","old")
+        old=git("rev-parse","HEAD");git("branch","release")
+        file.write_text("new",encoding="utf-8");git("add",".");git("commit","-qm","new")
+        head=git("rev-parse","HEAD");file.write_text("dirty",encoding="utf-8")
+        choices=self.request("worktreeBaselines")["choices"]
+        branch=next(x for x in choices if x["ref"]=="refs/heads/release")
+        historical=next(x for x in choices if x["ref"] is None and x["sha"]==old)
+        self.assertEqual(choices[0]["sha"],head)
+        git("branch","-f","release",head)
+        identifier="9876543210ab"
+        self.request("worktree",id=identifier,selection=branch,bad="提交已变化")
+        self.assertEqual(self.request("worktrees")["items"],[])
+        self.request("worktree",id=identifier,selection=dict(historical,root=str(self.home)),bad="工作区已变化")
+        result=self.request("worktree",id=identifier,selection=historical)
+        self.assertEqual(result["base"],old)
+        self.assertEqual((Path(result["root"])/"README").read_text(encoding="utf-8"),"old")
+        self.assertEqual(file.read_text(encoding="utf-8"),"dirty")
+        self.assertEqual(git("branch","--show-current"),"main")
+        self.request("worktreeRecover",id=identifier,bad="无法安全找回")
+        self.assertEqual(self.request("worktreeRecover",id=identifier,selection=historical),result)
+
     def test_worktree_lifecycle_through_packaged_command(self):
         def git(*args):
             return subprocess.check_output(

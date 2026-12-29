@@ -21,8 +21,9 @@ if (process.versions.electron) {
       if (/^(GIT_|UWA_|ELECTRON_RUN_AS_NODE)/.test(name) && name!=="UWA_FLOW_SCREENSHOTS") delete env[name];
     Object.assign(env,{UWA_FLOW_FIXTURE:root,UWA_STATE_DIR:path.join(root,"state"),
       UWA_FLOW_STRESS:process.argv.includes("--stress")?"1":"",
+      UWA_BASELINE_GUI:process.argv.includes("--baseline")?"1":"",
       GIT_CONFIG_NOSYSTEM:"1",GIT_CONFIG_GLOBAL:path.join(root,".gitconfig")});
-    const proc=spawnSync(require("electron"),[__filename,"--user-data-dir="+ui],
+    const proc=spawnSync(require("electron"),[...(process.argv.includes("--headless")?["--no-sandbox","--disable-gpu","--headless","--ozone-platform=headless","--ozone-override-screen-size=1360,880"]:[]),__filename,"--user-data-dir="+ui],
       {env,encoding:"utf8",windowsHide:true,timeout:160000});
     if (proc.error) {console.error(proc.stderr,proc.stdout);throw proc.error;}
     assert.equal(proc.status,0,proc.stderr+proc.stdout);
@@ -55,6 +56,13 @@ function desktop() {
   fs.writeFileSync(path.join(workspace,"README.md"),"Original document\n");
   fs.writeFileSync(path.join(workspace,".gitignore"),"*.ignored\n");
   git("add",".");git("commit","-qm","start");
+  const originalBase=git("rev-parse","HEAD");
+  if(process.env.UWA_BASELINE_GUI){
+    git("branch","release",originalBase);
+    fs.writeFileSync(path.join(workspace,"README.md"),"Second committed version\n");
+    git("add",".");git("commit","-qm","second");
+    fs.writeFileSync(path.join(workspace,"README.md"),"Uncommitted source draft\n");
+  }
   const backend=require("../backend.cjs");
   const request=backend.request;
   let interruptTree=false,interrupted=null,recovered=0;
@@ -225,6 +233,49 @@ function desktop() {
     }
     page.once("did-finish-load",async()=>{
       try {
+        if(process.env.UWA_BASELINE_GUI){
+          win.setContentSize(1060,720);await ready();
+          const choose=async label=>{
+            await click("#scope .worktree-baseline-button");
+            await show(".worktree-baseline-dialog select:not(:disabled)");
+            await evaluate((label,sha)=>{
+              const select=document.querySelector(".worktree-baseline-dialog select");
+              const option=[...select.options].find(o=>o.textContent.startsWith(label+" · ")&&o.textContent.endsWith(sha.slice(0,12)));
+              if(!option)throw Error("missing observed exact baseline "+label);
+              select.value=option.value;select.dispatchEvent(new Event("change",{bubbles:true}));
+            },label,originalBase);
+            assert.equal(await text(".worktree-baseline-sha"),originalBase);
+            await click(".worktree-baseline-dialog button[type=submit]");
+            await wait(()=>!document.querySelector(".worktree-baseline-dialog"));
+            assert.equal(await evaluate(()=>document.querySelector("#scope .worktree-baseline-button").title),originalBase);
+          };
+          const staleTitle="Selected branch moves before creation";
+          await newTeam("parallel",staleTitle,["Luna"]);
+          await choose("本地分支 release");git("branch","-f","release","HEAD");
+          await clickTwice("#dispatch");await show(".flow-resolve:not(:disabled)");
+          const stale=await readGroup(staleTitle);assert.equal(stale.worktreeBase.sha,originalBase);
+          assert.equal(stale.bots[0].work,undefined);assert.equal(calls.length,0);
+          assert.equal(git("worktree","list","--porcelain").split("worktree ").length,2,"stale branch must create no checkout");
+          const title="Exact historical SHA and lost receipt";
+          await newTeam("parallel",title,["Theo"]);await choose("历史提交");
+          interruptTree=true;await clickTwice("#dispatch");await show(".flow-resolve:not(:disabled)");
+          const before=await readGroup(title);assert.equal(before.worktreeBase.sha,originalBase);
+          assert.equal(before.bots[0].work,undefined);assert.equal(calls.length,0);
+          assert.equal(interrupted.base,originalBase);
+          assert.equal(git("-C",interrupted.root,"rev-parse","HEAD"),originalBase);
+          assert.equal(fs.readFileSync(path.join(interrupted.root,"README.md"),"utf8"),"Original document\n");
+          const trees=git("worktree","list","--porcelain");
+          await reload();await selected(title);await show(".flow-resolve:not(:disabled)");
+          await clickTwice(".flow-resolve");await decision(true);await count(1);
+          assert.equal(recovered,1);assert.equal(calls[0].data.root,interrupted.root);
+          assert.equal(git("worktree","list","--porcelain"),trees);
+          assert.equal(git("branch","--show-current"),"main");
+          assert.equal(fs.readFileSync(path.join(workspace,"README.md"),"utf8"),"Uncommitted source draft\n");
+          calls[0].complete("Tested chosen baseline");await wait(()=>document.querySelector(".flow-state")?.textContent==="等待验收");
+          assert.equal(errors.length,0,errors.join("\n"));
+          console.log("PASS workflow exact baseline UI, stale branch refusal, historical commit and lost receipt reload, original dirty source untouched");
+          clearTimeout(timeout);app.exit(0);return;
+        }
         if (process.env.UWA_FLOW_STRESS) {
           win.setContentSize(1300,820);
           await ready();

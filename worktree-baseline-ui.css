@@ -1,0 +1,7 @@
+#scope .worktree-baseline-button {width:auto;max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;margin-inline-start:5px;padding:3px 7px}
+.worktree-baseline-dialog.inbox {width:min(620px,91vw);max-height:88vh;overflow:auto}
+.worktree-baseline-dialog p {color:var(--muted);font-size:12px;line-height:1.55}
+.worktree-baseline-dialog form,.worktree-baseline-dialog select {width:100%;min-width:0}
+.worktree-baseline-sha {display:block;margin:10px 0;overflow-wrap:anywhere;color:var(--text)}
+.worktree-baseline-actions {display:flex;gap:8px;justify-content:flex-end;margin-top:16px;flex-wrap:wrap}
+.worktree-baseline-actions button {width:auto;padding:6px 11px}
