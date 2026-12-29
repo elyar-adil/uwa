@@ -68,6 +68,32 @@ app.on("browser-window-created",(_,w)=>{
       cli("bot","stop",id,"--ssh",b.ssh,"--node",b.binding.nodeId);
       while(Object.values(local("status").blockers).some(Boolean)){if(Date.now()>end)throw Error("real stopped task did not settle");await pause(200)}
       await click(dialog,"核对状态");await wait("!!document.querySelector('.maintenance-status[data-sealed=false]')&&!document.querySelector('.maintenance-blocker')&&[...document.querySelectorAll('.maintenance-dialog button')].some(x=>x.innerText==='核对状态'&&!x.disabled)");
+      // Real independent provider's leader closes, but a same-group child
+      // remains. GUI may only recheck; it cannot admit maintenance or signal it.
+      await assert.rejects(request(b,"remoteMaintenanceProviderGroupRecheck"),/Explicit owner confirmation/);
+      const group=cli("bot","start",b.botId,"--root",b.binding.root,"--prompt","MAINT_GROUP","--background","--key","maintenance-gui-group","--ssh",b.ssh,"--node",b.binding.nodeId);
+      assert(group.result?.id||group.result?.taskId);
+      const groupEnd=Date.now()+30000,groupHeld=path.join(b.binding.root,"group-held");
+      while(!fs.existsSync(groupHeld)||local("status").blockers.tasks!==0||local("status").blockers.managedProviderGroups!==1){
+        if(Date.now()>groupEnd)throw Error("Actual GUI provider group hold did not settle");await pause(200);
+      }
+      await click(dialog,"核对状态");await wait("document.querySelector('.maintenance-blocker[data-kind=managedProviderGroups]')?.innerText.includes('1')");
+      assert(await js("[...document.querySelectorAll('.maintenance-dialog button')].find(b=>b.innerText==='封锁新准入').disabled"));
+      const groupButton="复核 Provider 进程组";
+      await click(dialog,groupButton);await decide(false);
+      await wait("[...document.querySelectorAll('.maintenance-dialog button')].some(x=>x.innerText==='复核 Provider 进程组'&&!x.disabled)");
+      assert.equal(local("status").blockers.managedProviderGroups,1);
+      await click(dialog,groupButton);await decide(true);
+      await wait("[...document.querySelectorAll('.maintenance-dialog button')].some(x=>x.innerText==='复核 Provider 进程组'&&!x.disabled)");
+      assert.equal(local("status").blockers.managedProviderGroups,1);
+      const childPid=Number(fs.readFileSync(groupHeld,"utf8"));assert(Number.isSafeInteger(childPid)&&childPid>1);
+      fs.writeFileSync(path.join(b.binding.root,"group-release"),"1");
+      while(fs.existsSync("/proc/"+childPid)){if(Date.now()>groupEnd)throw Error("Actual GUI group fixture descendant was not reaped");await pause(100);}
+      assert.equal(local("status").blockers.managedProviderGroups,1);
+      await click(dialog,groupButton);await decide(true);
+      await wait("!document.querySelector('.maintenance-blocker')&&[...document.querySelectorAll('.maintenance-dialog button')].some(x=>x.innerText==='封锁新准入'&&!x.disabled)");
+      assert.equal(local("status").blockers.managedProviderGroups,0);assert(!local("status").quiescenceVerified);
+      console.log("PASS actual Electron signed owner process group recheck: decline and live group retained, real disappearance admitted without claiming OS quiet");
       // Stale observed generation must reject rather than seal after another
       // owner's intervening exact epoch and release.
       const external=local("seal",...exact,"--key","other-owner-between");
