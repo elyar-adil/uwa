@@ -2,6 +2,7 @@
 const {app}=require("electron"),fs=require("node:fs"),path=require("node:path"),os=require("node:os"),assert=require("node:assert/strict");
 const f=JSON.parse(fs.readFileSync(process.env.UWA_SCOPED_PEER_FIXTURE,"utf8")),a=f.address.a,b=f.address.b,o=f.overviewFixture;
 const profile=fs.mkdtempSync(path.join(os.tmpdir(),"uwa-overview-gui-"));app.setPath("userData",profile);
+const {execFileSync}=require("node:child_process");
 const backend=require("../backend.cjs"),channel=require("../remote-channel.cjs"),service=require("../service.cjs").service,realRequest=backend.request;
 let requests=[],failB=false,finished=false;
 backend.request=async q=>{
@@ -14,10 +15,45 @@ const finish=async(code,error)=>{
   if(finished)return;finished=true;clearTimeout(deadline);
   if(error)console.error(error);
   try{
+    // Do not carry this deliberately held provider or simulated interrupted
+    // task into the unchanged maintenance and peer GUI fixtures.
     const pin=service("server.lookup",{target:a.ssh,nodeId:a.binding.nodeId});
-    await channel.request(pin,"primary.queueWithdraw",{binding:a.binding,id:o.a.primaryId,botId:o.a.botId,queueId:o.pending});
+    const scope={binding:a.binding,id:o.a.primaryId,botId:o.a.botId};
+    const view=()=>channel.request(pin,"primary.desktopView",scope);
+    const queued=(await view()).queue.find(row=>row.id===o.held);
+    assert(queued?.taskId&&queued.state==="running","exact held fixture task");
+    const removed=await channel.request(pin,"primary.queueWithdraw",{...scope,queueId:o.pending});
+    assert.equal(removed.state,"withdrawn");assert.equal(removed.id,o.pending);
     fs.writeFileSync(path.join(a.binding.root,"overview-release"),"1");
+    const until=Date.now()+30000;
+    for(;;){
+      const observed=await view(),task=observed.turns.find(row=>row.id===queued.taskId);
+      if(task?.state==="completed"&&!observed.queue.some(row=>row.id===o.held||row.id===o.pending))break;
+      if(Date.now()>until)throw Error("Exact overview held provider did not complete");
+      await pause(100);
+    }
     assert(!fs.existsSync(path.join(a.binding.root,"overview-unexpected")));
+    // A direct desktop-owner record with a simulated stale lease was created
+    // by an exited fixture process that never launched a provider. Close
+    // only that immutable record through the real local owner API, not by
+    // clearing tasks/credentials or pretending OS quiescence.
+    const state=path.join(f.dir,"b",".uwa","service");
+    const runtime=path.join(f.dir,"b",".uwa","remote-runtime","service.cjs");
+    const cleared=JSON.parse(execFileSync(process.env.UWA_FIXTURE_NODE,["-e",`const assert=require("node:assert/strict");
+      const {service}=require(${JSON.stringify(runtime)});
+      const task=service("task.get",{id:${JSON.stringify(o.orphan)}});
+      assert.equal(task.state,"unknown");assert.equal(task.origin,"desktop");
+      assert.equal(task.botId,${JSON.stringify(o.b.botId)});
+      assert.equal(task.sessionId,${JSON.stringify(o.b.primaryId)});
+      assert.equal(task.root,${JSON.stringify(b.binding.root)});
+      const result=service("task.acknowledgeInterrupted",{id:task.id,botId:task.botId,sessionId:task.sessionId,updated:task.updated});
+      assert.equal(result.id,task.id);assert.equal(result.state,"failed");
+      console.log(JSON.stringify(result.id));`],{env:{...process.env,HOME:path.join(f.dir,"b"),UWA_STATE_DIR:state},encoding:"utf8",timeout:30000}));
+    assert.equal(cleared,o.orphan);
+    const maintenance=JSON.parse(execFileSync(process.env.UWA_FIXTURE_NODE,[path.join(f.dir,"b",".uwa","remote-runtime","cli.cjs"),"maintenance","status"],{
+      env:{...process.env,HOME:path.join(f.dir,"b"),UWA_STATE_DIR:state},encoding:"utf8",timeout:30000}));
+    assert(Object.values(maintenance.blockers).every(n=>n===0),"B must have no synthetic overview blockers before maintenance GUI");
+    console.log("PASS exact overview fixture cleanup: held provider completed, pending never sent, simulated orphan acknowledged by real owner, B maintenance blockers zero");
   }catch(e){console.error("fixture cleanup",e);code=1;}
   channel.closeAll();fs.rmSync(profile,{recursive:true,force:true});app.exit(code);
 };

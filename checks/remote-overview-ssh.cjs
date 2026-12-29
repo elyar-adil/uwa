@@ -23,11 +23,12 @@ module.exports=async function fixture({a,b,owner,wait,dir,aProof,bProof}){
   const runtime=path.join(dir,"b",".uwa","remote-runtime","service.cjs");
   const state=path.join(dir,"b",".uwa","service");
   const fixtureDb=path.resolve(__dirname,"fixture-db-transaction.cjs");
-  execFileSync(process.execPath,["-e",`const {trackedRun}=require(${JSON.stringify(runtime)});
-    const r=trackedRun({botId:${JSON.stringify(bi.botId)},root:${JSON.stringify(b.binding.root)},agent:"opencode",prompt:"PRIVATE_ORPHAN_INPUT",primary:true,sessionId:${JSON.stringify(bi.primaryId)},origin:"cli"},()=>{},()=>({kill(){}}));
+  const orphan=execFileSync(process.execPath,["-e",`const {trackedRun}=require(${JSON.stringify(runtime)});
+    const r=trackedRun({botId:${JSON.stringify(bi.botId)},root:${JSON.stringify(b.binding.root)},agent:"opencode",prompt:"PRIVATE_ORPHAN_INPUT",primary:true,sessionId:${JSON.stringify(bi.primaryId)},origin:"desktop"},()=>{},()=>({kill(){}}));
     const db=require(${JSON.stringify(fixtureDb)}).fixtureDbTransaction;
-    db(${JSON.stringify(path.join(state,"state.sqlite"))},c=>c.prepare("UPDATE tasks SET updated=0 WHERE id=?").run(r.id));process.exit(0);`],
-    {env:{...process.env,HOME:path.join(dir,"b"),UWA_STATE_DIR:state},encoding:"utf8"});
+    db(${JSON.stringify(path.join(state,"state.sqlite"))},c=>c.prepare("UPDATE tasks SET updated=0 WHERE id=?").run(r.id));console.log(r.id);process.exit(0);`],
+    {env:{...process.env,HOME:path.join(dir,"b"),UWA_STATE_DIR:state},encoding:"utf8"}).trim();
+  assert(/^[a-f0-9-]{36}$/.test(orphan));
   const one=await current(a,aProof),two=await current(b,bProof);
   const first=one.bots.find(x=>x.id===ai.botId),second=two.bots.find(x=>x.id===bi.botId);
   assert(first&&second&&first.name===second.name);
@@ -42,5 +43,5 @@ module.exports=async function fixture({a,b,owner,wait,dir,aProof,bProof}){
   await assert.rejects(current(a,aProof,{expectedServer:undefined}),/Expected current Server/);
   assert(!fs.existsSync(path.join(a.binding.root,"overview-unexpected")));
   console.log("PASS actual signed two-node same-name owner overview, active/queued/orphan-unknown, metadata-only and wrong-proof/base refusal");
-  return {a:ai,b:bi,held:held.id,pending:pending.id,independent:task.id};
+  return {a:ai,b:bi,held:held.id,pending:pending.id,independent:task.id,orphan};
 };
