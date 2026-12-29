@@ -936,3 +936,18 @@ body > article > header button svg {width: 15px;height: 15px;stroke-width: 1.75}
 .remote-incoming-dismiss-confirm {flex-direction:row;align-items:flex-start;gap:8px;margin:12px 0}
 .remote-incoming-dismiss-confirm input {width:auto;flex:none;margin-top:3px}
 .remote-incoming-dismiss-actions {gap:8px;flex-wrap:wrap;margin-top:12px}
+
+.remote-primary-heading .remoteBotCreate {width:auto;flex:none;min-width:0;gap:3px}
+.remote-bot-create-dialog.inbox {width:min(490px,92vw);max-height:88vh;overflow:auto}
+.remote-bot-create-head {align-items:center;gap:8px}
+.remote-bot-create-head h2 {margin:0;font-size:17px}
+.remote-bot-create-head button,.remote-bot-create-actions button {width:auto}
+.remote-bot-create-root {font:12px/1.5 ui-monospace,monospace;color:var(--muted);overflow-wrap:anywhere;margin:8px 0}
+.remote-bot-create-dialog small {overflow-wrap:anywhere}
+.remote-bot-create-summary {font-size:13px;font-weight:550;line-height:1.5}
+.remote-bot-create-field {display:flex;flex-direction:column;gap:5px;margin:12px 0}
+.remote-bot-create-field span {font-size:12px;color:var(--muted)}
+.remote-bot-create-field input,.remote-bot-create-field select {width:100%;min-width:0;font:inherit}
+.remote-bot-create-check {flex-direction:row;align-items:flex-start;gap:8px;margin:12px 0}
+.remote-bot-create-check input {width:auto;flex:none;margin-top:3px}
+.remote-bot-create-actions {gap:8px;flex-wrap:wrap;margin-top:12px}

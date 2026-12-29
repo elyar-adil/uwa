@@ -3,6 +3,7 @@ import "./worktree-baseline-ui.css";
 import { confirmOwner } from "./confirm-owner.js";
 import {openRemoteInboxSettingsUI} from "./remote-inbox-settings-ui.js";
 import {openRemoteIncomingDismissUI} from "./remote-incoming-dismiss-ui.js";
+import {openRemoteBotCreateUI} from "./remote-bot-create-ui.js";
 import { remoteQueueMovable, remoteQueueDrop } from "./remote-queue-drag.js";
 import { prepareServerOnConnect, inspectServerOnConnect, matchingOldClient, openMatchingOldClient, serverInstallInFlight } from "./ssh-connect.js";
 import { openOfficial } from "./update-ui.js";
@@ -2912,6 +2913,42 @@ async function createRemoteTask(p,bot){
   }catch(error){notice("任务创建未确认，请核对同一请求："+error.message);}
   finally{remoteCreates.delete(storageKey);if(current===p){records(p);paint();}}
 }
+const remoteBotCreateKey=p=>"uwa.remote.bot-create:"+JSON.stringify([p.binding?.nodeId,p.binding?.root]);
+const remoteBotCreateDialogs=new Map();
+function remoteBotCreateReady(p){
+  return !!remotePrimaryReady(p)&&!p.serverSetupPending&&p.serverRequired===true&&
+    !!currentServerProof(remoteServers.get(serverEndpointKey(p)))&&
+    remoteServers.get(serverEndpointKey(p))?.capabilities?.includes("primary.desktopBotCreate");
+}
+function remoteBotCreatePending(p){try{return !!localStorage.getItem(remoteBotCreateKey(p));}catch{return true;}}
+function createRemoteBot(p){
+  if(!remoteBotCreateReady(p))return notice("请先验证匹配新版 Server 与 Git 工作区");
+  const id=remoteCatalogKey(p),snapshot=remoteSnapshot(p),proof=currentServerProof(remoteServers.get(serverEndpointKey(p))),storageKey=remoteBotCreateKey(p);
+  if(remoteBotCreateDialogs.get(storageKey)?.isConnected)return;
+  const valid=()=>current===p&&remoteCatalogKey(p)===id&&remoteBotCreateReady(p)&&
+    sameServerProof(currentServerProof(remoteServers.get(serverEndpointKey(p))),proof);
+  let dialog;
+  dialog=openRemoteBotCreateUI({binding:snapshot.binding,proof,key:storageKey,valid,sealed:()=>serverSealed(p),
+    request:(op,captured,extra)=>api({...snapshot,binding:captured},op,{...extra,expectedServer:proof}),
+    onChanged:()=>{if(dialog&&!dialog.isConnected)remoteBotCreateDialogs.delete(storageKey);if(current===p){records(p);paint();}},
+    onConfirmed:async (receipt,dialogLive)=>{
+      if(!valid()||!dialogLive()||!Object.keys(snapshot.binding).every(k=>receipt.binding[k]===snapshot.binding[k]))return false;
+      const marker={loading:true};remotePrimaryCatalogs.set(id,marker);records(p);paint();
+      try{
+        const catalog=await api(snapshot,"remotePrimaryCatalog",{expectedServer:proof});
+        if(!valid()||remotePrimaryCatalogs.get(id)!==marker)return false;
+        remotePrimaryCatalogs.set(id,{catalog,readAt:now()});records(p);paint();
+        const observed=catalog.bots.find(bot=>bot.id===receipt.botId&&bot.primaryId===receipt.primaryId);
+        if(!observed||!dialogLive()||!valid())return false;
+        openRemotePrimary(p,observed,receipt.primaryId);return true;
+      }catch(error){
+        if(remotePrimaryCatalogs.get(id)===marker)remotePrimaryCatalogs.set(id,{error:String(error.message||error)});
+        if(current===p){records(p);paint();}return false;
+      }finally{if(remotePrimaryCatalogs.get(id)===marker){remotePrimaryCatalogs.delete(id);if(current===p){records(p);paint();}}}
+    }
+  });
+  remoteBotCreateDialogs.set(storageKey,dialog);
+}
 function remotePrimarySection(p,box,control){
   if(!p.target)return;
   remoteServerSection(p,box,control);
@@ -2922,6 +2959,10 @@ function remotePrimarySection(p,box,control){
   const read=control(btn(heading,"refresh-cw",state?.loading?"读取中":"读取",()=>void readRemotePrimaryCatalog(p)),id,"remote-read");
   read.className="remoteCatalogRead";read.disabled=!ready||setupBlocked||!!state?.loading;
   read.title="从已固定的 SSH 节点读取实际注册主会话";
+  const pendingBot=remoteBotCreatePending(p),createBot=control(btn(heading,pendingBot?"rotate-cw":"plus",pendingBot?"核对创建":"新建远端",()=>createRemoteBot(p)),id,"remote-bot-create");
+  createBot.className="remoteBotCreate";createBot.disabled=!remoteBotCreateReady(p)||(!pendingBot&&serverSealed(p));
+  createBot.title=pendingBot?"核对同一远端 Bot 创建请求":"在已验证节点与原 Git 工作区创建真实 Bot（不启动模型）";
+  createBot.setAttribute("aria-label",pendingBot?"核对远端 Bot 创建":"新建远端 Bot");
   const hint=el("div",box);hint.className="remote-primary-hint";
   if(setupBlocked){hint.textContent="请先完成 Uwa Server 独立指纹验证或明确维护升级。";return;}
   if(!ready){

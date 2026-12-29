@@ -467,6 +467,34 @@ async function remoteInboxConfiguration(q){
     return value;
   }catch(error){throw Error((error.known&&!error.uncertain?"REMOTE_REJECTED: ":"REMOTE_UNCONFIRMED: ")+error.message);}
 }
+async function remoteBotCreate(q){
+  const read=q.op==="remoteBotCreateReceipt",identity=require("./server-identity.cjs");
+  const fields=["nodeId","root","repoRoot","base","branch"],b=q.binding;
+  const exact=(o,keys)=>!!o&&typeof o==="object"&&!Array.isArray(o)&&Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k));
+  const id=x=>typeof x==="string"&&/^[\w-]{1,100}$/.test(x);
+  let pin,data,binding;
+  try{
+    if(!q.target||!b||q.root!==b.root||!b.nodeId||!b.root||!b.repoRoot||typeof b.branch!=="string"||
+       !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(b.base||"")||!Object.hasOwn(q,"expectedServer"))
+      throw Error("Verified current Server and exact remote Git workspace required");
+    ({pin}=expectedCurrentServer(q));binding=Object.fromEntries(fields.map(k=>[k,b[k]]));
+    data={binding,key:q.requestKey,name:q.name,agent:q.agent,role:q.role,confirmed:q.confirmed};
+    if(!identity.validRemoteBotCreate(data))throw Error("Explicit confirmed remote Bot creation intent required");
+  }catch(error){throw Error("REMOTE_REJECTED: "+error.message);}
+  try{
+    const value=await require("./remote-channel.cjs").request(pin,read?"primary.desktopBotCreateReceipt":"primary.desktopBotCreate",data);
+    expectedCurrentServer(q);
+    if(read&&value===null)return null;
+    const expected={schema:1,key:data.key,name:data.name,agent:data.agent,role:data.role,confirmed:true};
+    if(!exact(value,[...Object.keys(expected),"binding","state","reason","botId","primaryId","createdAt"])||
+       !exact(value.binding,fields)||fields.some(k=>value.binding[k]!==binding[k])||
+       Object.entries(expected).some(([k,v])=>value[k]!==v)||!Number.isSafeInteger(value.createdAt)||value.createdAt<0||
+       !(value.state==="created"?value.reason===null&&id(value.botId)&&id(value.primaryId)&&value.botId!==value.primaryId:
+         value.state==="rejected"&&["workspace-changed","name-conflict"].includes(value.reason)&&value.botId===null&&value.primaryId===null))
+      throw Error("Remote Bot creation receipt identity mismatch");
+    return value;
+  }catch(error){throw Error((error.known&&!error.uncertain?"REMOTE_REJECTED: ":"REMOTE_UNCONFIRMED: ")+error.message);}
+}
 async function remoteIncomingDismiss(q){
   const map={remotePrimaryIncomingReview:"primary.desktopIncomingReview",remotePrimaryIncomingDismiss:"primary.desktopIncomingDismiss",
     remotePrimaryIncomingDismissReceipt:"primary.desktopIncomingDismissReceipt"};
@@ -610,10 +638,11 @@ function remoteConflictClosure(q){
   }).catch(error=>{throw Error((error.known&&!error.uncertain?"REMOTE_REJECTED: ":"REMOTE_UNCONFIRMED: ")+error.message);});
 }
 function request(q) {
-  if(Object.hasOwn(q,"expectedServer")&&!["remoteServerStatus","remotePrimaryCatalog","remotePrimaryOverview","remotePrimaryHistory","remotePrimaryInboxSettings","remotePrimaryInboxChange","remotePrimaryInboxReceipt","remotePrimaryIncomingReview","remotePrimaryIncomingDismiss","remotePrimaryIncomingDismissReceipt","remotePrimaryView","remotePeerOutbox","remotePeerGet","remoteMaintenanceCandidateStatus","remoteTaskStateHistory","remotePrimaryQueueMove","remotePrimaryQueueEdit","remotePrimaryQueueDelete","remotePrimaryQueueMutationReceipt","remotePrimaryQueueConflictClose","remotePrimaryQueueConflictReceipt"].includes(q.op))
+  if(Object.hasOwn(q,"expectedServer")&&!["remoteServerStatus","remotePrimaryCatalog","remotePrimaryOverview","remotePrimaryHistory","remotePrimaryInboxSettings","remotePrimaryInboxChange","remotePrimaryInboxReceipt","remotePrimaryIncomingReview","remotePrimaryIncomingDismiss","remotePrimaryIncomingDismissReceipt","remoteBotCreate","remoteBotCreateReceipt","remotePrimaryView","remotePeerOutbox","remotePeerGet","remoteMaintenanceCandidateStatus","remoteTaskStateHistory","remotePrimaryQueueMove","remotePrimaryQueueEdit","remotePrimaryQueueDelete","remotePrimaryQueueMutationReceipt","remotePrimaryQueueConflictClose","remotePrimaryQueueConflictReceipt"].includes(q.op))
     throw Error("Expected Server pin is restricted to recovery reads");
   if(q.op?.startsWith("engine."))return require("./engine-manager.cjs").request(q,command);
   if(q.op==="remotePrimaryOverview")return remotePrimaryOverview(q);
+  if(["remoteBotCreate","remoteBotCreateReceipt"].includes(q.op))return remoteBotCreate(q);
   if(["remotePrimaryInboxSettings","remotePrimaryInboxChange","remotePrimaryInboxReceipt"].includes(q.op))return remoteInboxConfiguration(q);
   if(q.op==="remoteTaskStateHistory")return remoteTaskHistory(q);
   if(q.op==="remotePrimaryHistory")return remoteConversationHistory(q);

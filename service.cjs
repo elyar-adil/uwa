@@ -113,6 +113,9 @@ function database(busyTimeout = 5000) {
     const fence = hasEpochs ? sealedEpoch(db) : null;
     if (fence || (installedSchema && installedSchema === schemaCatalog(db))) return {db, fence};
     db.exec(`CREATE TABLE IF NOT EXISTS profiles (id TEXT PRIMARY KEY, name TEXT COLLATE NOCASE NOT NULL UNIQUE, data TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS remote_bot_create_receipts (
+      requestKey TEXT PRIMARY KEY, nodeId TEXT NOT NULL, fingerprint TEXT NOT NULL, receipt TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS bot_inbox_control (
       botId TEXT PRIMARY KEY, revision INTEGER NOT NULL, paused INTEGER NOT NULL CHECK(paused IN (0,1))
     );
@@ -476,6 +479,34 @@ function desktopPrimaryBinding(db,b,observeRevision=false) {
   if(repo!==b.repoRoot)throw Error("Pinned Git worktree root changed; refusing remote primary view");
   if(!observeRevision&&(base!==b.base||branch!==b.branch))throw Error("Pinned workspace Git base or branch changed; reopen project and confirm revision");
   return {nodeId:b.nodeId,root,repoRoot:repo,base,branch};
+}
+// One exact signed owner intent creates a real profile and its immutable
+// primary registry in the same transaction. No provider or inbox admission.
+function desktopBotCreate(db,method,data,context,fence){
+  if(context.remoteBotCreateOwner!==true||!context.expectedNode||data.binding?.nodeId!==context.expectedNode||
+     !serverIdentity.validRemoteBotCreate(data))throw Error("Verified current owner confirmed remote Bot creation required");
+  const actual=desktopPrimaryBinding(db,data.binding,true);
+  const binding={nodeId:actual.nodeId,root:actual.root,repoRoot:actual.repoRoot,base:data.binding.base,branch:data.binding.branch};
+  const identity={schema:1,binding,key:data.key,name:data.name,agent:data.agent,role:data.role,confirmed:true};
+  const fingerprint=digest(JSON.stringify(identity)),prior=db.prepare("SELECT * FROM remote_bot_create_receipts WHERE requestKey=?").get(data.key);
+  if(prior){
+    if(prior.nodeId!==binding.nodeId||prior.fingerprint!==fingerprint)throw Error("Remote Bot creation key reused with different identity");
+    return JSON.parse(prior.receipt);
+  }
+  if(method==="primary.desktopBotCreateReceipt")return null;
+  if(fence)throw fenceError();
+  let botId=null,primaryId=null,reason=null;
+  if(actual.base!==binding.base||actual.branch!==binding.branch)reason="workspace-changed";
+  else if(db.prepare("SELECT 1 FROM profiles WHERE name=? COLLATE NOCASE").get(data.name))reason="name-conflict";
+  else{
+    const bot=profile({name:data.name,agent:data.agent,role:data.role,memory:"",memoryPolicy:"manual",inboxRoot:null});
+    if(db.prepare("SELECT 1 FROM deleted_profiles WHERE id=?").get(bot.id))throw Error("New Bot identity was already retired");
+    insert(db,bot);const primary=ensurePrimary(db,bot.id,binding.root);
+    botId=bot.id;primaryId=primary.id;
+  }
+  const receipt={...identity,state:reason?"rejected":"created",reason,botId,primaryId,createdAt:Date.now()};
+  db.prepare("INSERT INTO remote_bot_create_receipts VALUES(?,?,?,?)").run(data.key,binding.nodeId,fingerprint,JSON.stringify(receipt));
+  return receipt;
 }
 function desktopPrimaryCatalog(db,data) {
   const binding=desktopPrimaryBinding(db,data.binding);
@@ -2331,7 +2362,7 @@ function service(method, data = {}, context = {}) {
   return withDb((db,fence) => {
     if(context.expectedNode && nodeId(db)!==context.expectedNode)
       throw Error("Pinned SSH node identity mismatch; refusing service operation");
-    if(!fence&&!["primary.desktopOverview","primary.desktopHistory","primary.desktopInboxSettings","primary.desktopInboxChange","primary.desktopInboxReceipt","primary.desktopIncomingReview","primary.desktopIncomingDismiss","primary.desktopIncomingDismissReceipt"].includes(method))expire(db);
+    if(!fence&&!["primary.desktopOverview","primary.desktopHistory","primary.desktopInboxSettings","primary.desktopInboxChange","primary.desktopInboxReceipt","primary.desktopIncomingReview","primary.desktopIncomingDismiss","primary.desktopIncomingDismissReceipt","primary.desktopBotCreate","primary.desktopBotCreateReceipt"].includes(method))expire(db);
     // The owner transport is local OS-user access. Bot requests are scoped to
     // the run credential, never an ID supplied in the command.
     const actor = Object.hasOwn(context, "credential")
@@ -2420,6 +2451,9 @@ function service(method, data = {}, context = {}) {
         return primaryQueueService(db,method,data);
       case "primary.desktopTaskCreate":
         return desktopTaskCreate(db,data);
+      case "primary.desktopBotCreate":
+      case "primary.desktopBotCreateReceipt":
+        return desktopBotCreate(db,method,data,context,fence);
       case "primary.desktopIncomingReview":
       case "primary.desktopIncomingDismiss":
       case "primary.desktopIncomingDismissReceipt":

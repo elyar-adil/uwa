@@ -32,6 +32,10 @@ app.on("browser-window-created",(_,w)=>{
       assert(await js("document.querySelector('.remote-server-description').innerText.includes('不包含新版中断后会话恢复修复')"));
       assert(!await js("[...document.querySelectorAll('.remote-server-actions button')].some(b=>b.innerText==='维护准入')"));
       await assert.rejects(request("remoteMaintenanceStatus"),/predecessor maintenance disabled/);
+      assert(await js("document.querySelector('.remoteBotCreate')?.disabled"));
+      await js("document.querySelector('.remoteBotCreate').click()");
+      assert(!await js("document.querySelector('.remote-bot-create-dialog')"));
+      await assert.rejects(request("remoteBotCreate",{requestKey:"ssh-bot-create:old-fixture",name:"No",agent:"opencode",role:"",confirmed:true,expectedServer:null}),/Verified current Server|Expected current Server/);
       await js("document.querySelector('.remoteCatalogRead').click()");
       await wait("!!document.querySelector('.remote-primary-cards [data-remote-bot-id]')");
       assert.equal(await js("document.querySelector('.remote-primary-cards [data-remote-bot-id]').dataset.remotePrimaryId"),f.primaryId);

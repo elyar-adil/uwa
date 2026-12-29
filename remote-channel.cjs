@@ -146,6 +146,11 @@ async function dispatch(method,data,node,runtime,channelFingerprint){
       throw Error("Explicit typed scoped incoming rejection required");
     return service(method,q,{expectedNode:node,incomingDismissOwner:true});
   }
+  if(["primary.desktopBotCreate","primary.desktopBotCreateReceipt"].includes(method)){
+    const q=scoped(data,node,["key","name","agent","role","confirmed"]);
+    if(!identity.validRemoteBotCreate(q))throw Error("Explicit typed remote Bot creation required");
+    return service(method,q,{expectedNode:node,remoteBotCreateOwner:true});
+  }
   if(method==="primary.taskStateHistory"){
     const q=scoped(data,node,["sessionId","botId","taskId","before"]);
     if(!["sessionId","botId","taskId"].every(k=>typeof q[k]==="string"&&q[k].length>0&&q[k].length<=160)||
