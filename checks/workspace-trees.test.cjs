@@ -219,3 +219,15 @@ test("explicit checkout usage counts unique regular file bytes, ignored content 
   const depthLimited=await scanCheckoutUsage(created.root,{maxDepth:0});assert.equal(depthLimited.complete,false);assert(depthLimited.reasons.includes("depth"));
   if(symlinked)await assert.rejects(scanCheckoutUsage(path.join(created.root,"outside")));
 });
+
+
+test("Linux metadata usage does not alias undecodable filename bytes with a valid replacement character",{skip:process.platform!=="linux"},async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),"uwa-usage-bytes-"));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const invalid=Buffer.concat([Buffer.from(root+"/bad"),Buffer.from([0xff])]);
+  fs.writeFileSync(invalid,"1234");
+  fs.writeFileSync(path.join(root,"bad\uFFFD"),"valid");
+  const {scanCheckoutUsage}=require("../local.cjs");
+  const x=await scanCheckoutUsage(root);
+  assert.equal(x.logicalBytes,"9");assert.equal(x.files,2);assert.equal(x.complete,true);
+});

@@ -505,17 +505,21 @@ async function scanCheckoutUsage(root,{maxEntries=50000,maxMs=5000,maxDepth=64}=
         if(!usageIdentity(await handle.stat({bigint:true}),expected)){error("changed");return;}
         lookup="/proc/self/fd/"+handle.fd;
       }else if(!usageIdentity(await fs.lstat(input,{bigint:true}),expected)||await fs.realpath(input)!==canonical){error("changed");return;}
-      dir=await fs.opendir(lookup);
+      dir=await fs.opendir(lookup,anchored?{encoding:"buffer"}:undefined);
       if(!anchored&&(!usageIdentity(await fs.lstat(input,{bigint:true}),expected)||await fs.realpath(input)!==canonical)){error("changed");return;}
       dirs++;
       for(;;){
         if(!budget())break;
         const entry=await dir.read();if(!entry)break;
-        if(depth===0&&entry.name===".git")continue;
+        if(depth===0&&(anchored?entry.name.equals(Buffer.from(".git")):entry.name===".git"))continue;
         if(entries>=maxEntries){reasons.add("entries");stopped=true;break;}
         entries++;
         if(!anchored&&(!usageIdentity(await fs.lstat(input,{bigint:true}),expected)||await fs.realpath(input)!==canonical)){error("changed");break;}
-        const child=path.join(lookup,entry.name),childCanonical=path.join(canonical,entry.name);
+        // Linux names are raw bytes. Decoding two distinct names to the
+        // replacement character would otherwise count the wrong file.
+        if(!anchored&&entry.name.includes("\uFFFD")){error("read");continue;}
+        const child=anchored?Buffer.concat([Buffer.from(lookup+"/"),entry.name]):path.join(lookup,entry.name),
+          childCanonical=anchored?canonical:path.join(canonical,entry.name);
         let st;try{st=await fs.lstat(child,{bigint:true});}catch{error("read");continue;}
         if(st.isSymbolicLink()){links++;continue;}
         if(st.dev!==rootInfo.dev){mounts++;continue;}
