@@ -15,8 +15,8 @@ CREATE TABLE IF NOT EXISTS server_pin_history (
 );
 `;
 const PROTOCOL=1;
-const READS=["maintenance.candidateStatus","maintenance.status","server.status","node.info","workspace.inspect","primary.desktopCatalog","primary.desktopOverview","primary.desktopHistory","primary.desktopInboxSettings","primary.desktopInboxReceipt","primary.desktopIncomingReview","primary.desktopIncomingDismissReceipt","primary.desktopBotCreateReceipt","primary.desktopView","primary.taskStateHistory","primary.queueMutationReceipt","primary.queueConflictReceipt","peer.desktopRoutes","peer.desktopGet","peer.desktopOutbox","peer.deliveryReceipt"];
-const MUTATIONS=["maintenance.candidateStage","maintenance.seal","maintenance.release","maintenance.providerGroupRecheck","primary.desktopTaskCreate","primary.desktopInboxChange","primary.desktopIncomingDismiss","primary.desktopBotCreate","primary.queueEnqueue","primary.queueWithdraw","primary.queueStop","primary.queueResume","primary.queueMove","primary.queueEdit","primary.queueDelete","primary.queueConflictClose","peer.desktopOffer","peer.desktopAuthorize","peer.desktopActivate","peer.desktopRevoke","peer.delivery"];
+const READS=["maintenance.candidateStatus","maintenance.status","server.status","node.info","workspace.inspect","primary.desktopCatalog","primary.desktopOverview","primary.desktopHistory","primary.desktopInboxSettings","primary.desktopInboxReceipt","primary.desktopIncomingReview","primary.desktopIncomingDismissReceipt","primary.desktopBotCreateReceipt","primary.desktopBotProfile","primary.desktopBotProfileReceipt","primary.desktopView","primary.taskStateHistory","primary.queueMutationReceipt","primary.queueConflictReceipt","peer.desktopRoutes","peer.desktopGet","peer.desktopOutbox","peer.deliveryReceipt"];
+const MUTATIONS=["maintenance.candidateStage","maintenance.seal","maintenance.release","maintenance.providerGroupRecheck","primary.desktopTaskCreate","primary.desktopInboxChange","primary.desktopIncomingDismiss","primary.desktopBotCreate","primary.desktopBotProfileChange","primary.queueEnqueue","primary.queueWithdraw","primary.queueStop","primary.queueResume","primary.queueMove","primary.queueEdit","primary.queueDelete","primary.queueConflictClose","peer.desktopOffer","peer.desktopAuthorize","peer.desktopActivate","peer.desktopRevoke","peer.delivery"];
 const CAPABILITIES=[...READS,...MUTATIONS].sort();
 // Cursor scope is a correlation guard, not an authentication credential.
 const HISTORY_PAGE_LIMIT=10,HISTORY_TEXT_BYTES=4096;
@@ -34,6 +34,12 @@ function validRemoteBotCreate(q){
     typeof q.name==="string"&&q.name===q.name.trim()&&q.name.length>0&&q.name.length<=80&&!/[@\u0000-\u001f\u007f]/.test(q.name)&&
     ["codex","claude","gemini","opencode"].includes(q.agent)&&typeof q.role==="string"&&q.role===q.role.trim()&&q.role.length<=120&&
     !/[\u0000-\u001f\u007f]/.test(q.role)&&q.confirmed===true;
+}
+function validRemoteBotProfile(q,read=false){
+ return !!q&&[q.id,q.botId].every(v=>typeof v==="string"&&/^[\w-]{1,100}$/.test(v))&&
+   (read||(/^ssh-bot-profile:[a-zA-Z0-9_.-]{1,120}$/.test(q.key||"")&&Number.isSafeInteger(q.revision)&&q.revision>=0&&
+   typeof q.name==="string"&&q.name===q.name.trim()&&q.name.length>0&&q.name.length<=80&&!/[@\u0000-\u001f\u007f]/.test(q.name)&&
+   typeof q.role==="string"&&q.role===q.role.trim()&&q.role.length<=120&&!/[\u0000-\u001f\u007f]/.test(q.role)&&q.confirmed===true));
 }
 const TRANSFER_CAPABILITIES=["maintenance.transferBegin","maintenance.transferChunk","maintenance.transferFinish","maintenance.transferStatus"];
 const transferScope=s=>s&&same(Object.keys(s).sort(),["epochId","generation","nodeId","runtime","serverFingerprint"])&&nonce(s.runtime)&&nonce(s.serverFingerprint)&&nonce(s.generation)&&
@@ -195,4 +201,4 @@ function channelCrypto(privateKey,otherPublicKey,hello,role){
     }
   };
 }
-module.exports={schema,service,validRemoteBotCreate,HISTORY_PAGE_LIMIT,HISTORY_TEXT_BYTES,historyScope,historyKey,validHistoryBefore,CAPABILITIES,READS,MUTATIONS,PROTOCOL,TRANSFER_CAPABILITIES,transferScope,transferProof,verifyTransferHello,fingerprint,verifyHello,channelCrypto,x25519Public,MAX_CLEAR,MAX_FRAMES};
+module.exports={schema,service,validRemoteBotCreate,validRemoteBotProfile,HISTORY_PAGE_LIMIT,HISTORY_TEXT_BYTES,historyScope,historyKey,validHistoryBefore,CAPABILITIES,READS,MUTATIONS,PROTOCOL,TRANSFER_CAPABILITIES,transferScope,transferProof,verifyTransferHello,fingerprint,verifyHello,channelCrypto,x25519Public,MAX_CLEAR,MAX_FRAMES};

@@ -273,3 +273,5 @@ ORB-096 为总体目标，以下为独立待验收项；P0 不得推迟至 Phase
 - ORB-080 / ORB-083 / ORB-087：当前匹配 Server 的远端主会话来信队列提供单条只读审阅及明确 owner 拒绝，仅针对精确 node/Bot/主会话/canonical Git worktree/来信 ID/updated 且 pending、无 taskId/执行结果的记录；既有实际 daemon 准入与拒绝互斥。原消息与历史保留，状态显示明确拒绝且未执行，原源节点通过既有认证回执收到真实 failed、taskId=null。回执持久同 key 核对，丢确认后即使队列项已消失也可从原主会话核对，不自动重发或拒绝其他来信。运行、未知、其他工作区、独立任务或旧版不新增变更能力。无删除、重投、路由变更或自动升级。
 
 - ORB-078 / ORB-079 / ORB-085：当前匹配 Server 在 SSH Bots 栏新增明确 owner 创建真实远端 Bot。仅绑定独立核对的 node/pin/runtime/canonical Git root/repoRoot/base/branch，名称、引擎、角色明确确认后同一 SQLite 事务创建 profile、唯一 primary、持久 create receipt；同节点重名或过期基线写入同 key 负回执，恢复旧 Git 或释放名称后也不会复活原意图。新 Bot 不启动模型、不探测登录、不自动收件、委派或授权 peer，不创建本地代理。丢回执/重载仅核对原请求，若确需重提交只能明确同 key 原字段原基线；成功须核对实际远端目录后打开原主会话。旧版不支持创建，保留原兼容会话；不自动升级 Server。
+
+- ORB-080 / ORB-083：匹配 Server 的远端 Bot 资料编辑仅限明确 owner 确认名称/职责，范围为同节点全局 Bot。固定主会话/Git 身份、资料 revision 与持久 key，活动、未知或待处理工作拒绝变更，不切换 Provider、重置会话、更改收件或权限。丢回执只核对原 key，不自动重发。

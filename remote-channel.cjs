@@ -151,6 +151,11 @@ async function dispatch(method,data,node,runtime,channelFingerprint){
     if(!identity.validRemoteBotCreate(q))throw Error("Explicit typed remote Bot creation required");
     return service(method,q,{expectedNode:node,remoteBotCreateOwner:true});
   }
+  if(["primary.desktopBotProfile","primary.desktopBotProfileChange","primary.desktopBotProfileReceipt"].includes(method)){
+    const read=method==="primary.desktopBotProfile",q=scoped(data,node,["id","botId",...(!read?["key","revision","name","role","confirmed"]:[])]);
+    if(!identity.validRemoteBotProfile(q,read))throw Error("Explicit typed remote Bot profile required");
+    return service(method,q,{expectedNode:node,remoteBotProfileOwner:true});
+  }
   if(method==="primary.taskStateHistory"){
     const q=scoped(data,node,["sessionId","botId","taskId","before"]);
     if(!["sessionId","botId","taskId"].every(k=>typeof q[k]==="string"&&q[k].length>0&&q[k].length<=160)||

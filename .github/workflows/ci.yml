@@ -159,3 +159,19 @@ jobs:
       - run: npm ci --no-audit
       - name: Verify empty remote Bot creation, unique primary, lost receipt restart and same-name independent nodes
         run: UWA_REMOTE_BOT_CREATE_ONLY=1 bash checks/scoped-peer-ssh-ci.sh
+  remote-bot-profile:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: npm ci --no-audit
+      - name: Verify remote Bot profile owner edits, lost acknowledgement, original primary and draft
+        run: UWA_REMOTE_BOT_PROFILE_ONLY=1 bash checks/scoped-peer-ssh-ci.sh

@@ -4,6 +4,7 @@ import { confirmOwner } from "./confirm-owner.js";
 import {openRemoteInboxSettingsUI} from "./remote-inbox-settings-ui.js";
 import {openRemoteIncomingDismissUI} from "./remote-incoming-dismiss-ui.js";
 import {openRemoteBotCreateUI} from "./remote-bot-create-ui.js";
+import {openRemoteBotProfileUI} from "./remote-bot-profile-ui.js";
 import { remoteQueueMovable, remoteQueueDrop } from "./remote-queue-drag.js";
 import { prepareServerOnConnect, inspectServerOnConnect, matchingOldClient, openMatchingOldClient, serverInstallInFlight } from "./ssh-connect.js";
 import { openOfficial } from "./update-ui.js";
@@ -2949,6 +2950,32 @@ function createRemoteBot(p){
   });
   remoteBotCreateDialogs.set(storageKey,dialog);
 }
+const remoteBotProfileKey=(p,bot)=>"uwa.remote.bot-profile:"+JSON.stringify([p.binding.nodeId,p.binding.root,bot.id,bot.primaryId]);
+const remoteBotProfileDialogs=new Map();
+function remoteBotProfileReady(p){
+ return remoteBotCreateReady(p)&&remoteServers.get(serverEndpointKey(p))?.capabilities?.includes("primary.desktopBotProfileChange");
+}
+function editRemoteBot(p,bot){
+ if(!remoteBotProfileReady(p))return notice("需要匹配 Server 才能修改远端 Bot");
+ const id=remoteCatalogKey(p),snapshot=remoteSnapshot(p),proof=currentServerProof(remoteServers.get(serverEndpointKey(p))),key=remoteBotProfileKey(p,bot);
+ if(remoteBotProfileDialogs.get(key)?.isConnected)return;
+ const valid=()=>current===p&&remoteCatalogKey(p)===id&&remoteBotProfileReady(p)&&sameServerProof(currentServerProof(remoteServers.get(serverEndpointKey(p))),proof);
+ let dialog;
+ dialog=openRemoteBotProfileUI({binding:snapshot.binding,proof,bot,key,valid,
+  request:(op,captured,extra)=>api({...snapshot,binding:captured},op,{...extra,expectedServer:proof}),
+  onChanged:()=>{if(dialog&&!dialog.isConnected)remoteBotProfileDialogs.delete(key);if(current===p){records(p);paint();}},
+  onConfirmed:async (receipt,dialogLive)=>{
+   if(!valid()||!dialogLive()||!Object.keys(snapshot.binding).every(k=>receipt.binding[k]===snapshot.binding[k]))return;
+   await readRemotePrimaryCatalog(p);
+   if(!valid()||!dialogLive())return;
+   const observed=remotePrimaryCatalogs.get(id)?.catalog?.bots.find(v=>v.id===bot.id&&v.primaryId===bot.primaryId);
+   if(!observed||observed.name!==receipt.name)return;
+   for(const t of tasks)if(t.remoteNode===snapshot.binding.nodeId&&t.remoteRoot===snapshot.binding.root&&t.remotePrimaryId===bot.primaryId)t.renameRemoteBot?.(observed.name);
+   records(p);paint();
+  }
+ });
+ remoteBotProfileDialogs.set(key,dialog);
+}
 function remotePrimarySection(p,box,control){
   if(!p.target)return;
   remoteServerSection(p,box,control);
@@ -2994,6 +3021,10 @@ function remotePrimarySection(p,box,control){
     const label=el("div",identity);label.className="botName";el("u",label,bot.name);
     label.title=bot.name;
     const meta=row(identity,"bot-card-meta");small(meta,(engines[bot.agent]||bot.agent)+" · SSH").className="bot-meta-label";
+    let pendingProfile=false;try{pendingProfile=!!localStorage.getItem(remoteBotProfileKey(p,bot));}catch{pendingProfile=true;}
+    const editProfile=control(btn(head,pendingProfile?"rotate-cw":"settings-2","",()=>editRemoteBot(p,bot)),bot.primaryId,"remote-bot-profile");
+    editProfile.className="newThread remoteBotProfile";editProfile.disabled=!remoteBotProfileReady(p);
+    editProfile.title=pendingProfile?"核对原 Bot 修改":"远端 Bot 设置";editProfile.setAttribute("aria-label",bot.name+" · "+editProfile.title);
     const createKey=remoteCreateKey(p,bot);
     let pending=false;try{pending=!!localStorage.getItem(createKey)}catch{}
     const add=control(btn(head,pending?"rotate-cw":"plus","",()=>void createRemoteTask(p,bot)),bot.primaryId,"remote-task-create");
@@ -3078,6 +3109,7 @@ function openRemotePrimary(p,bot,sessionId=bot.primaryId){
     }
   }catch(error){storageOk=false;notice("无法读取远端草稿，发送已禁用");}
   input.value=persisted.draft||"";
+  t.renameRemoteBot=name=>{bot.name=name;t.label=name+" · SSH "+contextTitle;heading.querySelector("strong").textContent=name+" · "+contextTitle;input.placeholder="给 "+name+" 发送消息…";};
   const guard=imeGuard(input);
   let generation=0,disposed=false,verified=false,sending=false,queueView=null,refreshing=false,refreshCompletion=null;
   let pinnedProof=null,recovery=null,historyDialog=null,incomingOpen=false,remoteDrag=null,remoteDragTimer=null;

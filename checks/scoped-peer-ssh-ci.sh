@@ -378,6 +378,17 @@ if [[ "${UWA_REMOTE_BOT_CREATE_ONLY:-0}" == 1 ]]; then
   fi
   exit 0
 fi
+if [[ "${UWA_REMOTE_BOT_PROFILE_ONLY:-0}" == 1 ]]; then
+  node checks/remote-bot-profile-ssh.cjs "$temp"
+  npm run build
+  export UWA_REMOTE_BOT_PROFILE_FIXTURE="$temp/remote-bot-profile.json" UWA_FIXTURE_NODE="$(command -v node)"
+  if [[ "${UWA_HEADLESS:-0}" == 1 ]]; then
+    node_modules/.bin/electron --no-sandbox --disable-gpu --headless --ozone-platform=headless --ozone-override-screen-size=1360,880 checks/remote-bot-profile-desktop.cjs
+  else
+    xvfb-run -a node_modules/.bin/electron --no-sandbox checks/remote-bot-profile-desktop.cjs
+  fi
+  exit 0
+fi
 node checks/scoped-peer-ssh.cjs "$temp"
 
 if [[ "${UWA_SCOPED_PEER_GUI:-0}" == 1 || "${UWA_REMOTE_OVERVIEW_GUI:-0}" == 1 ]]; then

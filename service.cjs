@@ -116,6 +116,9 @@ function database(busyTimeout = 5000) {
     CREATE TABLE IF NOT EXISTS remote_bot_create_receipts (
       requestKey TEXT PRIMARY KEY, nodeId TEXT NOT NULL, fingerprint TEXT NOT NULL, receipt TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS remote_bot_profile_receipts (
+      requestKey TEXT PRIMARY KEY, botId TEXT NOT NULL, fingerprint TEXT NOT NULL, receipt TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS bot_inbox_control (
       botId TEXT PRIMARY KEY, revision INTEGER NOT NULL, paused INTEGER NOT NULL CHECK(paused IN (0,1))
     );
@@ -506,6 +509,56 @@ function desktopBotCreate(db,method,data,context,fence){
   }
   const receipt={...identity,state:reason?"rejected":"created",reason,botId,primaryId,createdAt:Date.now()};
   db.prepare("INSERT INTO remote_bot_create_receipts VALUES(?,?,?,?)").run(data.key,binding.nodeId,fingerprint,JSON.stringify(receipt));
+  return receipt;
+}
+// Profile identity remains global on this node. Reject edits while any lane
+// for this Bot has pending or unconfirmed work; do not change engine, routes,
+// inbox control, task records or the primary registry.
+function desktopBotProfile(db,method,data,context,fence){
+  const read=method==="primary.desktopBotProfile",query=method==="primary.desktopBotProfileReceipt";
+  if(context.remoteBotProfileOwner!==true||context.expectedNode!==data.binding?.nodeId||
+     !serverIdentity.validRemoteBotProfile(data,read))throw Error("Verified current owner Bot profile required");
+  const actual=desktopPrimaryBinding(db,data.binding,true);
+  const binding={...actual,base:data.binding.base,branch:data.binding.branch};
+  const scope={schema:1,binding,id:data.id,botId:data.botId};
+  const identity={...scope,key:data.key,revision:data.revision,name:data.name,role:data.role,confirmed:true};
+  const fingerprint=digest(JSON.stringify(identity));
+  if(!read){
+    const prior=db.prepare("SELECT * FROM remote_bot_profile_receipts WHERE requestKey=?").get(data.key);
+    if(prior){
+      if(prior.botId!==data.botId||prior.fingerprint!==fingerprint)throw Error("Remote Bot profile key reused with different identity");
+      return JSON.parse(prior.receipt);
+    }
+    if(query)return null;
+  }
+  const primary=db.prepare("SELECT * FROM primary_sessions WHERE id=? AND nodeId=? AND root=? AND botId=?").get(data.id,actual.nodeId,actual.root,data.botId);
+  if(!primary)throw Error("Exact original primary required");
+  const bot=getProfile(db,data.botId);
+  if(bot.remote)throw Error("Remote proxy is not a node Bot");
+  const busy=()=>!!(
+    db.prepare("SELECT 1 FROM tasks WHERE botId=? AND state IN ('running','cancelling','unknown') LIMIT 1").get(bot.id)||
+    db.prepare("SELECT 1 FROM primary_queue WHERE botId=? AND state IN ('pending','running','cancelling','blocked','unknown') LIMIT 1").get(bot.id)||
+    db.prepare("SELECT 1 FROM messages WHERE recipientId=? AND state NOT IN ('completed','received','failed','rejected','cancelled','dismissed') LIMIT 1").get(bot.id)||
+    db.prepare("SELECT 1 FROM delegations WHERE (recipientId=? OR senderId=?) AND state IN ('queued','running','cancelling','unknown') LIMIT 1").get(bot.id,bot.id)||
+    db.prepare("SELECT 1 FROM worker_jobs WHERE json_extract(request,'$.recipientId')=? AND state IN ('running','cancelling','unknown') LIMIT 1").get(bot.id));
+  const revision=inboxControl(db,bot.id).revision,changed=actual.base!==binding.base||actual.branch!==binding.branch;
+  if(read){
+    if(changed)throw Error("Pinned workspace Git base or branch changed");
+    if(!serverIdentity.validRemoteBotProfile({...scope,key:"ssh-bot-profile:read",revision,name:bot.name,role:bot.role||"",confirmed:true}))
+      throw Error("Existing name or role requires local owner management");
+    return {...scope,revision,name:bot.name,role:bot.role||"",busy:busy(),sealed:!!fence};
+  }
+  if(fence)throw fenceError();
+  let reason=null;
+  if(changed)reason="workspace-changed";
+  else if(revision!==data.revision)reason="profile-changed";
+  else if(busy())reason="busy";
+  else if(db.prepare("SELECT 1 FROM profiles WHERE name=? COLLATE NOCASE AND id<>?").get(data.name,bot.id))reason="name-conflict";
+  else if(bot.name!==data.name||String(bot.role||"")!==data.role){
+    db.prepare("UPDATE profiles SET name=?,data=? WHERE id=?").run(data.name,JSON.stringify({...bot,name:data.name,role:data.role}),bot.id);
+  }
+  const receipt={...identity,state:reason?"rejected":"updated",reason,resultRevision:inboxControl(db,bot.id).revision};
+  db.prepare("INSERT INTO remote_bot_profile_receipts VALUES(?,?,?,?)").run(data.key,bot.id,fingerprint,JSON.stringify(receipt));
   return receipt;
 }
 function desktopPrimaryCatalog(db,data) {
@@ -2362,7 +2415,7 @@ function service(method, data = {}, context = {}) {
   return withDb((db,fence) => {
     if(context.expectedNode && nodeId(db)!==context.expectedNode)
       throw Error("Pinned SSH node identity mismatch; refusing service operation");
-    if(!fence&&!["primary.desktopOverview","primary.desktopHistory","primary.desktopInboxSettings","primary.desktopInboxChange","primary.desktopInboxReceipt","primary.desktopIncomingReview","primary.desktopIncomingDismiss","primary.desktopIncomingDismissReceipt","primary.desktopBotCreate","primary.desktopBotCreateReceipt"].includes(method))expire(db);
+    if(!fence&&!["primary.desktopOverview","primary.desktopHistory","primary.desktopInboxSettings","primary.desktopInboxChange","primary.desktopInboxReceipt","primary.desktopIncomingReview","primary.desktopIncomingDismiss","primary.desktopIncomingDismissReceipt","primary.desktopBotCreate","primary.desktopBotCreateReceipt","primary.desktopBotProfile","primary.desktopBotProfileChange","primary.desktopBotProfileReceipt"].includes(method))expire(db);
     // The owner transport is local OS-user access. Bot requests are scoped to
     // the run credential, never an ID supplied in the command.
     const actor = Object.hasOwn(context, "credential")
@@ -2454,6 +2507,10 @@ function service(method, data = {}, context = {}) {
       case "primary.desktopBotCreate":
       case "primary.desktopBotCreateReceipt":
         return desktopBotCreate(db,method,data,context,fence);
+      case "primary.desktopBotProfile":
+      case "primary.desktopBotProfileChange":
+      case "primary.desktopBotProfileReceipt":
+        return desktopBotProfile(db,method,data,context,fence);
       case "primary.desktopIncomingReview":
       case "primary.desktopIncomingDismiss":
       case "primary.desktopIncomingDismissReceipt":
