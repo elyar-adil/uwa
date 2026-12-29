@@ -1,4 +1,4 @@
-import sys,json,os,subprocess,hashlib,shutil,sqlite3,stat,re
+import sys,json,os,subprocess,hashlib,shutil,sqlite3,stat,re,time
 from pathlib import Path
 
 def digest(data):
@@ -432,6 +432,72 @@ def selected_worktree_base(ctx,q):
     if nested!="." and tree_git(ctx["root"],"cat-file","-t",sha+":"+nested)!="tree":raise ValueError("选定基线不包含项目目录")
     return sha
 
+# One explicit metadata-only bounded checkout scan, never file contents or
+# shared Git objects. POSIX uses descriptor-relative no-follow descent.
+def scan_checkout_usage(root,max_entries=50000,max_ms=5000,max_depth=64):
+    root=Path(root)
+    root_info=root.lstat()
+    def same(a,b):return a.st_dev==b.st_dev and a.st_ino==b.st_ino and stat.S_ISDIR(a.st_mode) and stat.S_ISDIR(b.st_mode)
+    if not stat.S_ISDIR(root_info.st_mode) or root.resolve(strict=True)!=root:raise ValueError(TREE_ERROR)
+    started=time.monotonic()
+    reasons=set();inodes=set()
+    data=dict(entries=0,files=0,dirs=0,hardlinkAliases=0,links=0,special=0,mounts=0,errors=0)
+    logical=allocated=0
+    blocks_available=os.name!="nt" and hasattr(root_info,"st_blocks")
+    anchored=os.scandir in os.supports_fd and os.stat in os.supports_dir_fd and os.open in os.supports_dir_fd and hasattr(os,"O_NOFOLLOW") and hasattr(os,"O_DIRECTORY")
+    stopped=False
+    def error(reason):
+        data["errors"]+=1;reasons.add(reason)
+    def budget():
+        nonlocal stopped
+        if (time.monotonic()-started)*1000>=max_ms:reasons.add("time");stopped=True
+        return not stopped
+    def walk(source,canonical,expected,depth,parent=None):
+        nonlocal logical,allocated,blocks_available,stopped
+        if not budget():return
+        if depth>max_depth:reasons.add("depth");return
+        fd=None
+        try:
+            if anchored:
+                fd=os.open(source,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=parent)
+                if not same(os.fstat(fd),expected):error("changed");return
+                lookup=fd
+            else:
+                if not same(Path(source).lstat(),expected) or Path(source).resolve(strict=True)!=canonical:error("changed");return
+                lookup=source
+            with os.scandir(lookup) as entries:
+                if not anchored and (not same(Path(source).lstat(),expected) or Path(source).resolve(strict=True)!=canonical):error("changed");return
+                data["dirs"]+=1
+                for entry in entries:
+                    if not budget():break
+                    if depth==0 and entry.name==".git":continue
+                    if data["entries"]>=max_entries:reasons.add("entries");stopped=True;break
+                    data["entries"]+=1
+                    if not anchored and (not same(Path(source).lstat(),expected) or Path(source).resolve(strict=True)!=canonical):error("changed");break
+                    child=canonical/entry.name
+                    try:st=os.stat(entry.name,dir_fd=fd,follow_symlinks=False) if anchored else child.lstat()
+                    except OSError:error("read");continue
+                    if stat.S_ISLNK(st.st_mode):data["links"]+=1;continue
+                    if st.st_dev!=root_info.st_dev:data["mounts"]+=1;continue
+                    if stat.S_ISDIR(st.st_mode):walk(entry.name if anchored else child,child,st,depth+1,fd);continue
+                    if not stat.S_ISREG(st.st_mode):data["special"]+=1;continue
+                    if st.st_nlink>1 and st.st_ino>0:
+                        identity=(st.st_dev,st.st_ino)
+                        if identity in inodes:data["hardlinkAliases"]+=1;continue
+                        inodes.add(identity)
+                    data["files"]+=1;logical+=st.st_size
+                    blocks=getattr(st,"st_blocks",None)
+                    if not isinstance(blocks,int) or blocks<0:blocks_available=False
+                    else:allocated+=blocks*512
+            if not anchored and (not same(Path(source).lstat(),expected) or Path(source).resolve(strict=True)!=canonical):error("changed")
+        except OSError:error("read")
+        finally:
+            if fd is not None:os.close(fd)
+    walk(root,root,root_info,0)
+    if not same(root.lstat(),root_info) or root.resolve(strict=True)!=root:raise ValueError(TREE_ERROR)
+    return dict(data,logicalBytes=str(logical),allocatedBytes=str(allocated) if blocks_available else None,
+        complete=not reasons,reasons=sorted(reasons),sampledAt=int(time.time()*1000),limits=dict(entries=max_entries,ms=max_ms,depth=max_depth))
+
 def worktrees(root,info,q):
     op=q["op"]
     ctx=tree_context(root,info)
@@ -468,6 +534,14 @@ def worktrees(root,info,q):
         return tree_workspace(ctx,row,base)
     row=registered.get(row["branch"])
     if not row:raise ValueError(TREE_ERROR)
+    if op=="worktreeUsage":
+        if not isinstance(q.get("head"),str) or not TREE_SHA.fullmatch(q["head"]) or q["head"]!=row["head"]:raise ValueError(TREE_ERROR)
+        base,_=tree_receipt(ctx,row,q.get("known"))
+        if not base:raise ValueError("工作树来源未确认，不能读取占用")
+        usage=scan_checkout_usage(row["dir"])
+        again,_=tree_receipt(ctx,row,q.get("known"))
+        if again!=base:raise ValueError(TREE_ERROR)
+        return dict(usage,id=row["id"],branch=row["branch"],root=row["root"],head=row["head"],base=base)
     result=tree_row(ctx,row,q.get("known"))
     if result["state"]!="ready":raise ValueError(result["reason"])
     base=result["base"]
@@ -499,7 +573,7 @@ def main(q):
         raise ValueError('路径超出项目范围')
     if info['binding'] and '.git' in p.relative_to(root).parts:
         raise ValueError('Git metadata must be changed through the Git operations')
-    if op in ("worktree","worktreeBaselines","worktrees","worktreeInspect","worktreeRecover"):
+    if op in ("worktree","worktreeBaselines","worktrees","worktreeInspect","worktreeRecover","worktreeUsage"):
         return worktrees(root,info,q)
     if op=='integrate':
         if not TREE_ID.fullmatch(q['id']) or not TREE_SHA.fullmatch(q['base']):raise ValueError('工作树参数无效')

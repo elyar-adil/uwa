@@ -179,3 +179,7 @@ dialog.worktree-ui {
   .worktree-ui .wt-header {gap:6px}
   .worktree-ui .wt-emblem {display:none}
 }
+
+.worktree-ui .wt-usage-line {display:flex;align-items:flex-start;gap:9px;margin-top:8px;min-width:0;flex-wrap:wrap}
+.worktree-ui .wt-usage-line .wt-usage {height:25px;padding-inline:7px;font-size:11px;color:var(--muted)}
+.worktree-ui .wt-usage-line .wt-usage-value {flex:1;min-width:0;font-size:11px;line-height:1.6;color:var(--muted);overflow-wrap:anywhere;padding-top:3px}

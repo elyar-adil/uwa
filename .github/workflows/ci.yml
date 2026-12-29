@@ -31,6 +31,8 @@ jobs:
         run: |
           python3 checks/workspace-worker.py
           xvfb-run -a node checks/workflow-desktop.cjs --baseline
+      - name: Verify explicit bounded worktree usage and native UI
+        run: xvfb-run -a node checks/workspace-worktrees-desktop.cjs
       - run: UWA_PINNED_GUI=1 bash checks/remote-ssh-ci.sh
       - name: Verify authenticated persistent remote Server on two real SSH listeners
         run: UWA_SERVER_GUI=1 bash checks/server-ssh-ci.sh

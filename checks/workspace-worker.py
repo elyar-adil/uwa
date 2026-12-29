@@ -142,6 +142,35 @@ class Worker(unittest.TestCase):
         self.request("worktreeRecover",id=identifier,bad="无法安全找回")
         self.assertEqual(self.request("worktreeRecover",id=identifier,selection=historical),result)
 
+    def test_explicit_worktree_disk_usage(self):
+        def git(*args):
+            return subprocess.check_output(["git","-c","user.name=Fixture","-c","user.email=fixture@example.invalid",*args],cwd=self.root,env=self.env,encoding="utf-8").strip()
+        git("init","-q","--initial-branch=main")
+        (self.root/"README").write_bytes(b"original\n")
+        git("add",".");git("commit","-qm","initial")
+        id="87654321abcd";base=git("rev-parse","HEAD")
+        created=self.request("worktree",id=id)
+        root=Path(created["root"])
+        large=root/"large"
+        with large.open("wb") as f:f.truncate(1234567)
+        os.link(large,root/"alias")
+        (root/"nested").mkdir();(root/"nested"/"small").write_bytes(b"abc")
+        (root/"outside").symlink_to(self.root,target_is_directory=True)
+        expected=[(root/"README").stat(),large.stat(),(root/"nested"/"small").stat()]
+        usage=self.request("worktreeUsage",id=id,head=base)
+        self.assertTrue(usage["complete"],usage)
+        self.assertEqual(usage["logicalBytes"],str(sum(s.st_size for s in expected)))
+        self.assertEqual(usage["files"],3);self.assertEqual(usage["links"],1);self.assertEqual(usage["hardlinkAliases"],1)
+        self.assertEqual(usage["allocatedBytes"],str(sum(s.st_blocks*512 for s in expected)) if hasattr(expected[0],"st_blocks") else None)
+        self.assertEqual(usage["root"],str(root));self.assertEqual(usage["head"],base)
+        self.assertEqual(git("status","--porcelain"),"")
+        self.assertNotIn("logicalBytes",self.request("worktrees")["items"][0])
+        self.request("worktreeUsage",id=id,head="f"*40,bad="仓库身份")
+        # Internal fixed-limit control does not expose numeric limits to IPC.
+        code="import sys;sys.path.insert(0,sys.argv[1]);import worker,json; print(json.dumps(worker.scan_checkout_usage(sys.argv[2],max_entries=2)))"
+        bounded=json.loads(subprocess.check_output([sys.executable,"-c",code,str(ROOT),str(root)],env=self.env,encoding="utf-8"))
+        self.assertFalse(bounded["complete"]);self.assertEqual(bounded["entries"],2);self.assertIn("entries",bounded["reasons"])
+
     def test_worktree_lifecycle_through_packaged_command(self):
         def git(*args):
             return subprocess.check_output(
