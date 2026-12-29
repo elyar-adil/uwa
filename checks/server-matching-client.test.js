@@ -75,3 +75,22 @@ test("Exact published Preview24 variants offer only independently fixed matching
     assert.deepEqual(opened,assets.map(a=>[a.url,tag,a.platform]));
   }
 });
+
+test("Preview26/27 identical published runtime prefers the newest matching client without claiming the installed version",async()=>{
+  const {matchingOldClient,openMatchingOldClient}=await import("../ssh-connect.js");
+  const p={target:"fixture",port:2222,root:"/repo",serverRequired:true,binding:{nodeId:"node",root:"/repo",repoRoot:"/repo",base:"c".repeat(40),branch:"main"}};
+  const pin={nodeId:"node",fingerprint:"a".repeat(64),created:1};
+  const shared={state:"verified-older",authenticated:true,workspaceVerified:true,version:"2.0.26",runtime:"408511aad8cd1e2317ce06cc3b991019fd94be3f526a479c398c50c68e7d0fc2",nodeId:pin.nodeId,upgradeSupported:false,quiescenceVerified:false,
+    matchingVersions:["2.0.25","2.0.26"],proof:{pin:{...pin},target:p.target,port:"2222",root:p.root,binding:{...p.binding}},url:"https://evil.invalid/"};
+  const status={state:"degraded",required:true,pin,upgradeObservation:shared},tag="v2.0.26-preview.27",url="https://github.com/elyar-adil/uwa/releases/tag/"+tag,opened=[];
+  assert.deepEqual(matchingOldClient(p,status),{version:"2.0.26",tag,url,matchingVersions:["2.0.25","2.0.26"]});
+  assert(openMatchingOldClient(p,status,p,status,(...a)=>opened.push(a)));assert.deepEqual(opened,[[url,tag]]);
+  for(const altered of [{matchingVersions:[]},{matchingVersions:["2.0.26","2.0.25"]},{matchingVersions:["2.0.26","2.0.27"]},{matchingVersions:undefined},{version:"2.0.25"},{runtime:"f".repeat(64)}]){
+    assert.equal(matchingOldClient(p,{...status,upgradeObservation:{...shared,...altered}}),null);
+  }
+  const latest={...shared,version:"2.0.27",runtime:"af6e2396e4d12c164b88fd8483c72fc6baa751dc0b35623b12430a34a4cc5c8c"};delete latest.matchingVersions;
+  const v28={...status,upgradeObservation:latest},tag28="v2.0.27-preview.28",url28="https://github.com/elyar-adil/uwa/releases/tag/"+tag28;
+  assert.deepEqual(matchingOldClient(p,v28),{version:"2.0.27",tag:tag28,url:url28});
+  assert.equal(matchingOldClient(p,{...v28,upgradeObservation:{...latest,matchingVersions:shared.matchingVersions}}),null);
+  assert(openMatchingOldClient(p,v28,p,v28,(...a)=>opened.push(a)));assert.deepEqual(opened,[[url,tag],[url28,tag28]]);
+});

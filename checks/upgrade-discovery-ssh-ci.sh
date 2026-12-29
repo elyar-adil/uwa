@@ -5,9 +5,12 @@ set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 published=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/uwa-p24-release.XXXXXX")
 trap 'rm -rf "$published"' EXIT
-python checks/p24-release-runtime.py --output "$published/windows"
+if [[ "${UWA_UPGRADE_NEW_ONLY:-0}" != 1 ]]; then python checks/p24-release-runtime.py --output "$published/windows"; fi
 run_case() (
 temp=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/uwa-prior-proof.XXXXXX")
+# The executable fixture is CommonJS even when a runner uses a temp root under
+# this repository (type: module); do not accidentally launch an ESM stub.
+printf '{"type":"commonjs"}\n' > "$temp/package.json"
 pid=
 cleanup(){
   if [[ -f "$temp/client" && -f "$temp/old/cli.cjs" ]]; then
@@ -22,7 +25,7 @@ mkdir "$temp/old"
 old_revision="$1"
 version="$2"
 variant="${3:-}"
-echo "BEGIN actual historical SSH fixture $version $variant"
+echo "BEGIN actual historical SSH fixture $version $variant exact source $old_revision"
 git -C "${UWA_UPGRADE_SOURCE_REPO:-.}" archive "$old_revision" | tar -x -C "$temp/old"
 if [[ -n "$variant" ]]; then
   mkdir "$temp/other"
@@ -59,6 +62,7 @@ chmod 600 "$temp/authorized"
 cat > "$temp/force" <<EOF
 #!/bin/sh
 export HOME='$temp/home'
+export PATH='$temp/bin':\$PATH
 exec sh -c "\$SSH_ORIGINAL_COMMAND"
 EOF
 chmod 700 "$temp/force"
@@ -145,6 +149,7 @@ const wait=async fn=>{const end=Date.now()+12000;while(Date.now()<end){const x=a
     return;
   }
   assert.equal(descriptor.version,version);
+  if(version==="2.0.26")assert.deepEqual(descriptor.matchingVersions,["2.0.25","2.0.26"]);
   if(variant){
     assert.equal(descriptor.packageVariant,variant);
     const otherDir=path.join(dir,"other"),otherRemote=require(path.join(otherDir,"remote-daemon.cjs")),otherChannel=require(path.join(otherDir,"remote-channel.cjs"));
@@ -165,13 +170,14 @@ const wait=async fn=>{const end=Date.now()+12000;while(Date.now()<end){const x=a
   assert.equal(channel.stats.requests,frames,"normal application remains closed");
   const report=await inspect();
   assert.equal(report.authenticated,true);assert.equal(report.version,version);assert.equal(report.runtime,prior.runtime);
+  if(version==="2.0.26")assert.deepEqual(report.matchingVersions,["2.0.25","2.0.26"]);
   assert.equal(report.active,0);assert(!report.upgradeSupported&&!report.quiescenceVerified);
   assert.equal(report.workspaceVerified,true);
   assert.deepEqual(report.proof,{pin:{nodeId:pin.nodeId,fingerprint:pin.fingerprint,created:pin.created},target:endpoint.target,port:"",root,binding});
   const {matchingOldClient,openMatchingOldClient}=await import("./ssh-connect.js");
   const health=await backend.request({...endpoint,op:"remoteServerStatus"}),state={...health,upgradeObservation:report};
   const release=matchingOldClient(endpoint,state);
-  assert.equal(release.tag,"v"+version+"-preview."+({"2.0.18":19,"2.0.19":20,"2.0.20":21,"2.0.21":22,"2.0.22":23,"2.0.23":24,"2.0.24":25}[version]));
+  assert.equal(release.tag,"v"+version+"-preview."+({"2.0.18":19,"2.0.19":20,"2.0.20":21,"2.0.21":22,"2.0.22":23,"2.0.23":24,"2.0.24":25,"2.0.26":27,"2.0.27":28}[version]));
   const opened=[],open=(...a)=>opened.push(a);
   if(variant){
     assert.equal(release.variant,variant);
@@ -197,9 +203,18 @@ const wait=async fn=>{const end=Date.now()+12000;while(Date.now()<end){const x=a
   const original=fs.readFileSync(file);
   fs.appendFileSync(file,"\n# harmless disposable tampered file\n");
   try{
-    const tampered=await inspect();assert.equal(tampered.authenticated,false);assert.equal(tampered.reason,"unknown-runtime");assert(!tampered.proof);assert.equal(matchingOldClient(endpoint,{...health,upgradeObservation:tampered}),null);
+    const tampered=await inspect();assert.equal(tampered.authenticated,false);assert.equal(tampered.reason,version==="2.0.27"?"unknown-large-runtime":"unknown-runtime");assert(!tampered.proof);assert.equal(matchingOldClient(endpoint,{...health,upgradeObservation:tampered}),null);
     assert.equal(channel.stats.requests,after,"unknown digest cannot execute old code");
   }finally{fs.writeFileSync(file,original);}
+  if(version==="2.0.27"){
+    // The known larger runtime also rejects same-length modified bytes;
+    // exact size alone never permits an authenticated old-runtime channel.
+    const sameLength=Buffer.from(original);sameLength[0]^=1;fs.writeFileSync(file,sameLength);
+    try{
+      const unknown=await inspect();assert.equal(unknown.authenticated,false);assert.equal(unknown.reason,"unknown-large-runtime");
+      assert(!unknown.proof);assert.equal(channel.stats.requests,after);
+    }finally{fs.writeFileSync(file,original);}
+  }
   const extra=path.join(runtimeDir,"fixture-extra");
   fs.writeFileSync(extra,"extra",{mode:0o600,flag:"wx"});
   try{
@@ -209,7 +224,15 @@ const wait=async fn=>{const end=Date.now()+12000;while(Date.now()<end){const x=a
   if(version!=="2.0.18"){
     const queued=await old("primary.queueEnqueue",{...scope,key:"upgrade-hold",body:"HOLD_UPGRADE_FIXTURE"});
     const running=await wait(async()=>{const v=await old("primary.desktopView",scope);return v.queue.find(q=>q.id===queued.id&&q.state==="running");});
-    await wait(()=>fs.existsSync(path.join(root,"upgrade-provider-trace")));
+    await wait(async()=>{
+      const current=(await old("primary.desktopView",scope)).turns.find(t=>t.id===running.taskId);
+      if(current&&["failed","cancelled","unknown","completed"].includes(current.state)&&!fs.existsSync(path.join(root,"upgrade-provider-trace"))){
+        const env={...process.env,HOME:path.join(dir,"home"),UWA_STATE_DIR:path.join(dir,"home",".uwa","service")};
+        const log=execFileSync(process.execPath,[path.join(oldDir,"cli.cjs"),"task","events",running.taskId],{env,encoding:"utf8"});
+        throw Error("Historical fixture provider did not begin real hold: "+JSON.stringify({state:current.state,error:current.error,fixtureEvents:JSON.parse(log)}).slice(0,3000));
+      }
+      return fs.existsSync(path.join(root,"upgrade-provider-trace"));
+    });
     const active=await inspect();
     assert.equal(active.reason,"active-or-unconfirmed-work");assert(active.active>=1&&active.blockers.tasks>=1);
     assert.equal((await old("primary.desktopView",scope)).queue.find(q=>q.id===queued.id).taskId,running.taskId);
@@ -227,7 +250,7 @@ const wait=async fn=>{const end=Date.now()+12000;while(Date.now()<end){const x=a
     const sealedDb=sealedDigest();
     const absent=await inspect();assert.equal(absent.admissionSealed,true);assert.equal(absent.candidate.state,"absent");
     assert.equal(sealedDigest(),sealedDb,"read-only inspection preserves sealed SQLite bytes");
-    if(["2.0.20","2.0.21","2.0.22","2.0.23","2.0.24"].includes(version)){
+    if(["2.0.20","2.0.21","2.0.22","2.0.23","2.0.24","2.0.26","2.0.27"].includes(version)){
       // Explicit fixture-only owner stage through the OLD supported protocol,
       // never through inspection or Connect. The synthetic candidate cannot
       // be treated as trusted source and must not run its execution sentinel.
@@ -281,7 +304,7 @@ const wait=async fn=>{const end=Date.now()+12000;while(Date.now()<end){const x=a
   assert.equal(keyAfter.fingerprint,keyBefore.fingerprint);
   assert(!fs.existsSync(path.join(dir,"home",".uwa","remote-upgrade.json")));
   assert(!fs.existsSync(path.join(dir,"home",".uwa","remote-runtime.previous")));
-  console.log("PASS",version,variant,"actual signed read-only upgrade inspection, wrong key/node + unknown bytes fail before payload, no current fallback, active runtime/key/PID preserved"+(version==="2.0.18"?"":", actual active/unknown blockers and preauthenticated application seal")+(["2.0.20","2.0.21","2.0.22","2.0.23","2.0.24"].includes(version)?", inactive candidate and tamper status":""));
+  console.log("PASS",version,variant,"actual signed read-only upgrade inspection, wrong key/node + unknown bytes fail before payload, no current fallback, active runtime/key/PID preserved"+(version==="2.0.18"?"":", actual active/unknown blockers and preauthenticated application seal")+(["2.0.20","2.0.21","2.0.22","2.0.23","2.0.24","2.0.26","2.0.27"].includes(version)?", inactive candidate and tamper status":""));
 })().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>{channel.closeAll();oldChannel.closeAll();});
 NODE
 if [[ -n "$variant" && "${UWA_P24_GUI:-1}" == 1 ]]; then
@@ -294,8 +317,24 @@ if [[ -n "$variant" && "${UWA_P24_GUI:-1}" == 1 ]]; then
     timeout --signal=TERM --kill-after=5s 100s xvfb-run -a node_modules/.bin/electron --no-sandbox checks/p24-matching-desktop.cjs
   echo "PASS actual Electron exact authenticated Preview24 matching platform links only $variant (process exited zero)"
 fi
+if [[ "${UWA_NEW_MATCHING_GUI:-0}" == 1 && ( "$old_revision" == 45a0b9690408db37e8cb6c2834693e538dd48037 || "$old_revision" == e32e9744c7e0413f3bd0eb5b3e43c1f3ddb8a635 ) ]]; then
+  profile="$temp/new-matching-gui-profile"
+  mkdir -m 700 "$profile"
+  export UWA_NEW_MATCHING_ROOT="$repo" UWA_NEW_MATCHING_VERSION="$version" UWA_NEW_MATCHING_PROFILE="$profile"
+  if [[ "${UWA_HEADLESS:-0}" == 1 ]]; then
+    timeout --signal=TERM --kill-after=5s 100s node_modules/.bin/electron --no-sandbox --disable-gpu --headless --ozone-platform=headless --ozone-override-screen-size=1360,880 checks/preview26-28-matching-desktop.cjs
+  else
+    timeout --signal=TERM --kill-after=5s 100s xvfb-run -a node_modules/.bin/electron --no-sandbox checks/preview26-28-matching-desktop.cjs
+  fi
+  echo "PASS actual matching published runtime GUI process exited zero $version"
+fi
 echo "END actual historical SSH fixture assertions $version $variant; owner cleanup follows"
 )
+if [[ "${UWA_UPGRADE_NEW_ONLY:-0}" == 1 ]]; then
+  run_case 915232bd8b9db4626275c46454b3e68dc3b83788 2.0.26
+  run_case 45a0b9690408db37e8cb6c2834693e538dd48037 2.0.26
+  run_case e32e9744c7e0413f3bd0eb5b3e43c1f3ddb8a635 2.0.27
+else
 run_case b8b9f27ce16cf236fa45714e2c53822da18e785d 2.0.18
 run_case f63730d58b477d97e971bc958d40fba061210755 2.0.19
 run_case f1cd9cf34c26e5388ae241cf0ac2bbdd2ab1aa02 2.0.20
@@ -305,3 +344,4 @@ run_case 0548c67d69b4138b20a7b9ae8c3188d16c09b24a 2.0.23 canonical-mac-linux
 run_case 0548c67d69b4138b20a7b9ae8c3188d16c09b24a 2.0.23 windows-crlf
 run_case 7643d5c6b1e2470007bf7be2e7e2ee8d2c5ee21d 2.0.24
 run_case 6d23372d5b1c27fd05a8512eae04d75e61369367 baseline-6d23372
+fi

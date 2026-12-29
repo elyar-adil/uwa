@@ -388,15 +388,25 @@ async function probeUpgradeRuntime(pin,workspace=null){
   if(!pin||typeof pin.nodeId!=="string"||!upgradeHex(pin.fingerprint))
     throw known("Verified Server pin required for upgrade inspection");
   const remote=require("./remote-daemon.cjs");
-  const observation=await remote.inspectInstalledRuntime(pin.target,pin.port||null,pin.nodeId);
-  const descriptor=observation.state==="observed"?remote.knownUpgradeRuntime(observation.runtime):null;
   const unsupported={nodeId:pin.nodeId,upgradeSupported:false,quiescenceVerified:false};
+  let observation;
+  try{observation=await remote.inspectInstalledRuntime(pin.target,pin.port||null,pin.nodeId);}
+  catch(error){
+    // The low-level bounded exact-read operation still rejects unfamiliar
+    // large bytes. Present that specific rejection as an unverified status;
+    // do not proceed to a signed channel, or swallow node/file safety errors.
+    if(error.known===true&&["Installed runtime does not match exact current sizes","Installed runtime does not match exact current manifest"].includes(error.message))
+      return {...unsupported,state:"unverified",authenticated:false,reason:"unknown-large-runtime"};
+    throw error;
+  }
+  const descriptor=observation.state==="observed"?remote.knownUpgradeRuntime(observation.runtime):null;
   if(!descriptor)return {...unsupported,state:"unverified",authenticated:false,
     reason:observation.state==="observed"?"unknown-runtime":observation.state};
   // Never open a general application channel using the observed digest.
   const key=JSON.stringify(["upgrade-inspection",pin.target,pin.port||"",pin.nodeId,pin.fingerprint,descriptor.runtime,randomUUID()]);
   const ch=open(pin,key,descriptor,false,identity.MAX_FRAMES,true);
-  const base={...unsupported,state:"verified-older",authenticated:true,version:descriptor.version,runtime:descriptor.runtime};
+  const base={...unsupported,state:"verified-older",authenticated:true,version:descriptor.version,runtime:descriptor.runtime,
+    ...(descriptor.matchingVersions?{matchingVersions:[...descriptor.matchingVersions]}:{})};
   const exact=value=>value?.nodeId===pin.nodeId&&value.runtime===descriptor.runtime;
   try{
     const live=await ch.request("server.status",{});

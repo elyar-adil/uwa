@@ -128,6 +128,28 @@ test("upgrade inspection catalogue reconstructs only exact independently known p
   assert.equal(preview25.version,"2.0.24");assert.equal(runtimeFingerprint(preview25.manifest),preview25.runtime);
   assert.deepEqual(preview25.capabilities,knownUpgradeRuntime("ebfeebec23e3558cf3279ea9f1dd9865469a5de0fe1aef31c6ea633942304c82").capabilities);
   assert(!preview25.capabilities.includes("primary.queueEdit")&&!preview25.capabilities.includes("primary.queueDelete"));
+  const actualPackages=require("./preview26-28-runtime-proof.json");
+  assert.equal(actualPackages.length,3);
+  for(const r of actualPackages){
+    assert.equal(r.assets.length,3);assert.equal(new Set(r.assets.map(a=>a.platform)).size,3);
+    assert(r.assets.every(a=>a.sidecarFiles===16&&a.exactGitBytes&&/^[a-f0-9]{64}$/.test(a.sha256)&&a.size>0));
+    const descriptor=knownUpgradeRuntime(r.runtime);
+    assert.equal(runtimeFingerprint(r.manifest),r.runtime);
+    assert.deepEqual(descriptor.manifest,r.manifest);assert.deepEqual(descriptor.capabilities,r.capabilities);
+    assert(!descriptor.capabilities.includes("maintenance.providerGroupRecheck"));
+    assert(!descriptor.capabilities.includes("maintenance.transferBegin"));
+  }
+  const [p26,p27,p28]=actualPackages;
+  assert.equal(p26.runtime,p27.runtime);assert.deepEqual(p26.manifest,p27.manifest);
+  const shared=knownUpgradeRuntime(p26.runtime),latest=knownUpgradeRuntime(p28.runtime);
+  assert.equal(shared.version,"2.0.26");assert.equal(shared.sourceRevision,p27.sourceRevision);
+  assert.deepEqual(shared.matchingVersions,["2.0.25","2.0.26"]);
+  assert.deepEqual(shared.matchingSourceRevisions,[p26.sourceRevision,p27.sourceRevision]);
+  assert.equal(shared.capabilities.length,29);assert(!shared.capabilities.includes("primary.queueConflictClose"));
+  assert.equal(latest.version,"2.0.27");assert.equal(latest.sourceRevision,p28.sourceRevision);
+  assert.equal(latest.capabilities.length,31);assert(latest.capabilities.includes("primary.queueConflictClose"));
+  assert(!latest.matchingVersions);
+  assert.deepEqual(latest.byteSizes,p28.byteSizes);assert.equal(Object.values(latest.byteSizes).reduce((a,b)=>a+b,0),526966);
   assert.equal(knownUpgradeRuntime("f".repeat(64)),null);
   assert.equal(knownUpgradeRuntime(runtimeFingerprint()),null,"new current runtime is not an older release");
 });

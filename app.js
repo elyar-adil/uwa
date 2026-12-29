@@ -2736,7 +2736,7 @@ function remoteServerSection(p,box,control){
   }
   const matching=matchingOldClient(p,state);
   if(matching){
-    desc.textContent="已验证旧版 Server "+matching.version+" · 暂不支持安全自动升级。"+
+    desc.textContent=(matching.matchingVersions?"已验证旧版 Server 运行时（Preview 26 / 27 字节相同） · 推荐匹配 Preview 27 客户端。":"已验证旧版 Server "+matching.version+" · ")+"暂不支持安全自动升级。"+
       (matching.variant==="windows-crlf"?"仅匹配 Preview 24 原 Windows x64 客户端，其他平台不支持。":
        matching.variant==="canonical-mac-linux"?"仅匹配 Preview 24 原 macOS ARM64 / Linux x64 客户端，Windows Preview 24 不支持。":"")+
       "请保留原运行时、数据和匹配客户端。";

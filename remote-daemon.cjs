@@ -153,7 +153,46 @@ const PRIOR_223_WINDOWS=Object.freeze({
 const PRIOR_224=Object.freeze({version:"2.0.24",sourceRevision:"7643d5c6b1e2470007bf7be2e7e2ee8d2c5ee21d",
   runtime:"ce459cff3ca4e9f67d596a4320a4a8e39a4ee1a4a505ee3d07ae0306e5b78fdc",capabilities:UPGRADE_223_CAPABILITIES,
   manifest:Object.freeze({...PRIOR_223.manifest,"remote-daemon.cjs":"93719980ee3e5671cd7c9b00d38c3ab624c57bea0980bd258a0574293ce59946"})});
-const KNOWN_UPGRADE_RELEASES=Object.freeze([PRIOR_218,PRIOR_219,PRIOR_220,PRIOR_221,PRIOR_222,PRIOR_223,PRIOR_223_WINDOWS,PRIOR_224]);
+// Official Preview26 and Preview27 share all sixteen runtime bytes on
+// every published platform. Runtime identity cannot identify the installed
+// desktop release. Recommend the newest byte-identical client (Preview27),
+// and report both matching versions rather than guess which was installed.
+// Preview28 has a separate exact manifest and 31 historical capabilities.
+// Evidence: nine published packages, SHA256SUMS and tagged Git byte checks
+// in checks/preview26-28-runtime-proof.json; no downloaded runtime executed.
+const UPGRADE_226_CAPABILITIES=Object.freeze(["maintenance.candidateStage", "maintenance.candidateStatus", "maintenance.release", "maintenance.seal", "maintenance.status", "node.info", "peer.delivery", "peer.deliveryReceipt", "peer.desktopActivate", "peer.desktopAuthorize", "peer.desktopGet", "peer.desktopOffer", "peer.desktopOutbox", "peer.desktopRevoke", "peer.desktopRoutes", "primary.desktopCatalog", "primary.desktopTaskCreate", "primary.desktopView", "primary.queueDelete", "primary.queueEdit", "primary.queueEnqueue", "primary.queueMove", "primary.queueMutationReceipt", "primary.queueResume", "primary.queueStop", "primary.queueWithdraw", "primary.taskStateHistory", "server.status", "workspace.inspect"]);
+const PRIOR_226=Object.freeze({version:"2.0.26",sourceRevision:"45a0b9690408db37e8cb6c2834693e538dd48037",
+  matchingVersions:Object.freeze(["2.0.25","2.0.26"]),
+  matchingSourceRevisions:Object.freeze(["915232bd8b9db4626275c46454b3e68dc3b83788","45a0b9690408db37e8cb6c2834693e538dd48037"]),
+  runtime:"408511aad8cd1e2317ce06cc3b991019fd94be3f526a479c398c50c68e7d0fc2",capabilities:UPGRADE_226_CAPABILITIES,
+  manifest:Object.freeze({...PRIOR_224.manifest,
+    "backend.cjs":"476bad05df33a81de96056daf72ea01b1588f13968935a244a3b0ed8d7748e8d",
+    "service.cjs":"dcea2b45c83ec9081c10c0cf3dd54bb69626c6562bd4dab23d371d909d9ba321",
+    "server-identity.cjs":"46db92edecfe1c5d4cc1136c4c1e500d834a8d1616563aa5122c0cc00e1c9a93",
+    "remote-channel.cjs":"17dc4af0c2d2ef667bba00b29f63e03879bfc943bc5f501759e5d5cf2a188766",
+    "remote-daemon.cjs":"3a17ee61db46cb35aecc853c3e205e76e45fe04a5a0825aa0c58dba6fc6fd21d"
+  })});
+const UPGRADE_227_CAPABILITIES=Object.freeze(["maintenance.candidateStage", "maintenance.candidateStatus", "maintenance.release", "maintenance.seal", "maintenance.status", "node.info", "peer.delivery", "peer.deliveryReceipt", "peer.desktopActivate", "peer.desktopAuthorize", "peer.desktopGet", "peer.desktopOffer", "peer.desktopOutbox", "peer.desktopRevoke", "peer.desktopRoutes", "primary.desktopCatalog", "primary.desktopTaskCreate", "primary.desktopView", "primary.queueConflictClose", "primary.queueConflictReceipt", "primary.queueDelete", "primary.queueEdit", "primary.queueEnqueue", "primary.queueMove", "primary.queueMutationReceipt", "primary.queueResume", "primary.queueStop", "primary.queueWithdraw", "primary.taskStateHistory", "server.status", "workspace.inspect"]);
+const PRIOR_227=Object.freeze({version:"2.0.27",sourceRevision:"e32e9744c7e0413f3bd0eb5b3e43c1f3ddb8a635",
+  runtime:"af6e2396e4d12c164b88fd8483c72fc6baa751dc0b35623b12430a34a4cc5c8c",capabilities:UPGRADE_227_CAPABILITIES,
+  byteSizes:Object.freeze({"backend.cjs":44730,"bots.cjs":18736,"cli.cjs":36973,"daemon.cjs":13991,"daemon-client.cjs":11756,"delegations.cjs":6886,"local.cjs":28763,"service.cjs":157201,"memory.cjs":10265,"peers.cjs":36198,"server-identity.cjs":12455,"remote-channel.cjs":33293,"worker.py":27586,"remote-daemon.cjs":45344,"remote-bootstrap.py":33295,"nodes.cjs":9494}),
+  manifest:Object.freeze({...PRIOR_226.manifest,
+    "backend.cjs":"24da67e5b8f24862b8d5f811deeea1339033aaec2353bd978b753e0e36100755",
+    "bots.cjs":"fbf0f37d16f6b423d25164665f83c59a53b5d5e3952f2d9cac0aafeffe08a02b",
+    "cli.cjs":"cf48c9eb69f9c0d0bf56baa6b5aca5d4d1e8769bc5c4420dbf1deda08adb6f9a",
+    "daemon.cjs":"31750394b48d6ac830c13f68f08705259226aeba7c1e0e4bc02d3c85acc22167",
+    "daemon-client.cjs":"887e23c5da66185b6cee0802e6f1c353972d7b8fb788647b28a8fc2c82e53931",
+    "delegations.cjs":"daa2d80a082c1ec7c55927c54209585ae03edeecee00a2207d4e968f3b04913f",
+    "local.cjs":"7ffe02182527e040447b0227ca8dbd0d871c3fcfb481b05c530e40b7603a6514",
+    "service.cjs":"61dab2b94c65537e18b2536277afec849ed282b1fa76cf9c25e242e49589f046",
+    "peers.cjs":"6209fefb59669ab8116621c244cd41c9731a73ec5888ca00d87bafc8be5c1e0c",
+    "server-identity.cjs":"79cbf2c2f5b7915081de88c4a1328da7d4c475d25557f3d206297e1ae6146b01",
+    "remote-channel.cjs":"c10a87cc7a1820318d5e4b6b470bdd5e4568009b571f4a27484c3fc4c0676dc1",
+    "worker.py":"f07d0b8ddd6eefcd793a755e6d834801552f8e007f250ed62784fd8f94141da1",
+    "remote-daemon.cjs":"a43c9b226487f76c1056f0d961a1e406063064f0b54d3b6421743c1168e4b379",
+    "remote-bootstrap.py":"b1d15b7150a48904830b70f0266b172b427483c67ea658338160bc3a88998177"
+  })});
+const KNOWN_UPGRADE_RELEASES=Object.freeze([PRIOR_218,PRIOR_219,PRIOR_220,PRIOR_221,PRIOR_222,PRIOR_223,PRIOR_223_WINDOWS,PRIOR_224,PRIOR_226,PRIOR_227]);
 const knownUpgradeRuntime=runtime=>KNOWN_UPGRADE_RELEASES.find(r=>r.runtime===runtime)||null;
 
 function bundle() {
@@ -572,16 +611,33 @@ async function inspectInstalledRuntime(target,port,nodeId){
   let value;
   try{value=await exchange(target,port,{method:"inspect-installed",...request});}
   catch(error){
-    // Preserve the old bounded unknown-runtime discovery. A larger exact
-    // local runtime can use a read-only size/digest-checked observation, not
-    // a larger generic scan, signed frame, or candidate admission.
+    // Preserve the 400 KiB generic scan. Only independently fixed local
+    // manifests may use the existing bounded exact-read path. Preview28 is
+    // larger (526966 bytes), so the exact published size vector and manifest
+    // are necessary; never use remote-supplied sizes or widen generic scans.
     if(error.known!==true||error.message!=="Installed runtime exceeds bounded discovery size")throw error;
-    const expectedSizes=Object.fromEntries(names.map(n=>[n,Buffer.byteLength(files[n])]));
-    const total=Object.values(expectedSizes).reduce((sum,n)=>sum+n,0);
-    if(total<=400*1024||total>1024*1024)throw error;
-    value=await exchange(target,port,{method:"inspect-current",...request,expectedSizes});
-    if(value?.state!=="observed"||value.runtime!==runtimeFingerprint(manifest))
-      throw Error("Installed runtime does not match exact current manifest");
+    const exactCandidates=[{manifest,runtime:runtimeFingerprint(manifest),
+      byteSizes:Object.fromEntries(names.map(n=>[n,Buffer.byteLength(files[n])]))},
+      ...KNOWN_UPGRADE_RELEASES.filter(r=>r.byteSizes)];
+    let mismatch;
+    for(const candidate of exactCandidates){
+      const expectedSizes=candidate.byteSizes,total=Object.values(expectedSizes).reduce((sum,n)=>sum+n,0);
+      if(total<=400*1024||total>1024*1024)continue;
+      try{
+        value=await exchange(target,port,{method:"inspect-current",manifest:candidate.manifest,expectedNode:nodeId,expectedSizes});
+      }catch(e){
+        if(e.known===true&&["Installed runtime does not match exact current sizes","Installed runtime does not match exact current manifest"].includes(e.message)){
+          mismatch ||= e;continue;
+        }
+        throw e;
+      }
+      if(value?.state==="observed"&&value.runtime!==candidate.runtime)
+        throw Error("Installed runtime does not match the exact local manifest");
+      break;
+    }
+    // No larger unfamiliar digest is learned. A bounded exact match was not
+    // possible, so ordinary application and upgrade authentication stay closed.
+    if(!value)throw mismatch||error;
   }
   if(value?.nodeId!==nodeId||!["observed","missing","unknown-inventory","interrupted"].includes(value.state)||
      (value.state==="observed"?!candidateHex(value.runtime):Object.hasOwn(value,"runtime")))

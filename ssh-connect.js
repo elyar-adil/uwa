@@ -10,7 +10,9 @@ const releases=Object.freeze({
   "2.0.20":Object.freeze(["d796416730e22bb434c120e93f3ffa8bdcff3a2cb75c1f9bbcba469a4a0aefd8","v2.0.20-preview.21"]),
   "2.0.21":Object.freeze(["71d2e5dce44d7736054bece4fad85bd33890f5c1f1dc4a38589b846d8153f0c8","v2.0.21-preview.22"]),
   "2.0.22":Object.freeze(["f7c2a46cee0650611d6114f6ca8f2e1857eb89dc6f748d5d442ad57e0d731150","v2.0.22-preview.23"]),
-  "2.0.24":Object.freeze(["ce459cff3ca4e9f67d596a4320a4a8e39a4ee1a4a505ee3d07ae0306e5b78fdc","v2.0.24-preview.25"])
+  "2.0.24":Object.freeze(["ce459cff3ca4e9f67d596a4320a4a8e39a4ee1a4a505ee3d07ae0306e5b78fdc","v2.0.24-preview.25"]),
+  "2.0.26":Object.freeze(["408511aad8cd1e2317ce06cc3b991019fd94be3f526a479c398c50c68e7d0fc2","v2.0.26-preview.27"]),
+  "2.0.27":Object.freeze(["af6e2396e4d12c164b88fd8483c72fc6baa751dc0b35623b12430a34a4cc5c8c","v2.0.27-preview.28"])
 });
 // Preview24's exact published Windows bytes differ from its Mac/Linux
 // package bytes. Only the locally fixed matching platform assets are offered.
@@ -32,6 +34,9 @@ export function matchingOldClient(p,status){
      !exact(pin,proof.pin,["nodeId","fingerprint","created"])||
      proof.target!==p.target||proof.port!==String(p.port||"")||proof.root!==p.root||p.root!==b.root||
      !exact(b,proof.binding,["nodeId","root","repoRoot","base","branch"]))return null;
+  const shared=o.version==="2.0.26";
+  if(shared?(!Array.isArray(o.matchingVersions)||o.matchingVersions.length!==2||
+      o.matchingVersions[0]!=="2.0.25"||o.matchingVersions[1]!=="2.0.26"):Object.hasOwn(o,"matchingVersions"))return null;
   if(o.version==="2.0.23"){
     if(!Object.hasOwn(p24Variants,o.runtime))return null;
     const v=p24Variants[o.runtime],assets=v.platforms.map(platform=>({platform,url:OFFICIAL+"/download/"+p24Tag+"/"+p24Assets[platform]}));
@@ -40,7 +45,7 @@ export function matchingOldClient(p,status){
   if(!Object.hasOwn(releases,o.version))return null;
   const [runtime,tag]=releases[o.version];
   const url=OFFICIAL+"/tag/"+tag;
-  return o.runtime===runtime&&officialLink(url,tag)?{version:o.version,tag,url}:null;
+  return o.runtime===runtime&&officialLink(url,tag)?{version:o.version,tag,url,...(shared?{matchingVersions:["2.0.25","2.0.26"]}:{})}:null;
 }
 // Re-read the identical state object/scope at click, never use an older link.
 export function openMatchingOldClient(p,status,currentProject,currentStatus,open,platform){
@@ -78,7 +83,7 @@ export async function inspectServerOnConnect(observed,{request,stage,wait,assert
       const bound={...status,upgradeObservation:inspection};
       const matching=matchingOldClient(snapshot,bound);
       const explanation=matching?
-        "已验证旧版 Uwa Server "+inspection.version+"。"+
+        (matching.matchingVersions?"已验证旧版 Uwa Server 运行时（Preview 26 / 27 字节相同，无法区分原客户端）；推荐匹配 Preview 27。":"已验证旧版 Uwa Server "+inspection.version+"。")+
         (matching.variant==="windows-crlf"?"此 Preview 24 运行时仅匹配原 Windows x64 安装包，其他平台不支持；":matching.variant==="canonical-mac-linux"?"此 Preview 24 运行时仅匹配原 macOS ARM64 或 Linux x64 安装包，Windows Preview 24 不支持；":"")+
         (inspection.reason==="active-or-unconfirmed-work"?"存在运行中、待处理或未确认的任务；":
           inspection.reason==="inactive-stage-awaiting-process-barrier"?"已有未启用的候选版本；":
