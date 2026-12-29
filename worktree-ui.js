@@ -112,11 +112,35 @@ function renderPatch(parent,diff) {
   }
 }
 
+const usageKey=row=>JSON.stringify([row.id,row.branch,row.root,row.head,row.base]);
+function usageBytes(raw){
+  const value=BigInt(raw),units=["B","KiB","MiB","GiB","TiB","PiB","EiB"];
+  let scale=1n,index=0;
+  while(index<units.length-1&&value>=1024n*scale){scale*=1024n;index++;}
+  if(index===0)return value+" B";
+  const hundredths=(value*100n+scale/2n)/scale;
+  return (hundredths/100n)+"."+String(hundredths%100n).padStart(2,"0")+" "+units[index];
+}
+const usageReasons={entries:"项目数上限",time:"时间上限",depth:"目录深度上限",read:"部分路径未能读取",changed:"扫描期间路径变化"};
+function validUsage(row,u){
+  if(!u||["id","branch","root","head","base"].some(k=>u[k]!==row[k]))return false;
+  const decimal=x=>typeof x==="string"&&/^(0|[1-9][0-9]{0,31})$/.test(x),count=x=>Number.isSafeInteger(x)&&x>=0;
+  return decimal(u.logicalBytes)&&(u.allocatedBytes===null||decimal(u.allocatedBytes))&&
+    ["entries","files","dirs","hardlinkAliases","links","special","mounts","errors","sampledAt"].every(k=>count(u[k]))&&
+    u.limits?.entries===50000&&u.limits?.ms===5000&&u.limits?.depth===64&&u.entries<=u.limits.entries&&
+    typeof u.complete==="boolean"&&Array.isArray(u.reasons)&&u.reasons.length<=6&&u.reasons.every(x=>Object.hasOwn(usageReasons,x))&&
+    u.complete===(u.reasons.length===0);
+}
+function usageSummary(u){
+  const logical="逻辑 "+usageBytes(u.logicalBytes),allocated=u.allocatedBytes===null?"文件块未知":"文件块估计 "+usageBytes(u.allocatedBytes);
+  return (u.complete?"本次快照":"部分结果 · "+[...new Set(u.reasons.map(r=>usageReasons[r]))].join("、"))+" · "+logical+" · "+allocated+" · "+u.files+" 个文件 · 不含共享 Git，非可释放空间";
+}
 export function openWorktrees({project,groups,api,busy,connect,showTask,notice}) {
   const workspace=project();
   if (!workspace) return notice("请先打开项目");
   if (document.querySelector("dialog.worktree-ui[open]")) return;
   let page=0,seq=0,preview=false,detail=null,listing=null,registry;
+  const usageResults=new Map();let usageRunning=null;
   const previous=document.activeElement;
   const dialog=el(document.body,"dialog","worktree-ui");
   dialog.setAttribute("aria-labelledby","worktree-title");
@@ -206,6 +230,7 @@ export function openWorktrees({project,groups,api,busy,connect,showTask,notice})
   async function load(requested) {
     const token=++seq;
     if (!active(token)) return;
+    usageResults.clear();
     const oldScroll=requested===page?list.scrollTop:0;
     if (requested!==page) query.value="";
     page=requested;
@@ -284,6 +309,18 @@ export function openWorktrees({project,groups,api,busy,connect,showTask,notice})
       const path=el(card,"div","wt-path");
       path.append(icon(workspace.target?Server:HardDrive));
       short(path,"",row.root);
+      if(ready&&row.base&&!preview){
+        const key=usageKey(row),line=el(card,"div","wt-usage-line");
+        const running=usageRunning?.key===key&&usageRunning.token===seq;
+        const result=usageResults.get(key),measure=action(line,HardDrive,running?"读取中…":result?"重新计算":"计算占用",()=>void measureUsage(row),"wt-usage");
+        measure.disabled=!!usageRunning;measure.setAttribute("aria-label","计算工作树占用");
+        measure.title="仅按需读取普通文件元数据，最多 50000 项、扫描预算 5 秒，不会清理";
+        const label=el(line,"span","wt-usage-value",running?"正在读取文件元数据…":result?result.error||usageSummary(result):"");
+        label.setAttribute("role","status");
+        if(result&&!result.error)label.title="快照时间 "+new Date(result.sampledAt).toLocaleString()+"；逻辑字节 "+result.logicalBytes+
+          "；文件块字节 "+(result.allocatedBytes??"未知")+"；跳过链接 "+result.links+"、跨设备 "+result.mounts+"、非普通文件 "+result.special+
+          "，合并硬链接 "+result.hardlinkAliases+"；排除共享 Git 和目录本身。不是可释放空间。";
+      }
       if (preview || !ready) {
         const text=preview?"保留 · "+retention(row,task,running):
           row.reason+(row.current && row.current!==row.branch?" · 当前分支 "+row.current:"");
@@ -308,6 +345,32 @@ export function openWorktrees({project,groups,api,busy,connect,showTask,notice})
     list.scrollTop=scroll;
     const card=[...list.children].find(node=>node.dataset.branch===row.branch);
     (card?.querySelector(".wt-diff")||refresh).focus({preventScroll:true});
+  }
+  async function measureUsage(row){
+    if(usageRunning||!active(seq)||detail||preview||row.state!=="ready"||!row.base)return;
+    const token=seq,key=usageKey(row),pending={key,token};
+    const known=registry.known.find(k=>k.id===row.id&&k.branch===row.branch);
+    usageRunning=pending;usageResults.delete(key);
+    const paint=focus=>{
+      if(!dialog.open||detail||!listing)return;
+      const scroll=list.scrollTop;
+      renderList();list.scrollTop=scroll;
+      if(focus){
+        const card=[...list.children].find(n=>n.dataset.branch===row.branch);
+        card?.querySelector(".wt-usage:not(:disabled)")?.focus({preventScroll:true});
+      }
+    };
+    paint(false);
+    try{
+      const report=await api(workspace,"worktreeUsage",{id:row.id,prefix:row.prefix,head:row.head,known});
+      if(!active(token))return;
+      if(!validUsage(row,report))throw Error("工作树占用身份或数据不一致，请刷新");
+      usageResults.set(key,report);
+    }catch(error){if(active(token))usageResults.set(key,{error:"读取未确认 · "+explain(error)});}
+    finally{
+      if(usageRunning===pending)usageRunning=null;
+      if(dialog.open&&project()===workspace)paint(token===seq);
+    }
   }
   async function inspect(row,mode,button) {
     const token=++seq;

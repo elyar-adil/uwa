@@ -66,6 +66,7 @@ function terminal(config, marker, expected) {
   ]) await assert.rejects(call(wrong,op,extra),/node identity mismatch/);
   assert.equal(read("README"),"first\n");
   assert(!fs.existsSync(path.join(repo,"wrong")));
+  await require("./worktree-usage-ssh.cjs")({temp,node1,node2,aliases:[route1.target,route2.target]});
   const alias=await call({...q,target:"uwa-ci-alias"},"info");
   assert.deepEqual(alias.binding,info.binding);
   const nested=path.join(repo,"nested");

@@ -21,7 +21,7 @@ if (process.versions.electron) {
       if (/^(GIT_|UWA_|ELECTRON_RUN_AS_NODE)/.test(name) && name!=="UWA_TREE_SCREENSHOTS") delete env[name];
     Object.assign(env,{UWA_TREE_FIXTURE:root,UWA_STATE_DIR:path.join(root,"state"),
       GIT_CONFIG_NOSYSTEM:"1",GIT_CONFIG_GLOBAL:path.join(root,".gitconfig")});
-    const proc=spawnSync(require("electron"),[__filename,"--user-data-dir="+ui],
+    const proc=spawnSync(require("electron"),[...(process.argv.includes("--headless")?["--no-sandbox","--disable-gpu","--headless","--ozone-platform=headless","--ozone-override-screen-size=1360,880"]:[]),__filename,"--user-data-dir="+ui],
       {env,encoding:"utf8",windowsHide:true,timeout:160000});
     if (proc.error) {console.error(proc.stderr,proc.stdout);throw proc.error;}
     assert.equal(proc.status,0,proc.stderr+proc.stdout);
@@ -56,10 +56,12 @@ function desktop() {
   git("add",".");git("commit","-qm","start");
   const backend=require("../backend.cjs");
   const request=backend.request;
+  let usageReads=0,lastUsage=null,holdUsage=false,releaseUsage=null;
   backend.request=async q=>{
     if (q.op==="info" && !path.resolve(q.root).startsWith(root+path.sep)) throw Error("Unexpected workspace");
     const result=await request(q);
     if (q.op==="info") result.agents=["codex"];
+    if(q.op==="worktreeUsage"){usageReads++;lastUsage=result;if(holdUsage){holdUsage=false;await new Promise(resolve=>releaseUsage=resolve);}}
     return result;
   };
   const {service}=require("../service.cjs");
@@ -168,6 +170,23 @@ function desktop() {
         assert.match(await contents(".wt-list"),/目录缺失/);
         assert.equal(await evaluate(()=>document.querySelectorAll(".wt-open").length),3);
         await shot("trees-dark");
+        assert.equal(usageReads,0,"opening the manager must not calculate usage");
+        await click(".wt-usage:not(:disabled)");
+        await wait(()=>document.querySelector(".wt-usage-value")?.innerText.includes("本次快照"));
+        assert.equal(usageReads,1);
+        const bytes=["README.md","draft.txt","state.ignored",".gitignore"].reduce((n,file)=>n+fs.statSync(path.join(work.root,file)).size,0);
+        assert.equal(lastUsage.logicalBytes,String(bytes));assert.equal(lastUsage.files,4);
+        assert.match(await contents(".wt-usage-value"),new RegExp("逻辑 "+bytes+" B"));assert.match(await contents(".wt-usage-value"),/文件块/);
+        await shot("usage-dark");
+        // A real completed backend read is held only at the IPC response:
+        // filtering and refresh remain usable, and stale receipt is discarded.
+        holdUsage=true;await click(".wt-usage:not(:disabled)");
+        const usageEnd=Date.now()+15000;
+        while(!releaseUsage){if(Date.now()>usageEnd)throw Error("real usage receipt not held");await pause(50);}
+        await value("NoMatch");assert.match(await contents(".wt-empty"),/没有匹配/);
+        await value("");await click(".wt-refresh");await show('dialog.worktree-ui .wt-list[aria-busy="false"]');
+        releaseUsage();releaseUsage=null;await show(".wt-usage:not(:disabled)");
+        assert.equal(await contents(".wt-usage-value"),"");assert.equal(usageReads,2,"filter and refresh must not auto-scan");
         await value("NoMatch");
         assert.match(await contents(".wt-empty"),/没有匹配/);
         await value("Theo");
@@ -180,6 +199,7 @@ function desktop() {
         assert.match(preview,/1 项已忽略/);
         assert.match(preview,/1 项未跟踪/);
         assert.match(await contents(".wt-summary"),/不会删除/);
+        assert.equal(await evaluate(()=>document.querySelectorAll(".wt-usage").length),0);
         await shot("retention-dark");
         await click(".wt-diff");
         await show(".wt-patch");
@@ -214,7 +234,7 @@ function desktop() {
         assert.equal(git("status","--short"),"");
         assert.equal(fs.readFileSync(path.join(work.root,"draft.txt"),"utf8"),"do not display");
         assert.equal(errors.length,0,errors.join("\n"));
-        console.log("PASS worktrees desktop IPC, both themes, task discovery, preview, diff, stale branch, open and read-only checks");
+        console.log("PASS worktrees desktop IPC, exact usage, no passive scan, stale IPC discarded, both themes, task discovery, preview, diff, stale branch, open and read-only checks");
         clearTimeout(timeout);
         app.exit(0);
       } catch (error) {

@@ -186,3 +186,36 @@ test("page bounds, invalid markers and unrelated non-Uwa worktrees",async t=>{
   await assert.rejects(call("worktreeInspect",{mode:"open"}));
   assert.equal((await call("worktrees")).items[0].state,"blocked");
 });
+
+test("explicit checkout usage counts unique regular file bytes, ignored content and sparse allocation, never follows links",async t=>{
+  const {repo,git,call,work}=fixture(t),created=await work();
+  const file=path.join(created.root,"large.dat");
+  fs.writeFileSync(file,Buffer.alloc(4096));fs.truncateSync(file,1234567);
+  fs.writeFileSync(path.join(created.root,"build.ignored"),Buffer.alloc(1234));
+  fs.mkdirSync(path.join(created.root,"nested"));fs.writeFileSync(path.join(created.root,"nested","child"),"abc");
+  let linked=false,symlinked=false;
+  try{fs.linkSync(file,path.join(created.root,"alias.dat"));linked=true;}catch(e){if(!["EPERM","ENOTSUP","EXDEV","EACCES"].includes(e.code))throw e;}
+  try{fs.symlinkSync(repo,path.join(created.root,"outside"),"dir");symlinked=true;}catch(e){if(!["EPERM","ENOTSUP","EACCES"].includes(e.code))throw e;}
+  const tracked=["README.md",".gitignore","large.dat","build.ignored","nested/child"];
+  const stats=tracked.map(name=>fs.statSync(path.join(created.root,name),{bigint:true}));
+  const logical=stats.reduce((n,st)=>n+st.size,0n);
+  const blocks=stats.reduce((n,st)=>n+(st.blocks||0n)*512n,0n);
+  const read=()=>call("worktreeUsage",{head:created.base});
+  const before=git("status","--porcelain"),treeBefore=git("worktree","list","--porcelain");
+  const usage=await read();assert.equal(usage.complete,true,JSON.stringify(usage));
+  assert.equal(usage.logicalBytes,String(logical));assert.equal(usage.files,tracked.length);
+  assert.equal(usage.hardlinkAliases,linked?1:0);assert.equal(usage.links,symlinked?1:0);
+  assert.equal(usage.allocatedBytes,process.platform==="win32"?null:String(blocks));
+  assert.equal(usage.root,created.root);assert.equal(usage.head,created.base);assert.equal(usage.base,created.base);
+  assert.equal(git("status","--porcelain"),before);assert.equal(git("worktree","list","--porcelain"),treeBefore);
+  assert.equal(fs.statSync(file).size,1234567);
+  await assert.rejects(call("worktreeUsage",{head:"f".repeat(40)}));
+  assert.equal((await call("worktrees")).items[0].head,created.base);
+  assert.equal(Object.hasOwn((await call("worktrees")).items[0],"logicalBytes"),false,"catalogue must not auto-scan");
+  const {scanCheckoutUsage}=require("../local.cjs");
+  const bounded=await scanCheckoutUsage(created.root,{maxEntries:2,maxMs:5000,maxDepth:64});
+  assert.equal(bounded.complete,false);assert(bounded.reasons.includes("entries"));assert.equal(bounded.entries,2);
+  const timeLimited=await scanCheckoutUsage(created.root,{maxMs:0});assert.equal(timeLimited.complete,false);assert(timeLimited.reasons.includes("time"));
+  const depthLimited=await scanCheckoutUsage(created.root,{maxDepth:0});assert.equal(depthLimited.complete,false);assert(depthLimited.reasons.includes("depth"));
+  if(symlinked)await assert.rejects(scanCheckoutUsage(path.join(created.root,"outside")));
+});

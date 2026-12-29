@@ -269,6 +269,23 @@ process.stdin.setEncoding("utf8").on("data",s=>prompt+=s).on("end",()=>{
 NODE
 chmod 700 "$temp/bin/opencode"
 export UWA_SSH_CONFIG="$temp/desktop-config" UWA_STATE_DIR="$temp/desktop-state"
+if [[ "${UWA_WORKTREE_USAGE_ONLY:-0}" == 1 ]]; then
+  node cli.cjs service start --ssh desktop-a >/dev/null
+  node cli.cjs service start --ssh desktop-b >/dev/null
+  node cli.cjs bot create --name Usage-A --engine opencode --ssh desktop-a >/dev/null
+  node cli.cjs bot create --name Usage-B --engine opencode --ssh desktop-b >/dev/null
+  node - "$temp" <<'NODE'
+const backend=require("./backend.cjs"),path=require("node:path");
+const [temp]=process.argv.slice(2);
+(async()=>{
+  const aliases=["desktop-a","desktop-b"];
+  const [a,b]=await Promise.all(aliases.map((target,i)=>backend.request({op:"info",target,root:path.join(temp,i===0?"a":"b","repo")})));
+  if(!a.binding||!b.binding||a.binding.nodeId===b.binding.nodeId)throw Error("Distinct real nodes required");
+  await require("./checks/worktree-usage-ssh.cjs")({temp,node1:a.binding.nodeId,node2:b.binding.nodeId,aliases});
+})().catch(e=>{console.error(e);process.exitCode=1;});
+NODE
+  exit 0
+fi
 node checks/scoped-peer-ssh.cjs "$temp"
 
 if [[ "${UWA_SCOPED_PEER_GUI:-0}" == 1 || "${UWA_REMOTE_OVERVIEW_GUI:-0}" == 1 ]]; then

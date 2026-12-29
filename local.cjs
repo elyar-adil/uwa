@@ -475,6 +475,71 @@ async function treeRow(ctx,tree,known) {
   }
 }
 
+// On-demand, metadata-only snapshot of one verified managed checkout. Count
+// regular unique file inodes, not directory entries or the shared Git store.
+// Bounds apply between I/O operations; no file bodies are opened.
+const usageIdentity=(a,b)=>a.dev===b.dev&&a.ino===b.ino&&a.isDirectory()&&b.isDirectory();
+async function scanCheckoutUsage(root,{maxEntries=50000,maxMs=5000,maxDepth=64}={}){
+  const rootInfo=await fs.lstat(root,{bigint:true});
+  if(!rootInfo.isDirectory()||await fs.realpath(root)!==root)throw treeError();
+  const started=performance.now(),reasons=new Set(),inodes=new Set();
+  let entries=0,files=0,dirs=0,hardlinkAliases=0,links=0,special=0,mounts=0,errors=0,logical=0n,allocated=0n;
+  let blocksAvailable=process.platform!=="win32",stopped=false;
+  // Linux: use an opened no-follow directory descriptor for descendant
+  // metadata lookup. On other desktop OSes recheck path/inode around reads;
+  // results are best-effort, never permission or deletion evidence.
+  const anchored=process.platform==="linux"&&!!fs.constants.O_DIRECTORY&&!!O_NOFOLLOW&&await optionalStat("/proc/self/fd");
+  function error(reason){errors++;reasons.add(reason);}
+  function budget(){
+    if(performance.now()-started>=maxMs){reasons.add("time");stopped=true;}
+    return !stopped;
+  }
+  async function walk(input,canonical,expected,depth){
+    if(!budget())return;
+    if(depth>maxDepth){reasons.add("depth");return;}
+    let handle,dir;
+    try{
+      let lookup=input;
+      if(anchored){
+        handle=await fs.open(input,fs.constants.O_RDONLY|fs.constants.O_DIRECTORY|O_NOFOLLOW);
+        if(!usageIdentity(await handle.stat({bigint:true}),expected)){error("changed");return;}
+        lookup="/proc/self/fd/"+handle.fd;
+      }else if(!usageIdentity(await fs.lstat(input,{bigint:true}),expected)||await fs.realpath(input)!==canonical){error("changed");return;}
+      dir=await fs.opendir(lookup);
+      if(!anchored&&(!usageIdentity(await fs.lstat(input,{bigint:true}),expected)||await fs.realpath(input)!==canonical)){error("changed");return;}
+      dirs++;
+      for(;;){
+        if(!budget())break;
+        const entry=await dir.read();if(!entry)break;
+        if(depth===0&&entry.name===".git")continue;
+        if(entries>=maxEntries){reasons.add("entries");stopped=true;break;}
+        entries++;
+        if(!anchored&&(!usageIdentity(await fs.lstat(input,{bigint:true}),expected)||await fs.realpath(input)!==canonical)){error("changed");break;}
+        const child=path.join(lookup,entry.name),childCanonical=path.join(canonical,entry.name);
+        let st;try{st=await fs.lstat(child,{bigint:true});}catch{error("read");continue;}
+        if(st.isSymbolicLink()){links++;continue;}
+        if(st.dev!==rootInfo.dev){mounts++;continue;}
+        if(st.isDirectory()){await walk(child,childCanonical,st,depth+1);continue;}
+        if(!st.isFile()){special++;continue;}
+        if(st.nlink>1n&&st.ino>0n){
+          const id=st.dev+":"+st.ino;
+          if(inodes.has(id)){hardlinkAliases++;continue;}
+          inodes.add(id);
+        }
+        files++;logical+=st.size;
+        if(typeof st.blocks!=="bigint"||st.blocks<0n)blocksAvailable=false;
+        else allocated+=st.blocks*512n;
+      }
+      if(!anchored&&(!usageIdentity(await fs.lstat(input,{bigint:true}),expected)||await fs.realpath(input)!==canonical))error("changed");
+    }catch{error("read");}
+    finally{if(dir)await dir.close().catch(()=>{});if(handle)await handle.close().catch(()=>{});}
+  }
+  await walk(root,root,rootInfo,0);
+  if(!usageIdentity(await fs.lstat(root,{bigint:true}),rootInfo)||await fs.realpath(root)!==root)throw treeError();
+  return {logicalBytes:String(logical),allocatedBytes:blocksAvailable?String(allocated):null,
+    entries,files,dirs,hardlinkAliases,links,special,mounts,errors,complete:reasons.size===0,
+    reasons:[...reasons],sampledAt:Date.now(),limits:{entries:maxEntries,ms:maxMs,depth:maxDepth}};
+}
 async function worktrees(root,q) {
   const ctx=await treeContext(root);
   if (q.op==="worktrees") {
@@ -508,6 +573,15 @@ async function worktrees(root,q) {
   }
   const tree=ctx.trees.get(loc.branch);
   if (!tree) throw treeError();
+  if(q.op==="worktreeUsage"){
+    if(!hashId(q.head)||q.head!==tree.head)throw treeError();
+    const receipt=await verifyTree(ctx,tree,knownWork(q,tree));
+    if(!receipt.base)throw Error("工作树来源未确认，不能读取占用");
+    const usage=await scanCheckoutUsage(tree.dir);
+    const again=await verifyTree(ctx,tree,knownWork(q,tree));
+    if(again.base!==receipt.base)throw treeError();
+    return {id:tree.id,branch:tree.branch,root:tree.root,head:tree.head,base:receipt.base,...usage};
+  }
   const result=await treeRow(ctx,tree,knownWork(q,tree));
   if (result.state!=="ready") throw Error(result.reason);
   const {base}=result;
@@ -554,6 +628,7 @@ async function local(q) {
     case "worktree":
     case "worktrees":
     case "worktreeRecover":
+    case "worktreeUsage":
     case "worktreeInspect":
       return worktrees(root,q);
     case "integrate": {
@@ -646,4 +721,4 @@ async function local(q) {
       throw Error("未知操作");
   }
 }
-module.exports = { local, agents, managedOpenCode, findExecutable };
+module.exports = { local, agents, managedOpenCode, findExecutable, scanCheckoutUsage };
