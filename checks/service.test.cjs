@@ -888,8 +888,11 @@ test(
       assert.equal(r.status, status, r.stderr + r.stdout);
       return JSON.parse(r.stdout);
     };
-    t.after(() => {
+    t.after(async () => {
       try {
+        fs.writeFileSync(path.join(repo,"daemon-release"),"go");
+        const deadline=Date.now()+5000;
+        while(call(["service","status"]).active&&Date.now()<deadline)await new Promise(r=>setTimeout(r,50));
         call(["service", "stop"]);
       } catch {}
       fs.rmSync(temp, { recursive: true, force: true });
@@ -899,7 +902,7 @@ test(
       `#!/usr/bin/env node
 process.stdin.resume();process.stdin.on("end",()=>{
   console.log(JSON.stringify({type:"text",sessionID:"daemon-session",part:{text:"start"}}));
-  setTimeout(()=>{require("node:fs").writeFileSync("daemon-result","done");console.log(JSON.stringify({type:"text",part:{text:"finish"}}))},1200);
+  const fs=require("node:fs"),hold=setInterval(()=>{if(fs.existsSync("daemon-release")){clearInterval(hold);fs.writeFileSync("daemon-result","done");console.log(JSON.stringify({type:"text",part:{text:"finish"}}));}},25);
 });
 `,
       { mode: 0o755 },
@@ -930,6 +933,7 @@ process.stdin.resume();process.stdin.on("end",()=>{
     assert.match(call(["service", "stop"], 1).error, /active tasks/);
     const firstPage = call(["task", "events", run.id]);
     assert.equal(firstPage.task.id, run.id);
+    fs.writeFileSync(path.join(repo,"daemon-release"),"go");
     let finished;
     for (let i = 0; i < 50; i++) {
       finished = call(["task", "get", run.id]);
