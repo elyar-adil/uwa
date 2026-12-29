@@ -471,7 +471,7 @@ body > aside #records {
   text-overflow: ellipsis;
   color: inherit;
 }
-#records .bot-card .contact .newThread {
+#records .bot-card .contact :is(.newThread,.remoteBotProfile) {
   width: 30px;
   height: 30px;
   display: inline-grid;
@@ -485,10 +485,10 @@ body > aside #records {
   background: transparent;
   color: var(--sidebar-action);
 }
-#records .bot-card .contact .newThread[hidden] {display: none}
-#records .bot-card .contact .newThread u {display: none}
-#records .bot-card .contact .newThread svg {width: 16px;height: 16px;stroke-width: 1.85;opacity: 1}
-#records .bot-card .contact .newThread:is(:hover,:focus-visible) {background: var(--sidebar-thread-selected);color: var(--sidebar-accent)}
+#records .bot-card .contact :is(.newThread,.remoteBotProfile)[hidden] {display: none}
+#records .bot-card .contact :is(.newThread,.remoteBotProfile) u {display: none}
+#records .bot-card .contact :is(.newThread,.remoteBotProfile) svg {width: 16px;height: 16px;stroke-width: 1.85;opacity: 1}
+#records .bot-card .contact :is(.newThread,.remoteBotProfile):is(:hover,:focus-visible) {background: var(--sidebar-thread-selected);color: var(--sidebar-accent)}
 #records .bot-card .contact .bot-card-meta {
   display: flex;
   align-items: baseline;

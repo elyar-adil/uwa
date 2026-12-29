@@ -3023,7 +3023,7 @@ function remotePrimarySection(p,box,control){
     const meta=row(identity,"bot-card-meta");small(meta,(engines[bot.agent]||bot.agent)+" · SSH").className="bot-meta-label";
     let pendingProfile=false;try{pendingProfile=!!localStorage.getItem(remoteBotProfileKey(p,bot));}catch{pendingProfile=true;}
     const editProfile=control(btn(head,pendingProfile?"rotate-cw":"settings-2","",()=>editRemoteBot(p,bot)),bot.primaryId,"remote-bot-profile");
-    editProfile.className="newThread remoteBotProfile";editProfile.disabled=!remoteBotProfileReady(p);
+    editProfile.className="remoteBotProfile";editProfile.disabled=!remoteBotProfileReady(p);
     editProfile.title=pendingProfile?"核对原 Bot 修改":"远端 Bot 设置";editProfile.setAttribute("aria-label",bot.name+" · "+editProfile.title);
     const createKey=remoteCreateKey(p,bot);
     let pending=false;try{pending=!!localStorage.getItem(createKey)}catch{}

@@ -39,6 +39,10 @@ app.on("browser-window-created",(_,w)=>{
   await connect(a);
   await click(".remoteCatalogRead:not(:disabled)");
   const cardA='.remote-bot-card[data-remote-bot-id="'+a.bot.botId+'"]';
+  await wait("!!document.querySelector("+L(cardA+" .newThread")+")");
+  assert.equal(await js("document.querySelectorAll("+L(cardA+" .newThread")+").length"),1);
+  assert.equal(await js("document.querySelector("+L(cardA+" .newThread")+")?.title"),"新建远端独立任务");
+  assert.equal(await js("document.querySelector("+L(cardA+" .remoteBotProfile")+")?.classList.contains('newThread')"),false);
   await click(cardA+" .primary-thread .thread");
   await wait("!!document.querySelector("+L(pane+" textarea:not(:disabled)")+")");
   const draft="original draft remains";
