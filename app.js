@@ -6,7 +6,7 @@ import {openRemoteIncomingDismissUI} from "./remote-incoming-dismiss-ui.js";
 import {openRemoteBotCreateUI} from "./remote-bot-create-ui.js";
 import {openRemoteBotProfileUI} from "./remote-bot-profile-ui.js";
 import { remoteQueueMovable, remoteQueueDrop } from "./remote-queue-drag.js";
-import { prepareServerOnConnect, inspectServerOnConnect, matchingOldClient, openMatchingOldClient, serverInstallInFlight } from "./ssh-connect.js";
+import { prepareServerOnConnect, inspectServerOnConnect, matchingOldClient, openMatchingOldClient, matchingUnpairedClient, openMatchingUnpairedClient, canResetUnpaired, serverInstallInFlight } from "./ssh-connect.js";
 import { openOfficial } from "./update-ui.js";
 import "./ssh-connect.css";
 import { chatTimelines } from "./timeline.js";
@@ -72,6 +72,7 @@ import {openMaintenanceUI} from "./maintenance-ui.js";
 import "./maintenance-ui.css";
 import "./task-tree.css";
 import { activityRows, mountActivityCenter, mountServiceHistory } from "./activity-center.js";
+import { mountActivityHeader } from "./activity-header.js";
 import "./activity-center.css";
 import "./schedule-ui.css";
 import { sky } from "./art.js";
@@ -543,6 +544,7 @@ function sidebar() {
     if (!p.defaultWorkspace) small(b.querySelector("u"), b.title).className = "directoryLabel";
     const status = el("button",line);
     status.className = "project-activity";
+    el("span",status).className = "project-activity-count";
     status.setAttribute("aria-haspopup","dialog");
     status.onclick = () => openActivityCenter(p);
     updateProjectBadge(p,status);
@@ -574,7 +576,8 @@ function updateProjectBadge(p, badge) {
   const visible = states.filter(([state]) => counts[state]);
   const [state] = visible[0];
   const text = counts[state] > 99 ? "99+" : String(counts[state]);
-  if (badge.textContent !== text) badge.textContent = text;
+  const count = badge.querySelector(".project-activity-count");
+  if (count.textContent !== text) count.textContent = text;
   badge.dataset.state = state;
   const summary = visible.map(([id,title]) => counts[id] + " 项" + title).join("，");
   badge.title = [name(p), remoteLabel(p), p.root, summary].join(" · ");
@@ -2777,6 +2780,57 @@ async function upgradeRemoteServer(p){
     else notice("升级后未确认原节点，请核对 SSH 端点。");
   }catch(error){updateServer(p,id,{state:"upgrade",error:String(error.message||error)});}
 }
+async function resetRemoteUnpaired(p,state){
+  const id=serverEndpointKey(p),snapshot=serverSnapshot(p);
+  if(!canResetUnpaired(p,state)||remoteServers.get(id)!==state||current!==p)return;
+  const review=state.resetReview,o=state.unpairedObservation;
+  const mib=(review.backupBytes/1024/1024).toFixed(1);
+  if(!await confirmOwner("明确对 "+remoteLabel(p)+" 执行首次未配对 Server 的备份重置？\n"+
+      "更安全的替代是保留原数据，使用官方匹配 "+o.version+" 客户端。重置前会核对离线和待处理状态，备份整个 remote-runtime 和 service 到远端私有备份目录（约 "+mib+" MiB），不覆盖或删除旧数据；不支持迁移原会话和 Bot。"))return;
+  if(current!==p||remoteServers.get(id)!==state||serverEndpointKey(p)!==id||
+      JSON.stringify(serverSnapshot(p))!==JSON.stringify(snapshot)||!canResetUnpaired(p,state))return;
+  if(!await confirmOwner("第二次确认：生成全新 Server 节点和指纹，原节点身份和旧客户端关系不再沿用。\n"+
+      "旧节点："+o.nodeId+"\n旧运行时："+o.runtime+"\n"+
+      "旧 Bot："+(review.counts.profiles||0)+" · 历史任务："+(review.counts.tasks||0)+" · 主会话："+(review.counts.primary_sessions||0)+
+      "。旧数据仅保留在备份，不合并；备份成功后启动当前新版，并要求独立验证新指纹，不自动配对。失败时不强制结束任务或自动回滚。"))return;
+  if(current!==p||remoteServers.get(id)!==state||serverEndpointKey(p)!==id||
+      JSON.stringify(serverSnapshot(p))!==JSON.stringify(snapshot)||!canResetUnpaired(p,state))return;
+  const pending={...state,busy:true};
+  updateServer(p,id,pending);
+  try{
+    const result=await api(snapshot,"remoteServerResetUnpaired",{authorized:true,confirmedBackup:true,confirmedIdentityReset:true,
+      expectedNode:o.nodeId,expectedOldRuntime:o.runtime,reviewToken:review.reviewToken});
+    if(remoteServers.get(id)!==pending||serverEndpointKey(p)!==id)return;
+    const completed={state:"reset-complete",required:false,resetResult:result};
+    updateServer(p,id,completed);
+    notice("旧数据已备份："+result.backupPath+"；新节点 "+result.nodeId+"。正在启动已确认的新版，仍需独立验证指纹。");
+    if(current===p)await connectResetServer(p,completed,true);
+  }catch(error){
+    if(remoteServers.get(id)===pending)updateServer(p,id,{...state,busy:false,resetReview:{eligible:false,reason:"reset-unconfirmed",
+      blockers:["重置结果尚未确认，请核对远端备份与身份，不要重复提交。"]},error:String(error.message||error)});
+  }
+}
+async function connectResetServer(p,state,alreadyConfirmed=false){
+  const id=serverEndpointKey(p),result=state?.resetResult;
+  if(current!==p||remoteServers.get(id)!==state||state?.state!=="reset-complete"||!result?.nodeId||state.busy)return;
+  if(!alreadyConfirmed&&!await confirmOwner("明确启动新节点 "+result.nodeId+" 并重新读取同一 SSH 工作区？旧会话和草稿保持原节点，新的 Server 仍需要从独立可信终端验证指纹。"))return;
+  if(current!==p||remoteServers.get(id)!==state||serverEndpointKey(p)!==id)return;
+  const pending={...state,busy:true};
+  updateServer(p,id,pending);
+  try{
+    const blank={...p,binding:null,serverRequired:false,serverSetupPending:true};
+    const info=await api(blank,"info");
+    const next={...blank,...info};
+    if(remoteServers.get(id)!==pending||current!==p||next.binding?.nodeId!==result.nodeId||next.root!==p.root)
+      throw Error("未确认新节点与原工作区，请重新核对；不会启动未知节点");
+    const installed=await api(serverSnapshot(next),"remoteServerInstall",{authorized:true});
+    if(installed.nodeId!==result.nodeId)throw Error("新节点身份已变化");
+    if(current!==p||remoteServers.get(id)!==pending)return;
+    const connected=await connect(next);
+    if(connected&&current===connected&&connected.binding?.nodeId===result.nodeId)verifyRemoteServer(connected);
+    else notice("未确认新节点；旧数据保留在备份中，请重新核对。");
+  }catch(error){if(remoteServers.get(id)===pending)updateServer(p,id,{...state,busy:false,error:String(error.message||error)});}
+}
 async function choosePreviousServer(p,enable){
   const id=serverEndpointKey(p),snapshot=serverSnapshot(p),state=remoteServers.get(id);
   if(!await confirmOwner(enable?
@@ -2807,7 +2861,7 @@ function remoteServerSection(p,box,control){
   el("strong",top,"Uwa Server");
   const failure=String(state?.error||"");
   const degraded=/runtime|integrity|version/i.test(failure)?"版本不匹配":/disconnected|unavailable|timed out|not running/i.test(failure)?"离线 / 未确认":"身份或服务异常";
-  const label=state?.busy?"核对中":state?.recovering&&active?.remoteIdentity===remoteCatalogKey(p)?"正在重连":({setup:"未验证",upgrade:"需维护升级",incompatible:"不兼容版本",repair:"需重新验证",ready:serverSealed(p)?"已验证 · 准入封锁":"已验证 · 在线","previous-ready":"2.0.18 · 兼容模式",degraded}[state?.state]||"核对中");
+  const label=state?.busy?"核对中":state?.recovering&&active?.remoteIdentity===remoteCatalogKey(p)?"正在重连":({setup:"未验证",upgrade:"需维护升级",incompatible:"不兼容版本","reset-complete":"已备份 · 新节点",repair:"需重新验证",ready:serverSealed(p)?"已验证 · 准入封锁":"已验证 · 在线","previous-ready":"2.0.18 · 兼容模式",degraded}[state?.state]||"核对中");
   el("small",top,label).className="remote-server-state";
   const desc=el("div",panel);desc.className="remote-server-description";
   if(state?.state==="previous-ready"){
@@ -2819,7 +2873,7 @@ function remoteServerSection(p,box,control){
   }else desc.textContent=state?.error|| (state?.state==="upgrade"?"支持 2.0.17 明确维护升级；先结束旧客户端和任务。":state?.state==="incompatible"?"无法核验此旧 runtime；请保留原客户端和数据，不要覆盖。":(p.serverRequired||state?.required)?"需固定身份连接，旧传输已禁用。":"完成一次安装和独立指纹验证，启用驻留 Server。");
   const actions=row(panel,"remote-server-actions");
   const check=control(btn(actions,"refresh-cw","核对",()=>void checkRemoteServer(p)),id,"server-check");
-  check.disabled=!!state?.busy;
+  check.disabled=!!state?.busy||state?.state==="reset-complete";
   check.title="核对固定身份、兼容版本与远端服务状态";
   if(state?.state==="ready"&&["maintenance.status","maintenance.seal","maintenance.release"].every(x=>state.capabilities?.includes(x))){
     const maintenance=control(btn(actions,"shield-check","维护准入",()=>maintenancePanel(p)),id,"server-maintenance");
@@ -2847,6 +2901,44 @@ function remoteServerSection(p,box,control){
       matchingRelease.title="打开 GitHub 官方匹配版本；不会自动下载、安装或升级";
     }
   }
+  const unpaired=matchingUnpairedClient(p,state);
+  if(state?.state==="incompatible"&&!state.required&&!state.pin&&!p.serverRequired){
+    const v=state.versionDiagnostic,reset=state.resetReview;
+    if(v){
+      const local=v.local,remote=v.remote;
+      const versionLabel=x=>x?.version?(x.matchingVersions?"Preview 26 / 27 相同字节":x.version):x?.kind==="local-source"?"本机源码":"未知";
+      const details=el("div",panel);details.className="remote-server-description";
+      details.textContent="本机 "+versionLabel(local)+" · "+(local?.runtime?.slice(0,12)||"未确认")+" / 远端 "+versionLabel(remote)+" · "+(remote?.runtime?.slice(0,12)||"未确认");
+      details.title="节点 "+v.nodeId+"\n本机运行时 "+(local?.runtime||"未确认")+"\n远端运行时 "+(remote?.runtime||"未确认")+"\n远端仅字节核对，尚未验证 Server 身份";
+    }
+    if(unpaired){
+      desc.textContent="匹配旧版完整运行时 "+unpaired.version+"；尚未独立验证 Server 身份。请优先保留原客户端和数据。";
+      if(unpaired.variant){
+        const labels={"mac-arm64":"macOS ARM64","linux-x64":"Linux x64","win-x64":"Windows x64"};
+        for(const asset of unpaired.assets){
+          const link=control(btn(actions,"download","匹配客户端 "+labels[asset.platform],()=>openMatchingUnpairedClient(p,state,current,remoteServers.get(id),openOfficial,asset.platform)),id,"unpaired-matching-"+asset.platform);
+          link.title="打开官方固定版本下载，不启动、安装或配对远端";
+        }
+      }else{
+        const link=control(btn(actions,"download","匹配客户端 "+unpaired.version,()=>openMatchingUnpairedClient(p,state,current,remoteServers.get(id),openOfficial)),id,"unpaired-matching-client");
+        link.title="打开官方固定版本发布页，不启动、安装或配对远端";
+      }
+    }
+    const resetButton=control(btn(actions,"shield-check","备份并重置 Server",()=>void resetRemoteUnpaired(p,state)),id,"unpaired-reset");
+    resetButton.disabled=!canResetUnpaired(p,state);
+    resetButton.title=resetButton.disabled?(reset?.blockers?.join("\n")||"尚不能证明旧节点离线及无待处理工作"):"双重确认、完整备份后重新生成节点身份，不迁移旧数据";
+    if(reset?.blockers?.length){
+      const blockers=el("div",panel,"重置阻塞："+reset.blockers.join("；"));blockers.className="remote-server-description";
+    }
+  }
+  if(state?.state==="reset-complete"&&state.resetResult){
+    const r=state.resetResult;
+    desc.textContent="旧数据已完整备份。新节点尚未启动或配对。";
+    const note=el("div",panel,"备份："+r.backupPath+" · 新节点："+r.nodeId.slice(0,12));note.className="remote-server-description";
+    note.title="完整备份 "+r.backupPath+"\n新节点 "+r.nodeId+"\n新指纹 "+r.fingerprint+"\n新运行时 "+r.runtime;
+    const next=control(btn(actions,"shield-check","启动新版并验证",()=>void connectResetServer(p,state)),id,"reset-start-verify");
+    next.disabled=!!state.busy;
+  }
   if(matching?.version==="2.0.18"){
     const old=control(btn(actions,"shield-check","使用 2.0.18 兼容模式",()=>void choosePreviousServer(p,true)),id,"server-previous-enable");
     old.disabled=!!state.busy;
@@ -2857,7 +2949,7 @@ function remoteServerSection(p,box,control){
   }
   if(state?.state==="setup"&&!p.serverRequired&&!state.required){
     const install=control(btn(actions,"download","安装 / 启动",()=>void installRemoteServer(p)),id,"server-install");
-    install.disabled=!!state.busy;
+    install.disabled=!!state.busy||!!state.error;
   }
   if(state?.state==="upgrade"&&!p.serverRequired&&!state.required){
     const upgrade=control(btn(actions,"download","维护升级",()=>void upgradeRemoteServer(p)),id,"server-upgrade");
@@ -7770,17 +7862,15 @@ function openActivityCenter(project) {
     }
   }
   const d = el("dialog", document.body);
-  d.className = "inbox execution-inbox";
-  const head = row(d, "execution-inbox-header");
+  d.className = "inbox execution-inbox activity-center-dialog";
   const title = project ? name(project) + " · 项目活动" : "活动中心";
   d.setAttribute("aria-label", title);
-  el("h2", head, title);
+  mountActivityHeader(d,{
+    title,scope:project?null:"所有工作区",icon,
+    onSchedule:!project&&current&&!current.target?()=>{d.close();void manageSchedules();}:null,
+    onClose:()=>d.close(),
+  });
   if (project) small(d,remoteLabel(project)+" · "+project.root).className="activity-workspace";
-  else small(head, "所有工作区");
-  el("b", head);
-  if(!project && current && !current.target)btn(head,"calendar-clock","定时任务",()=>{d.close();void manageSchedules();});
-  const close = btn(head, "x", "", () => d.close());
-  close.setAttribute("aria-label", "关闭活动中心");
   const search = el("input", d);
   search.maxLength = 256;
   search.placeholder = project ? "搜索此项目的活动、工作群或 Bot" : "搜索活动、工作群、项目或 Bot";

@@ -47,6 +47,55 @@ export function matchingOldClient(p,status){
   const url=OFFICIAL+"/tag/"+tag;
   return o.runtime===runtime&&officialLink(url,tag)?{version:o.version,tag,url,...(shared?{matchingVersions:["2.0.25","2.0.26"]}:{})}:null;
 }
+// Never-paired discovery is deliberately separate from the authenticated
+// predecessor path. It proves installed bytes only, not Server health or key.
+function unpairedObservation(p,status){
+  const o=status?.unpairedObservation,b=p?.binding,scope=o?.scope;
+  if(status?.state!=="incompatible"||status.busy||status.required!==false||status.pin||status.previousSelected||p?.serverRequired||
+     o?.kind!=="unpaired-byte-observation"||o.authenticated!==false||
+     !b||!b.nodeId||!b.root||!scope?.binding||o.nodeId!==b.nodeId||
+     scope.target!==p.target||scope.port!==String(p.port||"")||scope.root!==p.root||p.root!==b.root||
+     !exact(scope.binding,b,["nodeId","root","repoRoot","base","branch"])||
+     !/^[a-f0-9]{64}$/.test(o.runtime||""))return null;
+  return o;
+}
+export function matchingUnpairedClient(p,status){
+  const o=unpairedObservation(p,status);
+  if(!o?.known||typeof o.version!=="string")return null;
+  const shared=o.version==="2.0.26";
+  if(shared?(!Array.isArray(o.matchingVersions)||o.matchingVersions.length!==2||
+      o.matchingVersions[0]!=="2.0.25"||o.matchingVersions[1]!=="2.0.26"):Object.hasOwn(o,"matchingVersions"))return null;
+  if(o.version==="2.0.23"){
+    if(!Object.hasOwn(p24Variants,o.runtime))return null;
+    const v=p24Variants[o.runtime],assets=v.platforms.map(platform=>({platform,url:OFFICIAL+"/download/"+p24Tag+"/"+p24Assets[platform]}));
+    return assets.every(a=>officialLink(a.url,p24Tag,a.platform))?{version:o.version,tag:p24Tag,variant:v.variant,assets}:null;
+  }
+  if(!Object.hasOwn(releases,o.version))return null;
+  const [runtime,tag]=releases[o.version],url=OFFICIAL+"/tag/"+tag;
+  return o.runtime===runtime&&officialLink(url,tag)?{version:o.version,tag,url,...(shared?{matchingVersions:["2.0.25","2.0.26"]}:{})}:null;
+}
+export function openMatchingUnpairedClient(p,status,currentProject,currentStatus,open,platform){
+  if(p!==currentProject||status!==currentStatus)return false;
+  const release=matchingUnpairedClient(p,status);
+  if(!release)return false;
+  if(release.variant){
+    const asset=release.assets.find(a=>a.platform===platform);
+    if(!asset||!officialLink(asset.url,release.tag,asset.platform))return false;
+    open(asset.url,release.tag,asset.platform);return true;
+  }
+  if(platform!==undefined)return false;
+  open(release.url,release.tag);return true;
+}
+export function canResetUnpaired(p,status){
+  const o=unpairedObservation(p,status),review=status?.resetReview;
+  return !!o&&o.known===true&&o.version==="2.0.18"&&o.runtime===releases["2.0.18"][0]&&
+    review?.eligible===true&&review.nodeId===o.nodeId&&review.oldRuntime===o.runtime&&
+    /^[a-f0-9]{64}$/.test(review.reviewToken||"")&&Array.isArray(review.blockers)&&review.blockers.length===0&&
+    Number.isSafeInteger(review.backupBytes)&&review.backupBytes>=0&&review.counts&&
+    ["profiles","tasks","primary_sessions","memories","server_identity","primary_queue","messages","delegations","worker_jobs","delegation_waiters","remote_task_sessions"].every(k=>Number.isSafeInteger(review.counts[k])&&review.counts[k]>=0)&&
+    ["server_pins","server_pin_history","peer_routes","peer_outbox","peer_inbound","task_credentials"].every(k=>review.counts[k]===0)&&
+    Object.values(review.counts).every(v=>Number.isSafeInteger(v)&&v>=0);
+}
 // Re-read the identical state object/scope at click, never use an older link.
 export function openMatchingOldClient(p,status,currentProject,currentStatus,open,platform){
   if(p!==currentProject||status!==currentStatus)return false;
@@ -72,6 +121,10 @@ export async function inspectServerOnConnect(observed,{request,stage,wait,assert
   stage("检测 Uwa Server","核对已安装版本、服务状态与本地信任");
   let status=await wait(request(snapshot,"remoteServerStatus"),45000,false);
   assertActive();
+  if(status.state==="incompatible"&&!status.required){
+    stage("旧版 Server 不兼容","已保留原运行时和数据；匹配客户端下载或明确备份重置需由你选择");
+    return status;
+  }
   if(status.state==="degraded"&&status.required&&status.pin&&snapshot.binding?.nodeId&&
       /runtime|integrity|version/i.test(String(status.error||""))){
     stage("检查旧 Server 版本","只读核验固定身份、旧运行时与升级阻塞；不会暂停任务或更换文件");

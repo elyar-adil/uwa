@@ -94,3 +94,20 @@ test("Preview26/27 identical published runtime prefers the newest matching clien
   assert.equal(matchingOldClient(p,{...v28,upgradeObservation:{...latest,matchingVersions:shared.matchingVersions}}),null);
   assert(openMatchingOldClient(p,v28,p,v28,(...a)=>opened.push(a)));assert.deepEqual(opened,[[url,tag],[url28,tag28]]);
 });
+
+test('Unpaired byte observation never impersonates signed status; exact official link and explicit safe reset review',async()=>{
+ const {matchingUnpairedClient,openMatchingUnpairedClient,canResetUnpaired,prepareServerOnConnect}=await import('../ssh-connect.js');
+ const p={target:'fixture',port:2222,root:'/repo',serverRequired:false,binding:{nodeId:'node',root:'/repo',repoRoot:'/repo',base:'c'.repeat(40),branch:'main'}};
+ const runtime='2c8358a2e96be21c676d6f10071f10ad4f65b4f21f537a9254d86395008860b2',tag='v2.0.18-preview.19',url='https://github.com/elyar-adil/uwa/releases/tag/'+tag;
+ const counts=Object.fromEntries('profiles tasks primary_sessions memories server_identity primary_queue messages delegations worker_jobs delegation_waiters remote_task_sessions server_pins server_pin_history peer_routes peer_outbox peer_inbound task_credentials'.split(' ').map(k=>[k,0]));
+ const o={kind:'unpaired-byte-observation',authenticated:false,nodeId:'node',known:true,version:'2.0.18',runtime,scope:{target:p.target,port:'2222',root:p.root,binding:{...p.binding}},url:'https://evil.invalid/'};
+ const resetReview={eligible:true,nodeId:'node',oldRuntime:runtime,reviewToken:'a'.repeat(64),blockers:[],backupBytes:100,counts};
+ const status={state:'incompatible',required:false,unpairedObservation:o,resetReview},opened=[];
+ assert.deepEqual(matchingUnpairedClient(p,status),{version:'2.0.18',tag,url});assert(canResetUnpaired(p,status));
+ assert(openMatchingUnpairedClient(p,status,p,status,(...a)=>opened.push(a)));assert.deepEqual(opened,[[url,tag]]);
+ assert.equal(openMatchingUnpairedClient(p,status,p,{...status},()=>assert.fail()),false);
+ for(const changes of [{authenticated:true},{known:false},{nodeId:'wrong'},{runtime:'f'.repeat(64)},{version:'2.0.19'},{scope:null}]){const s={...status,unpairedObservation:{...o,...changes}};assert.equal(matchingUnpairedClient(p,s),null);assert.equal(canResetUnpaired(p,s),false);}
+ for(const changes of [{required:true},{pin:{nodeId:'node'}},{busy:true}]){const s={...status,...changes};assert.equal(matchingUnpairedClient(p,s),null);assert.equal(canResetUnpaired(p,s),false);}
+ for(const changes of [{eligible:false},{reviewToken:'bad'},{blockers:['active']},{counts:{}},{counts:{...counts,peer_routes:1}}])assert.equal(canResetUnpaired(p,{...status,resetReview:{...resetReview,...changes}}),false);
+ const ops=[];const prepared=await prepareServerOnConnect(p,{request:async(_,op)=>{ops.push(op);return status;},stage(){},wait:v=>v,assertActive(){}});assert.deepEqual(ops,['remoteServerStatus']);assert.equal(prepared.installed,false);assert.equal(prepared.prompt,false);assert.equal(prepared.status,status);
+});

@@ -112,6 +112,53 @@ const recoveryTransient=error=>error.transport===true&&[
   "Remote server request unconfirmed; reconcile the same durable ID/key"
 ].includes(error.message);
 
+const unpairedResetInFlight=new Set();
+const resetKey=q=>JSON.stringify([q.target,String(q.port||"")]);
+function unpairedScope(q){
+  const b=q.binding;
+  if(!q.target||!b||q.root!==b.root||!b.nodeId)throw Error("Exact observed SSH workspace required");
+  return {target:q.target,port:String(q.port||""),root:q.root,
+    binding:Object.fromEntries(["nodeId","root","repoRoot","base","branch"].map(k=>[k,b[k]]))};
+}
+function unpairedRecoveryPolicy(q){
+  const policy=serverPolicy(q);
+  if(policy.pin||policy.required)throw Error("Previously paired endpoint cannot use unpaired recovery");
+  const server=require("./service.cjs"),fs=require("node:fs"),file=require("node:path").join(server.serviceDir(),"state.sqlite");
+  if(fs.existsSync(file)&&server.service("server.pins").some(p=>p.nodeId===q.binding?.nodeId))
+    throw Error("This SSH node is already pinned through another endpoint");
+  return policy;
+}
+function localRuntimeDiagnostic(remote){
+  const runtime=remote.runtimeFingerprint(),known=remote.knownUpgradeRuntime(runtime);
+  return {runtime,version:known?.version||null,kind:known?"published-exact":"local-source",
+    ...(known?.matchingVersions?{matchingVersions:known.matchingVersions}: {})};
+}
+async function unpairedVersionDiagnostic(q,version){
+  const remote=require("./remote-daemon.cjs"),scope=unpairedScope(q),local=localRuntimeDiagnostic(remote);
+  const base={state:"incompatible",required:false,version,versionDiagnostic:{nodeId:q.binding.nodeId,local,remote:null}};
+  try{
+    unpairedRecoveryPolicy(q);
+    const observed=await remote.inspectInstalledRuntime(q.target,q.port,q.binding.nodeId);
+    unpairedRecoveryPolicy(q);
+    if(observed.state!=="observed")return {...base,error:"无法获得完整旧运行时清单；未安装或修改 Server。",
+      versionDiagnostic:{...base.versionDiagnostic,remote:{state:observed.state,runtime:null,version:null,known:false}},
+      resetReview:{eligible:false,reason:"unobserved-runtime",blockers:["远端完整运行时不可核对"]}};
+    const known=remote.knownUpgradeRuntime(observed.runtime),remoteInfo={state:"observed",runtime:observed.runtime,
+      version:known?.version||null,known:!!known,
+      ...(known?.matchingVersions?{matchingVersions:known.matchingVersions}:{})};
+    const observation={kind:"unpaired-byte-observation",authenticated:false,nodeId:observed.nodeId,runtime:observed.runtime,
+      version:known?.version||null,known:!!known,scope,
+      ...(known?.matchingVersions?{matchingVersions:known.matchingVersions}:{})};
+    let resetReview;
+    try{resetReview=await remote.unpairedResetReview(q.target,q.port,q.binding.nodeId,observed.runtime);}
+    catch(error){resetReview={eligible:false,reason:"review-failed",blockers:[String(error.message||error)]};}
+    unpairedRecoveryPolicy(q);
+    return {...base,versionDiagnostic:{...base.versionDiagnostic,remote:remoteInfo},unpairedObservation:observation,
+      resetReview,error:known?"已识别旧版完整运行时（尚未独立验证 Server 身份）；未安装或升级。":
+        "未知运行时；没有匹配客户端链接。未安装或升级。"};
+  }catch(error){return {...base,error:String(error.message||error),
+    resetReview:{eligible:false,reason:"observation-failed",blockers:[String(error.message||error)]}};}
+}
 async function serverHealth(q){
   const policy=expectedCurrentServer(q),pin=policy.pin;
   if(!pin){
@@ -120,7 +167,11 @@ async function serverHealth(q){
     try{
       const version=await require("./remote-daemon.cjs").remoteMaintenance(q.target,q.port,q.binding.nodeId);
       if(version.nodeId!==q.binding.nodeId)throw Error("SSH version inspection identity mismatch");
-      return {state:["upgradeable","interrupted"].includes(version.state)?"upgrade":version.state==="incompatible"?"incompatible":"setup",required:false,version};
+      if(version.state==="incompatible")return await unpairedVersionDiagnostic(q,version);
+      if(version.state==="reset-interrupted")return {state:"incompatible",required:false,version,
+        error:"上次备份重置尚未确认；保留原数据和备份，禁止安装或重复重置。",
+        resetReview:{eligible:false,reason:"reset-interrupted",blockers:["请手工核对已记录的备份和原节点"]}};
+      return {state:["upgradeable","interrupted"].includes(version.state)?"upgrade":"setup",required:false,version};
     }catch(error){return {state:"setup",required:false,error:String(error.message||error)};}
   }
   const info={required:true,pin:publicPin(pin),previousSelected:previousMode(q,pin)};
@@ -142,6 +193,25 @@ async function serverHealth(q){
 async function setupServer(q){
   if(q.op==="remoteServerStatus")return serverHealth(q);
   const policy=serverPolicy(q),remote=require("./remote-daemon.cjs"),server=require("./service.cjs");
+  if(q.op==="remoteServerResetUnpaired"){
+    if(q.authorized!==true||q.confirmedBackup!==true||q.confirmedIdentityReset!==true||
+       q.expectedNode!==q.binding?.nodeId||!q.expectedOldRuntime||!q.reviewToken)
+      throw Error("Explicit backup and fresh identity confirmations required");
+    unpairedScope(q);unpairedRecoveryPolicy(q);
+    const key=resetKey(q);
+    if(unpairedResetInFlight.has(key))throw Error("Unpaired reset already in progress; do not repeat");
+    unpairedResetInFlight.add(key);
+    try{
+      const observed=await remote.inspectInstalledRuntime(q.target,q.port,q.binding.nodeId);
+      if(observed.state!=="observed"||observed.runtime!==q.expectedOldRuntime)
+        throw Error("Old runtime changed after confirmation; review again");
+      unpairedRecoveryPolicy(q);
+      const result=await remote.resetUnpaired(q.target,q.port,q.binding.nodeId,observed.runtime,q.reviewToken);
+      unpairedRecoveryPolicy(q);
+      return result;
+    }finally{unpairedResetInFlight.delete(key);}
+  }
+  if(unpairedResetInFlight.has(resetKey(q)))throw Error("Unpaired reset in progress; no concurrent setup or trust");
   if(q.op==="remoteServerUpgradeStatus"){
     if(!policy.required||!policy.pin||q.root!==q.binding?.root||policy.pin.nodeId!==q.binding?.nodeId)
       throw Error("Independently pinned Server and observed workspace required for upgrade inspection");
@@ -684,7 +754,7 @@ function request(q) {
   if(["remotePrimaryQueueConflictClose","remotePrimaryQueueConflictReceipt"].includes(q.op))return remoteConflictClosure(q);
   if(["remotePrimaryQueueMove","remotePrimaryQueueEdit","remotePrimaryQueueDelete","remotePrimaryQueueMutationReceipt"].includes(q.op))return remoteQueueOrder(q);
   if(Object.hasOwn(maintenanceOps,q.op))return remoteMaintenanceOwner(q);
-  if (["remoteServerStatus","remoteServerUpgradeStatus","remoteServerTrust","remoteServerInstall","remoteServerUpgrade","remoteServerPreviousEnable","remoteServerPreviousDisable"].includes(q.op))return setupServer(q);
+  if (["remoteServerStatus","remoteServerUpgradeStatus","remoteServerTrust","remoteServerInstall","remoteServerUpgrade","remoteServerPreviousEnable","remoteServerPreviousDisable","remoteServerResetUnpaired"].includes(q.op))return setupServer(q);
   if (q.op === "service" && q.method === "extension.probe")
     return require("./extensions.cjs").probe(q.data,require("./service.cjs").service);
   if (q.op === "service" && ["diagnostics.summary","diagnostics.read"].includes(q.method))

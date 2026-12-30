@@ -223,6 +223,414 @@ def inspect_installed(q, base, runtime, exact_current=False):
         os.close(fd)
 
 
+# Exact audited Preview 19 has the bootstrap remote-upgrade.json guard and
+# exclusive daemon.lock admission. Do not infer that from unknown bytes.
+RESET_218 = "2c8358a2e96be21c676d6f10071f10ad4f65b4f21f537a9254d86395008860b2"
+RESET_BYTES = 512 * 1024 * 1024
+RESET_ENTRIES = 20000
+RESET_STATES = {
+    "tasks": ("completed", "failed", "cancelled"),
+    "primary_queue": ("completed", "failed", "cancelled", "withdrawn", "rejected"),
+    "messages": ("completed", "received", "failed", "rejected", "cancelled", "dismissed"),
+    "delegations": ("completed", "failed", "cancelled"),
+    "worker_jobs": ("completed", "failed", "cancelled"),
+    "delegation_waiters": ("ready",),
+    "remote_task_sessions": ("created", "rejected"),
+}
+RESET_PRIVATE_TABLES = ("server_pins", "server_pin_history", "peer_routes", "peer_outbox", "peer_inbound", "task_credentials")
+RESET_COUNT_TABLES = ("profiles", "primary_sessions", "memories", "server_identity")
+
+
+def exists(path):
+    return path.exists() or path.is_symlink()
+
+
+def existing_private_dir(path):
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise ValueError("Unsafe or nonprivate remote directory")
+
+
+def reset_process_guard(base, old_bootstrap_digest):
+    # Detect existing same-user Uwa processes without reading command output,
+    # credentials, or unrelated files. This is an admission check, NOT an OS
+    # quiescence proof against arbitrary same-user processes.
+    needles = [os.fsencode(base / "remote-runtime"), os.fsencode(base / "service")]
+    for proc in Path("/proc").iterdir():
+        if not proc.name.isdigit() or int(proc.name) == os.getpid():
+            continue
+        try:
+            if proc.stat().st_uid != os.getuid():
+                continue
+            with (proc / "cmdline").open("rb") as stream:
+                raw = stream.read(131073)
+            if len(raw) > 131072:
+                raise ValueError("Cannot safely inspect owner process")
+            args=raw.split(b"\0")
+            # Historical SSH invokes python3 -c with the exact bootstrap
+            # bytes, not its installed path. Catch a predecessor that passed
+            # its journal guard but has not yet spawned the installed CLI.
+            if any(len(arg)>1024 and digest(arg)==old_bootstrap_digest for arg in args):
+                raise ValueError("An exact old SSH bootstrap is still in flight; close matching clients first")
+            if any(any(arg == n or arg.startswith(n + b"/") for n in needles) for arg in args):
+                raise ValueError("A Uwa runtime process is still present; stop via matching client first")
+            try:
+                cwd = os.fsencode(os.readlink(proc / "cwd"))
+            except FileNotFoundError:
+                continue
+            if any(cwd == n or cwd.startswith(n + b"/") for n in needles):
+                raise ValueError("A process still uses the Uwa runtime/service directory")
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        except PermissionError:
+            raise ValueError("Cannot confirm owner process inspection")
+
+
+def reset_db_counts(db, expected):
+    if db.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
+        raise ValueError("Remote database health check failed")
+    row = db.execute("SELECT value FROM service_meta WHERE key='nodeId'").fetchall()
+    if row != [(expected,)]:
+        raise ValueError("SSH node changed during reset review")
+    counts, blockers = {}, []
+    tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    required = set(RESET_STATES) | set(RESET_PRIVATE_TABLES) | set(RESET_COUNT_TABLES) | {"service_meta"}
+    if not required.issubset(tables):
+        raise ValueError("Old runtime state schema incomplete; cannot verify reset")
+    for table, terminal in RESET_STATES.items():
+        counts[table] = db.execute("SELECT COUNT(*) FROM " + table).fetchone()[0]
+        active = db.execute("SELECT COUNT(*) FROM " + table + " WHERE state IS NULL OR state NOT IN (" +
+                            ",".join("?" for _ in terminal) + ")", terminal).fetchone()[0]
+        if active:
+            blockers.append("Active, pending or unconfirmed work: " + table)
+    for table in RESET_PRIVATE_TABLES:
+        counts[table] = db.execute("SELECT COUNT(*) FROM " + table).fetchone()[0]
+        if counts[table]:
+            blockers.append("Existing peer/trust or task credential data: " + table)
+    for table in RESET_COUNT_TABLES:
+        counts[table] = db.execute("SELECT COUNT(*) FROM " + table).fetchone()[0]
+    # Key-only (no pins/routes/active work) is permitted only with the
+    # explicit fresh identity confirmation. All old history remains backed up.
+    return counts, blockers
+
+
+def reset_inventory(root, destination=None, skip=()):
+    """Copy/hash an exact private tree without following links or special files."""
+    existing_private_dir(root)
+    entries, total = [], 0
+    started = time.monotonic()
+    if destination is not None:
+        destination.mkdir(mode=0o700)
+    def check_budget():
+        if time.monotonic() - started > 20 or len(entries) > RESET_ENTRIES or total > RESET_BYTES:
+            raise ValueError("Private service backup exceeds bounded review/copy budget")
+    def walk(source, relative):
+        nonlocal total
+        check_budget()
+        before = source.lstat()
+        if not stat.S_ISDIR(before.st_mode) or before.st_uid != os.getuid():
+            raise ValueError("Unsafe backup directory")
+        names = sorted(os.listdir(source))
+        for name in names:
+            rel = relative / name
+            key = rel.as_posix()
+            if key in skip:
+                continue
+            file = source / name
+            info = file.lstat()
+            if info.st_uid != os.getuid():
+                raise ValueError("Backup includes a non-owner entry")
+            if stat.S_ISDIR(info.st_mode):
+                entries.append([key, "directory", stat.S_IMODE(info.st_mode)])
+                if destination is not None:
+                    (destination / rel).mkdir(mode=0o700)
+                walk(file, rel)
+                if destination is not None:
+                    os.chmod(destination / rel, stat.S_IMODE(info.st_mode) & 0o777)
+                    sync_dir(destination / rel)
+                continue
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise ValueError("Backup includes symlink, hardlink, or special file")
+            total += info.st_size
+            check_budget()
+            fd = os.open(file, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            out = None
+            try:
+                opened = os.fstat(fd)
+                if (opened.st_dev, opened.st_ino, opened.st_size, opened.st_mtime_ns, opened.st_ctime_ns) != (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns):
+                    raise ValueError("Backup source changed during opening")
+                if destination is not None:
+                    out = (destination / rel).open("xb")
+                    os.fchmod(out.fileno(), 0o600)
+                h, count = hashlib.sha256(), 0
+                while True:
+                    chunk = os.read(fd, 65536)
+                    if not chunk:
+                        break
+                    count += len(chunk)
+                    if count > info.st_size:
+                        raise ValueError("Backup source grew during copy")
+                    h.update(chunk)
+                    if out is not None:
+                        out.write(chunk)
+                    check_budget()
+                after = os.fstat(fd)
+                if count != info.st_size or (after.st_size,after.st_mtime_ns,after.st_ctime_ns)!=(info.st_size,info.st_mtime_ns,info.st_ctime_ns):
+                    raise ValueError("Backup source changed during copy")
+                if out is not None:
+                    out.flush()
+                    os.fsync(out.fileno())
+                    os.fchmod(out.fileno(), stat.S_IMODE(info.st_mode) & 0o777)
+                entries.append([key, "file", stat.S_IMODE(info.st_mode), info.st_size, h.hexdigest()])
+            finally:
+                if out is not None:
+                    out.close()
+                os.close(fd)
+        after = source.lstat()
+        if (before.st_dev,before.st_ino)!=(after.st_dev,after.st_ino) or sorted(os.listdir(source)) != names:
+            raise ValueError("Backup source directory changed during copy")
+    walk(root, Path())
+    if destination is not None:
+        sync_dir(destination)
+    return {"entries":entries,"bytes":total}
+
+
+def reset_exact_tree(runtime,manifest):
+    tree=reset_inventory(runtime)
+    entries=tree["entries"]
+    if (len(entries)!=len(manifest) or any(e[1]!="file" or e[0] not in manifest or
+          e[2]&0o077 or e[4]!=manifest[e[0]] for e in entries)):
+        raise ValueError("Installed runtime changed after observation")
+    return tree
+
+
+def reset_review_data(q, base, runtime, db=None, owned_lock=False, allow_journal=False):
+    expected = q.get("expectedNode")
+    old = q.get("oldManifest")
+    if not isinstance(expected,str) or not re.fullmatch(r"[a-f0-9-]{36}",expected):
+        raise ValueError("Exact observed SSH node required")
+    if (q.get("oldRuntime") != RESET_218 or not isinstance(old,dict) or set(old)!=FILES or
+        any(not isinstance(v,str) or not re.fullmatch("[a-f0-9]{64}",v) for v in old.values()) or runtime_hash(old)!=RESET_218):
+        raise ValueError("Unknown runtime reset fence; retain original data")
+    existing_private_dir(base)
+    if exists(base/"remote-upgrade.json") and not allow_journal:
+        raise ValueError("Existing maintenance journal requires manual reconciliation")
+    if exists(base/"remote-runtime.previous"):
+        raise ValueError("Existing previous runtime requires manual reconciliation")
+    runtime_tree=reset_exact_tree(runtime,old)
+    service = base/"service"
+    existing_private_dir(service)
+    if exists(service/"daemon.json") or (exists(service/"daemon.lock") and not owned_lock):
+        raise ValueError("Remote daemon may still be running; stop via matching client before reset")
+    # Never infer database quiescence from an uncheckpointed or ambiguous
+    # sidecar. Preview 19 uses default rollback journaling.
+    if any(exists(service/("state.sqlite"+suffix)) for suffix in ("-wal","-shm","-journal")):
+        raise ValueError("SQLite sidecar present; reconcile the old client before reset")
+    file=service/"state.sqlite"
+    private_file(file)
+    if file.lstat().st_nlink != 1:
+        raise ValueError("Unsafe linked identity database")
+    reset_process_guard(base,old["remote-bootstrap.py"])
+    if db is None:
+        with sqlite3.connect(file.as_uri()+"?mode=ro&immutable=1",uri=True,timeout=3) as reader:
+            counts, blockers=reset_db_counts(reader,expected)
+    else:
+        counts, blockers=reset_db_counts(db,expected)
+    if blockers:
+        return {"nodeId":expected,"oldRuntime":RESET_218,"eligible":False,"reason":"active-or-identity-state",
+                "blockers":blockers,"counts":counts}
+    service_tree=reset_inventory(service,skip=("daemon.lock",) if owned_lock else ())
+    token=digest(json.dumps([expected,RESET_218,counts,runtime_tree,service_tree],separators=(",",":"),sort_keys=True).encode())
+    return {"nodeId":expected,"oldRuntime":RESET_218,"eligible":True,"reason":None,"blockers":[],
+            "counts":counts,"reviewToken":token,"backupBytes":runtime_tree["bytes"]+service_tree["bytes"],
+            "_runtimeTree":runtime_tree,"_serviceTree":service_tree}
+
+
+def inspect_unpaired_reset(q,base,runtime):
+    try:
+        result=reset_review_data(q,base,runtime)
+        result.pop("_runtimeTree",None)
+        result.pop("_serviceTree",None)
+        return result
+    except (OSError,ValueError,sqlite3.Error) as error:
+        return {"nodeId":q.get("expectedNode"),"oldRuntime":q.get("oldRuntime"),"eligible":False,
+                "reason":"offline-review-refused","blockers":[str(error)]}
+
+
+def rename_no_replace(source,dest):
+    libc=ctypes.CDLL(None,use_errno=True)
+    rename=getattr(libc,"renameat2",None)
+    if rename is None or rename(-100,os.fsencode(source),-100,os.fsencode(dest),1)!=0:
+        raise OSError(ctypes.get_errno(),"Exclusive atomic backup rename unavailable")
+
+
+def prepare_fresh_reset(q,base,manifest):
+    files=q.get("files",{})
+    if set(files)!=FILES or any(not isinstance(files[k],str) or digest(files[k].encode("utf-8"))!=manifest[k] for k in FILES):
+        raise ValueError("Missing exact local reset runtime bundle")
+    stage=Path(tempfile.mkdtemp(prefix=".reset-stage-",dir=base))
+    runtime=stage/"remote-runtime"
+    service=stage/"service"
+    runtime.mkdir(mode=0o700)
+    service.mkdir(mode=0o700)
+    for name,source in files.items():
+        fd=os.open(runtime/name,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+        with os.fdopen(fd,"wb") as out:
+            out.write(source.encode("utf-8"))
+            out.flush()
+            os.fsync(out.fileno())
+    sync_dir(runtime)
+    check(runtime,manifest)
+    node=shutil.which("node")
+    if not node:
+        raise ValueError("Remote Node.js 22.13+ with node:sqlite required")
+    env=dict(os.environ)
+    for k in ("UWA_STATE_DIR","UWA_BOT_TOKEN","ELECTRON_RUN_AS_NODE","NODE_OPTIONS","UWA_EXPECTED_RUNTIME","UWA_EXPECTED_NODE"):
+        env.pop(k,None)
+    env.update({"UWA_STATE_DIR":str(service),"UWA_EXPECTED_RUNTIME":runtime_hash(manifest)})
+    result=subprocess.run([node,str(runtime/"cli.cjs"),"server","key"],env=env,capture_output=True,text=True,timeout=20)
+    if result.returncode:
+        raise ValueError("Fresh Server identity creation failed")
+    key=json.loads(result.stdout)
+    if (not isinstance(key,dict) or not re.fullmatch(r"[a-f0-9-]{36}",key.get("nodeId","")) or key["nodeId"]==q["expectedNode"] or
+        not re.fullmatch(r"[a-f0-9]{64}",key.get("fingerprint","")) or not isinstance(key.get("publicKey"),str)):
+        raise ValueError("Fresh Server identity could not be verified")
+    with sqlite3.connect((service/"state.sqlite").as_uri()+"?mode=ro&immutable=1",uri=True,timeout=3) as db:
+        if db.execute("SELECT value FROM service_meta WHERE key='nodeId'").fetchone()!=(key["nodeId"],):
+            raise ValueError("Fresh Server database identity mismatch")
+        if db.execute("SELECT COUNT(*) FROM profiles").fetchone()[0] or db.execute("SELECT COUNT(*) FROM tasks").fetchone()[0]:
+            raise ValueError("Fresh Server unexpectedly contains prior state")
+    sync_dir(service)
+    sync_dir(stage)
+    return stage,key
+
+
+def reset_unpaired(q,base,runtime,manifest):
+    if (q.get("authorized") is not True or q.get("confirmedBackup") is not True or q.get("confirmedIdentityReset") is not True or
+        not isinstance(q.get("reviewToken"),str) or not re.fullmatch("[a-f0-9]{64}",q["reviewToken"])):
+        raise ValueError("Explicit backup and fresh identity confirmations required")
+    existing_private_dir(base)
+    owner_lock=base/"remote-upgrade.lock"
+    fd=os.open(owner_lock,os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600)
+    try:
+        private_file(owner_lock)
+        fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        return reset_under_lock(q,base,runtime,manifest)
+    finally:
+        os.close(fd)
+
+
+def reset_under_lock(q,base,runtime,manifest):
+    review=reset_review_data(q,base,runtime)
+    if not review["eligible"] or review["reviewToken"]!=q["reviewToken"]:
+        raise ValueError("Reset review changed; inspect and confirm again")
+    # Prepare only local trusted current code in a private detached directory.
+    # No old code executed and no daemon started.
+    stage,key=prepare_fresh_reset(q,base,manifest)
+    journal=base/"remote-upgrade.json"
+    service=base/"service"
+    sentinel=service/"daemon.lock"
+    backup_stage=Path(tempfile.mkdtemp(prefix=".backup-incomplete-",dir=base))
+    backup=base/("backup-"+time.strftime("%Y%m%dT%H%M%SZ",time.gmtime())+"-"+backup_stage.name.rsplit("-",1)[-1])
+    # Ensure no old remote bootstrap or daemon can admit work through its
+    # exact audited guard. SQLite write transaction covers requests that
+    # reached old code before the guard. No force-stop or PID signalling.
+    marker={"kind":"unpaired-reset","phase":"preparing","oldNodeId":q["expectedNode"],"oldRuntime":RESET_218,
+            "newNodeId":key["nodeId"],"newRuntime":runtime_hash(manifest),"backup":backup.name,"stage":stage.name}
+    if exists(journal):
+        raise ValueError("Remote maintenance changed before reset")
+    journal_write(journal,marker)
+    claimed=False
+    activated=False
+    token=digest(os.urandom(32))
+    lock_bytes=json.dumps({"pid":os.getpid(),"token":token},separators=(",",":")).encode()
+    def release_sentinel(where):
+        p=where/"daemon.lock"
+        if exists(p):
+            private_file(p)
+            if p.read_bytes()!=lock_bytes:
+                raise ValueError("Reset admission guard was changed")
+            p.unlink()
+            sync_dir(where)
+    try:
+        guard=os.open(sentinel,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+        with os.fdopen(guard,"wb") as out:
+            out.write(lock_bytes);out.flush();os.fsync(out.fileno())
+        claimed=True
+        sync_dir(service)
+        file=service/"state.sqlite"
+        db=sqlite3.connect(file.as_uri()+"?mode=rw",uri=True,timeout=3,isolation_level=None)
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            checked=reset_review_data(q,base,runtime,db=db,owned_lock=True,allow_journal=True)
+            if not checked["eligible"] or checked["reviewToken"]!=q["reviewToken"]:
+                raise ValueError("Reset blocked or state changed while taking owner lock")
+            # Full byte-verified copies, including every original service file,
+            # before any activation. The only excluded file is our own guard,
+            # verified absent during original review.
+            rt=reset_inventory(runtime,backup_stage/"remote-runtime")
+            st=reset_inventory(service,backup_stage/"service",skip=("daemon.lock",))
+            if rt!=checked["_runtimeTree"] or st!=checked["_serviceTree"]:
+                raise ValueError("Backup contents changed from reviewed source")
+            if reset_inventory(backup_stage/"remote-runtime")!=rt or reset_inventory(backup_stage/"service")!=st:
+                raise ValueError("Backup verification failed")
+            journal_write(backup_stage/"reset.json",{"oldNodeId":q["expectedNode"],"oldRuntime":RESET_218,
+                "newNodeId":key["nodeId"],"newRuntime":runtime_hash(manifest),"counts":checked["counts"],
+                "backupVerified":True,"serviceBytes":st["bytes"],"runtimeBytes":rt["bytes"]})
+            sync_dir(backup_stage)
+            rename_no_replace(backup_stage,backup)
+            sync_dir(base)
+            final=reset_review_data(q,base,runtime,db=db,owned_lock=True,allow_journal=True)
+            if not final["eligible"] or final["reviewToken"]!=q["reviewToken"]:
+                raise ValueError("State changed before reset activation; complete backup retained")
+            marker["phase"]="backup-verified"
+            journal_write(journal,marker)
+            # Each exchange is atomic. A durable journal blocks application
+            # access across the pair; if either fails, never auto-rollback.
+            activated=True
+            exchange_dirs(runtime,stage/"remote-runtime")
+            marker["phase"]="runtime-exchanged"
+            journal_write(journal,marker)
+            exchange_dirs(service,stage/"service")
+            marker["phase"]="service-exchanged"
+            journal_write(journal,marker)
+            check(runtime,manifest)
+            if existing_node()!=key["nodeId"]:
+                raise ValueError("Fresh Server node could not be verified")
+        finally:
+            # The old DB inode remains open through both exchanges.
+            if db.in_transaction:db.execute("ROLLBACK")
+            db.close()
+        release_sentinel(stage/"service")
+        claimed=False
+        # Preserve original directories as well as the independently verified
+        # backup copies. Never delete old runtime, state, or earlier backups.
+        rename_no_replace(stage/"remote-runtime",backup/"original-remote-runtime")
+        rename_no_replace(stage/"service",backup/"original-service")
+        sync_dir(backup)
+        sync_dir(stage)
+        marker["phase"]="complete"
+        journal_write(journal,marker)
+        journal.unlink()
+        sync_dir(base)
+        return {"state":"reset-complete","oldNodeId":q["expectedNode"],"nodeId":key["nodeId"],
+            "runtime":runtime_hash(manifest),"publicKey":key["publicKey"],"fingerprint":key["fingerprint"],
+            "backupPath":str(backup),"serviceStarted":False}
+    except Exception:
+        # Before activation only, remove our own temporary admission guard and
+        # journal if the original layout still exists. Retain any partial or
+        # complete backup for a human. After activation leave journal sealed.
+        if not activated:
+            if claimed:release_sentinel(service)
+            reset_exact_tree(runtime,q["oldManifest"])
+            if existing_node()==q["expectedNode"]:
+                journal.unlink()
+                sync_dir(base)
+        # If activation was attempted, leave the durable fence. Never infer
+        # from an exception that a directory exchange did not already occur.
+        raise
+
+
 def maintenance(q, base, runtime, manifest, inspect=False):
     expected = q.get("expectedNode")
     if not isinstance(expected, str) or not re.fullmatch(r"[a-f0-9-]{36}", expected) or existing_node() != expected:
@@ -233,6 +641,18 @@ def maintenance(q, base, runtime, manifest, inspect=False):
     if inspect:
         if journal.exists() or journal.is_symlink():
             private_file(journal)
+            try:
+                with journal.open("rb") as f:
+                    value=json.loads(f.read(16385))
+                if value.get("kind")=="unpaired-reset":
+                    info={"nodeId":expected,"state":"reset-interrupted"}
+                    name=value.get("backup")
+                    if isinstance(name,str) and re.fullmatch(r"backup-[0-9TZ-]+-[a-zA-Z0-9_]+",name) and exists(base/name):
+                        existing_private_dir(base/name)
+                        info["backupPath"]=str(base/name)
+                    return info
+            except (OSError,ValueError,AttributeError):
+                return {"nodeId":expected,"state":"reset-interrupted"}
             return {"nodeId": expected, "state": "interrupted"}
         if exact(runtime, manifest):
             return {"nodeId": expected, "state": "matching"}
@@ -439,7 +859,7 @@ def process():
     method = q["method"]
     if channel != (method in ("channel", "transfer-channel")) or transfer != (method == "transfer-channel"):
         raise ValueError("Invalid transport operation")
-    if method not in ("probe", "start", "status", "stop", "rpc", "channel", "transfer-channel", "inspect-version", "inspect-installed", "inspect-current", "upgrade"):
+    if method not in ("probe", "start", "status", "stop", "rpc", "channel", "transfer-channel", "inspect-version", "inspect-installed", "inspect-current", "upgrade", "inspect-unpaired-reset", "reset-unpaired"):
         raise ValueError("Unsupported remote daemon operation")
     manifest = q["manifest"]
     if set(manifest) != FILES or any(not isinstance(v, str) or not re.fullmatch("[a-f0-9]{64}", v) for v in manifest.values()):
@@ -460,6 +880,10 @@ def process():
     lease = transfer_lease(base, q, fingerprint) if transfer else None
     if method in ("inspect-installed", "inspect-current"):
         return inspect_installed(q, base, runtime, exact_current=method == "inspect-current")
+    if method=="inspect-unpaired-reset":
+        return inspect_unpaired_reset(q,base,runtime)
+    if method=="reset-unpaired":
+        return reset_unpaired(q,base,runtime,manifest)
     if method in ("inspect-version", "upgrade"):
         return maintenance(q, base, runtime, manifest, inspect=method == "inspect-version")
     private_dir(base)

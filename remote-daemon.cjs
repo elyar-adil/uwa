@@ -555,7 +555,7 @@ function exchange(target, port, payload) {
       bin,
       args,
       {
-        timeout: payload.method==="upgrade"?105000:35000,
+        timeout: payload.method==="reset-unpaired"?120000:payload.method==="upgrade"?105000:35000,
         maxBuffer: 4 * 1024 * 1024,
         windowsHide: true,
       },
@@ -642,6 +642,34 @@ async function inspectInstalledRuntime(target,port,nodeId){
   if(value?.nodeId!==nodeId||!["observed","missing","unknown-inventory","interrupted"].includes(value.state)||
      (value.state==="observed"?!candidateHex(value.runtime):Object.hasOwn(value,"runtime")))
     throw Error("Invalid installed runtime observation");
+  return value;
+}
+// Read-only discovery for never-paired endpoints. The only reset-capable
+// historical release currently audited for its offline admission fence is
+// exact Preview 19; other known releases still get their matching client.
+async function unpairedResetReview(target,port,nodeId,runtime){
+  const old=knownUpgradeRuntime(runtime);
+  if(old!==PRIOR_218)return {eligible:false,reason:"unverified-reset-fence",blockers:["此运行时尚未核验离线重置准入栅栏"]};
+  const {manifest}=bundle();
+  const value=await exchange(target,port,{method:"inspect-unpaired-reset",manifest,expectedNode:nodeId,
+    oldRuntime:old.runtime,oldManifest:old.manifest});
+  if(value?.nodeId!==nodeId||value.oldRuntime!==old.runtime||typeof value.eligible!=="boolean"||
+     !Array.isArray(value.blockers)||value.blockers.some(x=>typeof x!=="string")||
+     (value.eligible&&(!candidateHex(value.reviewToken)||value.blockers.length!==0)))
+    throw Error("Invalid unpaired reset review");
+  return value;
+}
+async function resetUnpaired(target,port,nodeId,runtime,reviewToken){
+  const old=knownUpgradeRuntime(runtime);
+  if(old!==PRIOR_218||!candidateHex(reviewToken))throw Error("Exact reviewed Preview 19 reset required");
+  const {files,manifest}=bundle();
+  const value=await exchange(target,port,{method:"reset-unpaired",manifest,files,expectedNode:nodeId,
+    oldRuntime:old.runtime,oldManifest:old.manifest,reviewToken,authorized:true,confirmedBackup:true,confirmedIdentityReset:true});
+  if(value?.state!=="reset-complete"||value.oldNodeId!==nodeId||value.nodeId===nodeId||
+     !/^[a-f0-9-]{36}$/.test(value.nodeId||"")||value.runtime!==runtimeFingerprint(manifest)||
+     !candidateHex(value.fingerprint)||typeof value.publicKey!=="string"||
+     typeof value.backupPath!=="string"||!value.backupPath.startsWith("/")||value.serviceStarted!==false)
+    throw Error("Unconfirmed reset result; inspect remote backup and Server identity before proceeding");
   return value;
 }
 async function remoteMaintenance(target,port,nodeId,upgrade=false){
@@ -814,6 +842,7 @@ function executeRemote(record, _parent, api, limits = {}) {
 module.exports = {
   remoteMaintenance,
   inspectInstalledRuntime,
+  unpairedResetReview,resetUnpaired,
   knownUpgradeRuntime,
   remoteService,
   remoteRpc,

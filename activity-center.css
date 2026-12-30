@@ -72,6 +72,24 @@
   scroll-padding-block:16px;
 }
 .execution-inbox-header h2 {white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+/* Activity center only: a compact, aligned native-style modal toolbar. */
+.activity-center-dialog .execution-inbox-header {display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0}
+.activity-center-dialog .activity-dialog-identity {display:flex;align-items:baseline;flex:1;min-width:0;flex-wrap:wrap;gap:3px 9px}
+.activity-center-dialog .activity-dialog-identity h2 {margin:0;min-width:0;line-height:1.3;white-space:normal;overflow:visible;overflow-wrap:anywhere}
+.activity-center-dialog .activity-dialog-scope {font-size:12px;line-height:1.3;color:var(--muted);white-space:nowrap}
+.activity-center-dialog .activity-dialog-actions {flex:none;display:flex;align-items:center;gap:4px;margin-left:auto}
+.activity-center-dialog .activity-dialog-actions > button {height:32px;min-height:32px;flex:none;align-items:center;justify-content:center;background:transparent;color:var(--muted);border-radius:7px;margin:0}
+.activity-center-dialog .activity-dialog-actions > button:hover {background:var(--sidebar-action-bg);color:var(--ink)}
+.activity-center-dialog .activity-dialog-actions > button:focus-visible {outline:2px solid var(--focus-ring);outline-offset:-2px;background:transparent;color:var(--ink)}
+.activity-center-dialog .activity-dialog-schedule {width:auto;min-width:0;padding:0 8px;gap:5px;font-size:12px;font-weight:550}
+.activity-center-dialog .activity-dialog-schedule svg {width:15px;height:15px}
+.activity-center-dialog .activity-dialog-actions > .activity-dialog-close {width:32px;height:32px;min-width:32px;min-height:32px;max-width:32px;max-height:32px;aspect-ratio:1;flex:0 0 32px;padding:0;gap:0}
+.activity-center-dialog .activity-dialog-close svg {width:16px;height:16px;stroke-width:1.8}
+@media(max-width:390px) {
+  .activity-center-dialog .activity-dialog-identity {gap:3px 6px}
+  .activity-center-dialog .activity-dialog-actions {gap:2px}
+  .activity-center-dialog .activity-dialog-schedule {padding:0 5px}
+}
 .execution-inbox .activity-workspace {display:block; margin-top:6px; overflow-wrap:anywhere}
 .activity-history { min-width:0; scroll-margin-top:10px; }
 .activity-history + .activity-history { margin-top:16px; padding-top:11px; border-top:1px solid var(--line); }

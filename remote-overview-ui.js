@@ -48,7 +48,7 @@ export function openRemoteOverviewUI({projects,status,refresh,open,workspaceLabe
   const head=el(d,"header","","execution-inbox-header");
   el(head,"h2","跨工作区 SSH Bots");const close=action(head,"关闭",()=>d.close());
   const intro=el(d,"p","仅展示显式读取的已验证工作区快照。不会自动连接、安装或发送任务。","remote-overview-intro");
-  const body=el(d,"section","","remote-overview-body");
+  const body=el(d,"section","","remote-overview-body");body.tabIndex=0;body.setAttribute("aria-label","工作区与 Bot 概览");
   const error=el(d,"p","","remote-overview-error");error.setAttribute("role","alert");
   let alive=true,opening=false;
   const live=()=>alive&&d.open;
